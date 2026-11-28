@@ -77,9 +77,14 @@ def require_non_empty_shaders(path: Path, label: str) -> None:
 
 
 def require_bundled_packs(packs_dir: Path, require_dxil: bool = False) -> None:
+    plugin_dlls = {
+        "lighting": "LocalLighting.dll",
+        "seasons": "LocalSeasons.dll",
+    }
     for pack_name in ("lighting", "seasons"):
         pack_dir = packs_dir / pack_name
         require_file(pack_dir / "pack.json", f"bundled {pack_name} pack.json")
+        require_file(pack_dir / "plugin" / plugin_dlls[pack_name], f"bundled {pack_name} plugin dll")
         shaders = pack_dir / "files" / "Downloads" / f"local.{pack_name}" / "shaders"
         require_non_empty_shaders(shaders, f"bundled {pack_name} shaders")
         if require_dxil:
@@ -97,6 +102,14 @@ def require_bundled_packs(packs_dir: Path, require_dxil: bool = False) -> None:
     smart_fw_dir = packs_dir / "smart-free-will"
     require_file(smart_fw_dir / "pack.json", "bundled smart-free-will pack.json")
     require_file(smart_fw_dir / "plugin" / "LocalSmartFreeWill.dll", "bundled smart-free-will plugin dll")
+
+
+def check_plugin_api_version(api_dll: Path) -> None:
+    data = api_dll.read_bytes()
+    if b"\x071.0.0.0" not in data:
+        raise SystemExit(
+            f"SimsPluginApi.dll must keep AssemblyVersion/FileVersion 1.0.0.0 so sealed plugins bind cleanly: {api_dll}"
+        )
 
 
 def check_common(bundle: Path, game_dirs: list[Path]) -> None:
@@ -162,6 +175,7 @@ def check_macos(bundle: Path) -> None:
         "libhostfxr.dylib",
     ):
         require_file(macos_dir / name, f"macOS runtime file {name}")
+    check_plugin_api_version(macos_dir / "SimsPluginApi.dll")
 
     for mach in (exe, sdl_dylib):
         file_out = subprocess.run(["file", str(mach)], check=True, capture_output=True, text=True).stdout
@@ -191,6 +205,7 @@ def check_windows(bundle: Path) -> None:
         "hostfxr.dll",
     ):
         require_file(bundle / name, f"Windows runtime file {name}")
+    check_plugin_api_version(bundle / "SimsPluginApi.dll")
 
 
 def check_linux(bundle: Path) -> None:
@@ -209,6 +224,7 @@ def check_linux(bundle: Path) -> None:
         "libhostfxr.so",
     ):
         require_file(bundle / name, f"Linux runtime file {name}")
+    check_plugin_api_version(bundle / "SimsPluginApi.dll")
 
 
 def main() -> int:

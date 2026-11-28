@@ -422,4 +422,71 @@ public sealed class ClientPluginSdkTests
                 Directory.Delete(temp, recursive: true);
         }
     }
+
+    [Fact]
+    public void PluginApiKeepsStableOnePointZeroAssemblyVersionAndBundledOptionsActionsToggleState()
+    {
+        var apiVersion = typeof(ISimsPlugin).Assembly.GetName().Version;
+        Assert.NotNull(apiVersion);
+        Assert.True(apiVersion >= new Version(1, 0, 0, 0), $"Expected SimsPluginApi >= 1.0.0.0, got {apiVersion}");
+
+        string temp = Path.Combine(Path.GetTempPath(), "plumbob-bundled-actions-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string gameRoot = CreateMinimalGameRoot(temp);
+            string dataRoot = Path.Combine(temp, "data");
+            string userData = Path.Combine(temp, "UserData");
+            Directory.CreateDirectory(dataRoot);
+            Directory.CreateDirectory(userData);
+
+            string[] packs =
+            [
+                Path.Combine(RepoRoot, "packs", "lighting"),
+                Path.Combine(RepoRoot, "packs", "seasons"),
+                Path.Combine(RepoRoot, "packs", "smart-free-will"),
+                Path.Combine(RepoRoot, "packs", "cc-browser"),
+            ];
+            var content = new GameContent(gameRoot, packs);
+            ModManager.TrustAllPlugins(content, dataRoot);
+            var overlay = content.BuildDirectPackOverlay();
+
+            using var clientHost = new ClientPluginHost(content, dataRoot);
+            Assert.True(clientHost.HasClientPlugins);
+            Assert.True(clientHost.SuppressVanillaRoomLighting);
+
+            var sim = new SimlessTestSimulation { House = 7, Hours = 9, Minutes = 0 };
+            var events = new List<string>();
+            using var serverHost = SimsSimulation.PluginHost.Create(
+                gameRoot,
+                dataRoot,
+                evt => events.Add(JsonSerializer.Serialize(evt)),
+                () => sim.House,
+                _ => sim,
+                userData: userData,
+                packOverlay: overlay);
+
+            Assert.Equal(4, serverHost.Statuses.Count);
+            Assert.All(serverHost.Statuses, s => Assert.Equal("loaded", s.State));
+
+            serverHost.NotifyWorldLoaded();
+            serverHost.PanelAction("local.lighting", "lighting-settings", "toggle-enabled");
+            using (var snapDoc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(serverHost.ClientStateSnapshot())))
+            {
+                clientHost.ApplyServerStates(snapDoc.RootElement);
+            }
+            Assert.False(clientHost.SuppressVanillaRoomLighting);
+
+            serverHost.PanelAction("local.lighting", "lighting-settings", "toggle-enabled");
+            using (var snapDoc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(serverHost.ClientStateSnapshot())))
+            {
+                clientHost.ApplyServerStates(snapDoc.RootElement);
+            }
+            Assert.True(clientHost.SuppressVanillaRoomLighting);
+        }
+        finally
+        {
+            if (Directory.Exists(temp))
+                Directory.Delete(temp, recursive: true);
+        }
+    }
 }

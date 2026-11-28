@@ -124,13 +124,124 @@ public sealed class LotSurroundingsTests
         Assert.NotEmpty(surroundings.Roads);
         int totalVertices = surroundings.Roads.Sum(m => m.Vertices.Count);
         int mirroredAlongBottom = (size - 2) * 3 * 6;
-        int continuedLeftAndRight = 2 * 3 * 24 * 6;
+        int continuedLeftAndRight = 2 * 6 * 24 * 6;
         Assert.Equal(mirroredAlongBottom + continuedLeftAndRight, totalVertices);
 
         int tex0Verts = surroundings.Roads.Where(m => m.Texture == 0).Sum(m => m.Vertices.Count);
         int tex1Verts = surroundings.Roads.Where(m => m.Texture == 1).Sum(m => m.Vertices.Count);
         Assert.True(tex0Verts > 0);
         Assert.True(tex1Verts > 0);
+    }
+
+    [Fact]
+    public void Roads_CenterlineBorderHalfStreet_MirrorsOuterLanesSidewalkAndSynthesizesStubDashes()
+    {
+        const int size = 48;
+        var lotSize = new Vector2(size, size);
+        var camera = LotCamera.BottomLeft;
+        var meshes = new List<LotScene.Mesh>();
+
+        for (int y = 1; y <= 38; y++)
+        {
+            if (y <= 37)
+                meshes.Add(RoadTileMesh(camera, lotSize, 41, y, 12, 2));
+            meshes.Add(RoadTileMesh(camera, lotSize, 43, y, 9, 0));
+            meshes.Add(RoadTileMesh(camera, lotSize, 44, y, 9, 0));
+            meshes.Add(RoadTileMesh(camera, lotSize, 45, y, 9, 0));
+            bool dash = ((y - 2) % 6) < 3 && y >= 2;
+            meshes.Add(RoadTileMesh(camera, lotSize, 46, y, dash ? (ushort)11 : (ushort)9, dash ? 1 : 0));
+        }
+
+        for (int x = 1; x <= 41; x++)
+            meshes.Add(RoadTileMesh(camera, lotSize, x, 37, 12, 2));
+
+        for (int y = 39; y <= 45; y++)
+        {
+            for (int x = 1; x <= 46; x++)
+            {
+                bool dash = y == 42 && x < 43 && ((x - 1) % 6) < 3;
+                meshes.Add(RoadTileMesh(camera, lotSize, x, y, dash ? (ushort)10 : (ushort)9, dash ? 1 : 0));
+            }
+        }
+
+        meshes.Add(RoadTileMesh(camera, lotSize, 9, 46, 12, 2));
+        meshes.Add(RoadTileMesh(camera, lotSize, 27, 46, 12, 2));
+        for (int x = 11; x <= 17; x++)
+            meshes.Add(RoadTileMesh(camera, lotSize, x, 46, x == 14 ? (ushort)11 : (ushort)9, x == 14 ? 1 : 0));
+        for (int x = 19; x <= 25; x++)
+            meshes.Add(RoadTileMesh(camera, lotSize, x, 46, x == 22 ? (ushort)11 : (ushort)9, x == 22 ? 1 : 0));
+
+        var scene = BuildTestScene(size, size, cameraOrientation: 3, meshes: meshes);
+        var surroundings = new LotSurroundings(scene, margin: 18);
+
+        bool HasTileNear(int tx, int ty, int expectedTex)
+        {
+            Vector2 c = (camera.ProjectedPoint(new Vector2(tx, ty), lotSize)
+                       + camera.ProjectedPoint(new Vector2(tx + 1, ty + 1), lotSize)) * 0.5f;
+            var batch = surroundings.Roads.FirstOrDefault(r => r.Texture == expectedTex);
+            if (batch is null)
+                return false;
+            for (int i = 0; i + 5 < batch.Vertices.Count; i += 6)
+            {
+                Vector2 mc = Vector2.Zero;
+                for (int k = 0; k < 6; k++)
+                    mc += new Vector2(batch.Vertices[i + k].X, batch.Vertices[i + k].Y);
+                mc /= 6f;
+                if (Vector2.Distance(mc, c) < 1.5f)
+                    return true;
+            }
+            return false;
+        }
+
+        Assert.True(HasTileNear(47, 20, 0));
+        Assert.True(HasTileNear(49, 20, 0));
+        Assert.False(HasTileNear(50, 20, 0));
+        Assert.False(HasTileNear(50, 20, 2));
+        Assert.True(HasTileNear(51, 20, 2));
+
+        Assert.True(HasTileNear(48, -6, 0));
+        Assert.True(HasTileNear(51, -6, 2));
+        Assert.True(HasTileNear(55, 37, 2));
+
+        Assert.True(HasTileNear(14, 47, 1));
+        Assert.True(HasTileNear(14, 48, 1));
+        Assert.True(HasTileNear(14, 49, 0));
+        Assert.True(HasTileNear(14, 50, 0));
+        Assert.True(HasTileNear(14, 51, 0));
+        Assert.True(HasTileNear(14, 52, 1));
+    }
+
+    [Fact]
+    public void Roads_SkipsBorderCrosswalksAndIgnoresPerimeterSidewalksAndDrivewayAprons()
+    {
+        const int size = 30;
+        var lotSize = new Vector2(size, size);
+        var camera = LotCamera.TopLeft;
+        var meshes = new List<LotScene.Mesh>();
+
+        for (int y = 1; y <= 28; y++)
+        {
+            meshes.Add(RoadTileMesh(camera, lotSize, 1, y, 12, 2));
+            meshes.Add(RoadTileMesh(camera, lotSize, 23, y, (y is 13 or 14) ? (ushort)10 : (ushort)12, (y is 13 or 14) ? 1 : 2));
+            for (int x = 24; x <= 28; x++)
+                meshes.Add(RoadTileMesh(camera, lotSize, x, y, 9, 0));
+        }
+
+        for (int x = 2; x <= 22; x++)
+        {
+            meshes.Add(RoadTileMesh(camera, lotSize, x, 1, 12, 2));
+            if (x >= 10)
+            {
+                meshes.Add(RoadTileMesh(camera, lotSize, x, 13, 9, 0));
+                meshes.Add(RoadTileMesh(camera, lotSize, x, 14, 9, 0));
+            }
+        }
+
+        var scene = BuildTestScene(size, size, cameraOrientation: 0, meshes: meshes);
+        var surroundings = new LotSurroundings(scene, margin: 12);
+
+        int expectedTiles = 2 * 6 * 12;
+        Assert.Equal(expectedTiles * 6, surroundings.Roads.Sum(m => m.Vertices.Count));
     }
 
     [Fact]

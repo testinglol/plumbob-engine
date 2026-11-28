@@ -2,6 +2,11 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
+## [0.9.1] - 2026-11-29
+
+- Fixed standalone release bundles stamping `SimsPluginApi.dll` with `0.x.y.0` instead of `1.0.0.0` and hardened `PluginHost` / `ClientPluginHost` assembly resolution so bundled **Enhanced Graphics**, **Seasons**, **Smart Free Will**, and **Custom Content Browser** plugins load, render dynamic lighting/shadows and the HUD weather indicator, and respond to Options menu clicks across macOS, Windows, and Linux.
+- Fixed extended lot street reconstruction (`LotSurroundings`) on corner, T-intersection, half-street, and boulevard lots (including 7 Sim Lane, Downtown, Old Town, and Studio Town): centerline-split border streets now mirror their outer lanes, grass verge, and sidewalk across corners, outgoing roads skip intersection boxes and crosswalks when sampling repeating road patterns, short road stubs synthesize full 3-tile yellow centerline dashes, and non-road perimeter sidewalks/driveway aprons no longer extrude off-lot.
+
 ## [0.9.0] - 2026-11-27
 
 - Added multi-story architecture up to 16 floors with progressive Build-mode floor unlocking and empty-story collapse, full `Arry` save/reload persistence, multi-floor stair routing and direct upper-staircase interaction, an animated HUD story-stack selector (preserving classic 2-story controls), and two-band overhead/voxel exports.

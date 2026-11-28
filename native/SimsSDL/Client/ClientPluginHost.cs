@@ -24,7 +24,7 @@ public sealed class ClientPluginHost : IDisposable
         protected override Assembly? Load(AssemblyName assemblyName)
         {
             if (string.Equals(assemblyName.Name, typeof(ISimsClientPlugin).Assembly.GetName().Name, StringComparison.Ordinal))
-                return null;
+                return typeof(ISimsClientPlugin).Assembly;
             string? resolved = _resolver.ResolveAssemblyToPath(assemblyName);
             return resolved is null ? null : LoadFromAssemblyPath(resolved);
         }

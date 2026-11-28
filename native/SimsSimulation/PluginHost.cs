@@ -892,7 +892,8 @@ internal sealed class PluginHost : IDisposable
 
         protected override Assembly? Load(AssemblyName name)
         {
-            if (name.Name == typeof(ISimsPlugin).Assembly.GetName().Name) return null;
+            if (string.Equals(name.Name, typeof(ISimsPlugin).Assembly.GetName().Name, StringComparison.Ordinal))
+                return typeof(ISimsPlugin).Assembly;
             var path = resolver.ResolveAssemblyToPath(name);
             return path == null ? null : LoadFromAssemblyPath(path);
         }
