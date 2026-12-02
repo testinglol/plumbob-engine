@@ -404,7 +404,9 @@ public sealed class HitVm
 
     public void KillThreadsForOwner(int ownerId)
     {
-        foreach (var thread in threads.Values.Where(t => t.VoiceOwnerId == ownerId).ToArray())
+        foreach (var thread in threads.Values.Where(t =>
+                     t.VoiceOwnerId == ownerId ||
+                     (ownerId > 0 && t.SourceObjectId == ownerId && !t.EventName.Equals("sting_fire", StringComparison.OrdinalIgnoreCase))).ToArray())
         {
             KillThread(thread);
         }

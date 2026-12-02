@@ -19,12 +19,58 @@ namespace SimsSimulation;
 internal static partial class SceneExporter
 {
 
-    private static object Build(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, int viewLevel, string wallMode, int cameraOrientation, (int X, int Y)? cutawayTile, bool roofsVisible, AnimationState? retain, bool animating, long sequence, long updates, IReadOnlyList<ushort>? cutawayRooms, (int X, int Y)? cutawaySim, int cutawayZoom, bool showLoweredPortals = false, float subTickAlpha = 0f, bool directAnimation = false, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false, SimsNative.Plugins.IPluginObjectSpriteModifier? spriteModifier = null, int cachedSpriteVariant = 0, int? storiesOverride = null)
+    private static object Build(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, int viewLevel, string wallMode, int cameraOrientation, (int X, int Y)? cutawayTile, bool roofsVisible, AnimationState? retain, bool animating, long sequence, long updates, IReadOnlyList<ushort>? cutawayRooms, (int X, int Y)? cutawaySim, int cutawayZoom, bool showLoweredPortals = false, float subTickAlpha = 0f, bool directAnimation = false, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false, SimsNative.Plugins.IPluginObjectSpriteModifier? spriteModifier = null, int cachedSpriteVariant = 0, int? storiesOverride = null, bool lotThumbnail = false)
     {
         var shadowParts = GetShadowParts(registry);
         // SIMI global 23 defines the active lot size, while saved ARRY layers retain a fixed 64-cell
         // storage stride.
         var lotSize = world.Globals.Length > 23 && world.Globals[23] is > 0 and <= Size ? world.Globals[23] : Size;
+        bool[]? thumbnailMask = null;
+        bool[]? thumbnailUnmasked = null;
+        if (lotThumbnail)
+        {
+            thumbnailMask = new bool[Size * Size];
+            thumbnailUnmasked = new bool[Size * Size];
+            var flagsArray = ReadArray(lot, 8);
+            var anyMasked = false;
+            if (flagsArray is not null)
+            {
+                for (var fx = 0; fx < Size && fx < flagsArray.Rows; fx++)
+                for (var fy = 0; fy < Size && fy < flagsArray.Width; fy++)
+                {
+                    var f = flagsArray.Element(fx, fy)[0];
+                    if ((f & 0x20) == 0)
+                    {
+                        thumbnailUnmasked[fx * Size + fy] = true;
+                        if ((f & 0x01) != 0)
+                        {
+                            thumbnailMask[fx * Size + fy] = true;
+                            anyMasked = true;
+                        }
+                    }
+                }
+            }
+            if (!anyMasked)
+            {
+                for (var fx = 1; fx < lotSize - 1; fx++)
+                for (var fy = 1; fy < lotSize - 1; fy++)
+                {
+                    thumbnailMask[fx * Size + fy] = true;
+                    thumbnailUnmasked[fx * Size + fy] = true;
+                }
+            }
+        }
+        bool IsInThumbnailLot(int tx, int ty) =>
+            thumbnailMask is null || ((uint)tx < Size && (uint)ty < Size && thumbnailMask[tx * Size + ty]);
+        bool IsObjectTileInThumbnailLot(int tx, int ty, bool wallMounted)
+        {
+            if (thumbnailMask is null) return true;
+            if ((uint)tx >= Size || (uint)ty >= Size) return false;
+            if (thumbnailMask[tx * Size + ty]) return true;
+            if (!wallMounted || thumbnailUnmasked is null || !thumbnailUnmasked[tx * Size + ty]) return false;
+            return IsInThumbnailLot(tx - 1, ty) || IsInThumbnailLot(tx + 1, ty) ||
+                   IsInThumbnailLot(tx, ty - 1) || IsInThumbnailLot(tx, ty + 1);
+        }
         var lapWatch = ProfileEnabled ? Stopwatch.StartNew() : null;
         var lapText = ProfileEnabled ? new StringBuilder() : null;
         void Lap(string name)
@@ -255,6 +301,13 @@ internal static partial class SceneExporter
             }
         }
 
+        int totalLotStories = 0;
+        Dictionary<int, RoofGrid>? prebuiltRoofGrids = null;
+        float thumbFootprintMinX = float.MaxValue;
+        float thumbFootprintMaxX = float.MinValue;
+        float thumbFootprintMinY = float.MaxValue;
+        float thumbFootprintMaxY = float.MinValue;
+
         if (!animating)
         {
         var grass = ReadGrass(lot);
@@ -468,13 +521,28 @@ internal static partial class SceneExporter
                 darkColor.R, darkColor.G, darkColor.B, grassState);
         });
         Lap("terrain");
+        // Studio Town lots (except 86 on the green park) sit over unpainted grey/pink slabs on the base map.
+        bool keepAllThumbnailTerrain = house is >= 81 and <= 89 and not 86 || house == 99;
         for (var y = 0; y < lotSize; y++)
         for (var x = 0; x < lotSize; x++)
         {
+            if (!IsInThumbnailLot(x, y)) continue;
             var top = terrainPoint(x, y);
             var right = terrainPoint(x + 1, y);
             var bottom = terrainPoint(x + 1, y + 1);
             var left = terrainPoint(x, y + 1);
+            if (lotThumbnail)
+            {
+                float cMinX = MathF.Min(MathF.Min(top.X, right.X), MathF.Min(bottom.X, left.X));
+                float cMaxX = MathF.Max(MathF.Max(top.X, right.X), MathF.Max(bottom.X, left.X));
+                float cMinY = MathF.Min(MathF.Min(top.Y, right.Y), MathF.Min(bottom.Y, left.Y));
+                float cMaxY = MathF.Max(MathF.Max(top.Y, right.Y), MathF.Max(bottom.Y, left.Y));
+                if (cMinX < thumbFootprintMinX) thumbFootprintMinX = cMinX;
+                if (cMaxX > thumbFootprintMaxX) thumbFootprintMaxX = cMaxX;
+                if (cMinY < thumbFootprintMinY) thumbFootprintMinY = cMinY;
+                if (cMaxY > thumbFootprintMaxY) thumbFootprintMaxY = cMaxY;
+                if (!keepAllThumbnailTerrain) continue;
+            }
             terrain.AddRange([top, right, bottom, bottom, left, top]);
         }
 
@@ -576,6 +644,7 @@ internal static partial class SceneExporter
             for (var y = 0; y < lotSize; y++)
             for (var x = 0; x < lotSize; x++)
             {
+                if (!IsInThumbnailLot(x, y)) continue;
                 var c0 = (Dx: 0, Dy: 0, U: 0.5f, V: 0f);
                 var c1 = (Dx: 1, Dy: 0, U: 1f, V: 0.5f);
                 var c2 = (Dx: 1, Dy: 1, U: 0.5f, V: 1f);
@@ -1088,6 +1157,36 @@ internal static partial class SceneExporter
                     entry.Definition[ObjdField.WallStyle], entry.File, entry.Definition);
             }
         Lap("walkorder");
+        totalLotStories = roofsVisible ? Stories(lot, world) : 0;
+        if (roofsVisible && totalLotStories > 0)
+        {
+            prebuiltRoofGrids = new Dictionary<int, RoofGrid>(totalLotStories);
+            RoofGrid? upperRoof = null;
+            for (var buildLevel = totalLotStories; buildLevel >= 1; buildLevel--)
+            {
+                var builtGrid = LotRoofGrid.Build(lot, buildLevel, world.WalkOrder, upperRoof);
+                prebuiltRoofGrids[buildLevel] = builtGrid;
+                upperRoof = builtGrid;
+            }
+        }
+        bool IsJunctionCoveredByRoof(RoofGrid? rGrid, int sx, int sy, int srcFlags)
+        {
+            if (rGrid is null || srcFlags == 0) return false;
+            bool Cell(int r, int c) => (uint)r < (uint)rGrid.Size && (uint)c < (uint)rGrid.Size && rGrid.Has(r, c);
+            bool nw = Cell(2 * sy - 1, 2 * sx - 1);
+            bool ne = Cell(2 * sy - 1, 2 * sx);
+            bool sw = Cell(2 * sy, 2 * sx - 1);
+            bool se = Cell(2 * sy, 2 * sx);
+            if ((srcFlags & 1) != 0 && !(nw && ne)) return false;
+            if ((srcFlags & 2) != 0 && !(nw && sw)) return false;
+            if ((srcFlags & 4) != 0 && !(sw && se)) return false;
+            if ((srcFlags & 8) != 0 && !(ne && se)) return false;
+            if ((srcFlags & 16) != 0 && !nw) return false;
+            if ((srcFlags & 32) != 0 && !sw) return false;
+            if ((srcFlags & 64) != 0 && !se) return false;
+            if ((srcFlags & 128) != 0 && !ne) return false;
+            return true;
+        }
         for (var wallLevel = 1; wallLevel <= viewLevel; wallLevel++)
         {
         var walls = wallLevel == viewLevel ? viewLevelWalls : ReadWalls(lot, wallLevel);
@@ -1202,7 +1301,7 @@ internal static partial class SceneExporter
 
             var style0 = WallStyle0(tile);
             var style1 = WallStyle1(tile);
-            if ((segments & 1) != 0 && NormalizedWallStyle(style0) == 1)
+            if ((segments & 1) != 0 && NormalizedWallStyle(style0) == 1 && (IsInThumbnailLot(x, y) || IsInThumbnailLot(x - 1, y)))
             {
                 if (wallLevel == viewLevel && x > 0)
                     cutawayWallPairs!.Add((x, y, x - 1, y));
@@ -1219,7 +1318,7 @@ internal static partial class SceneExporter
                     }
                 }
             }
-            if ((segments & 2) != 0 && NormalizedWallStyle(style1) == 1)
+            if ((segments & 2) != 0 && NormalizedWallStyle(style1) == 1 && (IsInThumbnailLot(x, y) || IsInThumbnailLot(x, y - 1)))
             {
                 if (wallLevel == viewLevel && y > 0)
                     cutawayWallPairs!.Add((x, y, x, y - 1));
@@ -1238,7 +1337,7 @@ internal static partial class SceneExporter
             }
 
             var diag = segments & 0x30;
-            if (diag is 0x20 or 0x10 && style1 is not (2 or 12 or 13 or 14))
+            if (diag is 0x20 or 0x10 && style1 is not (2 or 12 or 13 or 14) && IsInThumbnailLot(x, y))
             {
                 if (wallLevel == viewLevel)
                     cutawayDiagonalTiles!.Add((x, y));
@@ -1294,6 +1393,7 @@ internal static partial class SceneExporter
             }
             void AddFace(int face, int neighbourX, int neighbourY)
             {
+                if (!IsInThumbnailLot(sourceX, sourceY) && !IsInThumbnailLot(neighbourX, neighbourY)) return;
                 // ARRY wall tiles store structural styles on the edge-owning tile, while each side's wallpaper lives on the facing tile.
                 var (ownerX, ownerY, side) = EdgeOwner(sourceX, sourceY, neighbourX, neighbourY);
                 if (ownerX < 0 || ownerY < 0 || ownerX >= lotSize || ownerY >= lotSize) return;
@@ -1342,6 +1442,7 @@ internal static partial class SceneExporter
             // ARRY segment bits 0x10 (horizontal) and 0x20 (vertical) encode diagonal walls.
             void AddDiagonal()
             {
+                if (!IsInThumbnailLot(sourceX, sourceY)) return;
                 var owner = walls!.Element(sourceX, sourceY);
                 var sourceDiag = owner[0] & 0x30;
                 if (sourceDiag is not (0x10 or 0x20)) return;
@@ -1533,10 +1634,13 @@ internal static partial class SceneExporter
                 var junctionRoom = wallRooms is not null && sourceX >= 0 && sourceY >= 0 && sourceX < wallRooms.Width && sourceY < wallRooms.Height
                     ? (int?)wallRooms.RoomAt(sourceX, sourceY)
                     : (wallRooms is not null ? RoomMap.NoRoom : 1);
+                bool roofedJunction = !isDown && prebuiltRoofGrids is not null
+                    && prebuiltRoofGrids.TryGetValue(wallLevel, out var levelRoofGrid)
+                    && IsJunctionCoveredByRoof(levelRoofGrid, sourceX, sourceY, sourceFlags);
                 sprites.Add(new SceneSprite(texture, point.X - 32, point.Y - (isDown ? 15 : 13), 64, 32, false, 0,
                     camera.DepthOrderCamera(corner.X, corner.Y) - 0.5f, 1, JunctionDepth(1, 19, texture),
                     interval.Near, interval.Far, Level: wallLevel, Room: junctionRoom,
-                    Junction: new WallJunction(sourceX, sourceY, wallLevel, sourceFlags, frameIndex, isDown),
+                    Junction: new WallJunction(sourceX, sourceY, wallLevel, sourceFlags, frameIndex, isDown, roofedJunction),
                     Near: JunctionZoom(2, 2f, (4, isDown ? 318 : 317), 18), Far: JunctionZoom(0, 0.5f, (1, 80), 20)));
             }
             var (leftX, leftY) = camera.SourceTile(u - 1, v);
@@ -1605,6 +1709,7 @@ internal static partial class SceneExporter
                 list.Add(walkGuid);
             }
         }
+        if (!lotThumbnail)
         foreach (var walkEntry in world.WalkOrder)
         {
             if (walkEntry is not XPerson person) continue;
@@ -2397,6 +2502,24 @@ internal static partial class SceneExporter
             if (guid == 2179383033u) return; // Pedestrian portal (no visible artwork).
             var entry = registry.Find(guid);
             if (entry is null) return;
+            if (lotThumbnail)
+            {
+                XObject rootObj = item;
+                for (var guard = 0; guard < 8; guard++)
+                {
+                    var parentObj = ContainmentParent(world, rootObj) ??
+                                    (rootObj[ObjectData.ContainerId] != 0 ? world.ObjectById(rootObj[ObjectData.ContainerId]) : null);
+                    if (parentObj is null || ReferenceEquals(parentObj, rootObj)) break;
+                    if (parentObj is XPerson) return;
+                    rootObj = parentObj;
+                }
+                var rtx = rootObj.Position.X >> 4;
+                var rty = rootObj.Position.Y >> 4;
+                var wallMounted = rootObj[ObjectData.WallPlacementFlags] != 0 ||
+                                  (rootObj[ObjectData.FlagField2] & 0xc000) != 0 ||
+                                  entry.Definition[ObjdField.WallStyle] != 0;
+                if (!IsObjectTileInThumbnailLot(rtx, rty, wallMounted)) return;
+            }
             var itemLevel = item.Position.Height >= 1 ? item.Position.Height : (carrier?.Position.Height ?? 1);
             var isFireFlame = SceneLighting.FireKind(item) == SceneLighting.FireLightKind.Flame;
             var staticDynamicShadow = carrier is not null ||
@@ -2416,8 +2539,9 @@ internal static partial class SceneExporter
             var isDynamicShadow = !isFireFlame && (staticDynamicShadow || dynamicShadowIds.Contains(item.Id));
             EmitObject(entry, guid, item.Id, item.Position.X / 16f, item.Position.Y / 16f, itemLevel,
                 item[ObjectData.Direction], item[ObjectData.Graphic], item.DynamicSpriteFlags, item,
-                isDynamicShadow: isDynamicShadow, suppressVoxelStamp: isDynamicShadow || isFireFlame);
-            EmitRuntimeSlotSprites(item);
+                isDynamicShadow: isDynamicShadow, suppressVoxelStamp: lotThumbnail || isDynamicShadow || isFireFlame);
+            if (!lotThumbnail)
+                EmitRuntimeSlotSprites(item);
         }
 
         if (useSubTickCache)
@@ -2454,12 +2578,13 @@ internal static partial class SceneExporter
                 foreach (var door in savedDoors)
                 {
                     if (animating && world.ObjectById(door.Id) is not null) continue;
+                    if (!IsObjectTileInThumbnailLot(door.TileX, door.TileY, wallMounted: true)) continue;
                     if ((wallMode == "down" || wallMode == "cutaway") &&
                         IsWallObjectLowered(door.Level, door.TileX, door.TileY, door.Flags1,
                             door.Flags2 != 0 ? door.Flags2 : 0xc000, door.WallPlacement, door.Direction, unresetPortalFallback: true))
                         continue;
                     EmitObject(door.Entry, door.Guid, door.Id, door.X, door.Y, door.Level, door.Direction,
-                        door.Graphic, door.DynamicSpriteFlags);
+                        door.Graphic, door.DynamicSpriteFlags, suppressVoxelStamp: lotThumbnail);
                 }
             }
             if (animating && directAnimation)
@@ -2473,6 +2598,7 @@ internal static partial class SceneExporter
             }
         }
         float transitAlpha = animating ? subTickAlpha : 0f;
+        if (!lotThumbnail)
         foreach (var appVeh in world.OffLotTransit.ApproachingVehicles)
         {
             if (appVeh.Level < 1 || appVeh.Level > viewLevel) continue;
@@ -2497,6 +2623,7 @@ internal static partial class SceneExporter
                     isDynamicShadow: true, suppressVoxelStamp: true, explicitOrigin: new Vector3(mx, my, mz));
             }
         }
+        if (!lotThumbnail)
         foreach (var depVeh in world.OffLotTransit.DepartingVehicles)
         {
             if (depVeh.Level < 1 || depVeh.Level > viewLevel) continue;
@@ -2518,6 +2645,7 @@ internal static partial class SceneExporter
         var censorRects = new List<CensorRect>();
         var skillMeters = new List<SkillMeterRecord>();
         var personBasePoints = new Dictionary<short, (float X, float Y, int Level)>();
+        if (!lotThumbnail)
         foreach (var walkEntry in world.WalkOrder)
         {
             if (walkEntry is not XPerson person) continue;
@@ -2621,6 +2749,7 @@ internal static partial class SceneExporter
                 censorRects.Add(new CensorRect(censor.X, censor.Y, censor.Width, censor.Height, censor.Depth));
             EmitRuntimeSlotSprites(person, avatarGeometry.HeadAttachmentPosition(person) ?? avatarRoot);
         }
+        if (!lotThumbnail)
         foreach (var depPerson in world.OffLotTransit.DepartingPeople)
         {
             if (depPerson.Level < 1 || depPerson.Level > viewLevel) continue;
@@ -2717,14 +2846,22 @@ internal static partial class SceneExporter
                 files[textureFile] = bytes;
                 textures.Add(new Texture(textureFile, width, (int)height, "bmp"));
                 var material = new RoofSurface("surface", (uint)styleIndex, settings.Pitch, Path.GetFileName(roofPath));
-                var totalStories = Stories(lot, world);
-                var roofGrids = new Dictionary<int, RoofGrid>();
-                RoofGrid? upperRoof = null;
-                for (var buildLevel = totalStories; buildLevel >= 1; buildLevel--)
+                var totalStories = totalLotStories > 0 ? totalLotStories : Stories(lot, world);
+                Dictionary<int, RoofGrid> roofGrids;
+                if (prebuiltRoofGrids is not null)
                 {
-                    var builtGrid = LotRoofGrid.Build(lot, buildLevel, world.WalkOrder, upperRoof);
-                    roofGrids[buildLevel] = builtGrid;
-                    upperRoof = builtGrid;
+                    roofGrids = prebuiltRoofGrids;
+                }
+                else
+                {
+                    roofGrids = new Dictionary<int, RoofGrid>(totalStories);
+                    RoofGrid? upperRoof = null;
+                    for (var buildLevel = totalStories; buildLevel >= 1; buildLevel--)
+                    {
+                        var builtGrid = LotRoofGrid.Build(lot, buildLevel, world.WalkOrder, upperRoof);
+                        roofGrids[buildLevel] = builtGrid;
+                        upperRoof = builtGrid;
+                    }
                 }
                 for (var level = 1; level <= Math.Min(viewLevel, totalStories); level++)
                 {
@@ -2764,6 +2901,27 @@ internal static partial class SceneExporter
                         Room: 0, Unlit: false, Layer: 2, Roof: material));
                 }
             }
+        }
+
+        if (lotThumbnail && !animating && house != 99)
+        {
+            EmitThumbnailAmbientOcclusion(
+                lot,
+                world,
+                registry,
+                lotSize,
+                viewLevel,
+                camera,
+                heights,
+                baseHeight,
+                (tx, ty) => IsInThumbnailLot(tx, ty),
+                prebuiltRoofGrids,
+                shadowedObjectTiles,
+                textures,
+                files,
+                sprites,
+                meshes,
+                meshVertices);
         }
 
         var lights = new List<SceneLighting.Light>();
@@ -3103,21 +3261,23 @@ internal static partial class SceneExporter
                 : shadow with { X = shadow.X + dx, Y = shadow.Y + dy };
         }
 
-        var (scenery, sceneryTypes) = BuildSceneryPrototypes(
-            world,
-            registry,
-            camera,
-            house,
-            TerrainType(house),
-            255,
-            shadowParts,
-            spriteModifier,
-            spriteVariant,
-            textures,
-            files,
-            spriteTextures,
-            spriteDepthTextures,
-            FloorShadowAt);
+        var (scenery, sceneryTypes) = lotThumbnail
+            ? (null, null)
+            : BuildSceneryPrototypes(
+                world,
+                registry,
+                camera,
+                house,
+                TerrainType(house),
+                255,
+                shadowParts,
+                spriteModifier,
+                spriteVariant,
+                textures,
+                files,
+                spriteTextures,
+                spriteDepthTextures,
+                FloorShadowAt);
 
         var placementLift = (viewLevel - 1) * EntityTransform.StoryHeight * 40;
         bool IsOnLotBoundsItem(int objectId) =>
@@ -3128,13 +3288,18 @@ internal static partial class SceneExporter
             .OfType<ZoomImage>()
             .ToArray();
         var allMeshVertices = onLotMeshes.SelectMany(mesh => mesh.Vertices).ToArray();
+        bool hasThumbFootprint = lotThumbnail && thumbFootprintMinX <= thumbFootprintMaxX && thumbFootprintMinY <= thumbFootprintMaxY;
+        float[] footprintXs = hasThumbFootprint ? [thumbFootprintMinX, thumbFootprintMaxX] : [];
+        float[] footprintYs = hasThumbFootprint ? [thumbFootprintMinY, thumbFootprintMaxY] : [];
         var allX = terrain.Select(vertex => vertex.X)
+            .Concat(footprintXs)
             .Concat(meshVertices.Select(item => item.Vertex.X))
             .Concat(allMeshVertices.Select(vertex => vertex.X))
             .Concat(onLotSprites.Select(sprite => sprite.X))
             .Concat(onLotSprites.Select(sprite => sprite.X + sprite.Width))
             .ToArray();
         var allY = terrain.Select(vertex => vertex.Y)
+            .Concat(footprintYs)
             .Concat(terrain.Select(vertex => vertex.Y - placementLift))
             .Concat(meshVertices.Select(item => item.Vertex.Y))
             .Concat(allMeshVertices.Select(vertex => vertex.Y))
@@ -3238,7 +3403,7 @@ internal static partial class SceneExporter
                 return new SoundSourceRecord(source.Id, source.Position.Height, tileX, tileY, altitude * 40f);
             }).ToArray();
         OverheadMapRecord? overheadMap = null;
-        if (!animating)
+        if (!animating && !lotThumbnail)
         {
             const int samples = 8;
             var shelterCache = GetShelterCache(lot, world);
@@ -3402,7 +3567,7 @@ internal static partial class SceneExporter
             }
         }
         OverheadMapRecord? voxelMap = null;
-        if (voxelStamps is { Count: > 0 })
+        if (!lotThumbnail && voxelStamps is { Count: > 0 })
         {
             if (retain?.Kept is Kept prevVoxelKept &&
                 prevVoxelKept.CachedVoxelMap is { } cachedVoxel &&
@@ -3475,7 +3640,11 @@ internal static partial class SceneExporter
             voxelMap,
             scenery,
             nonInteractiveIds.Count == 0 ? null : nonInteractiveIds.ToArray(),
-            sceneryTypes);
+            sceneryTypes,
+            lotThumbnail,
+            hasThumbFootprint ? thumbFootprintMinX + shiftX : null,
+            hasThumbFootprint ? thumbFootprintMaxX + shiftX : null,
+            hasThumbFootprint ? thumbFootprintMaxY + shiftY : null);
         static FullJsonPayload BuildJsonScene(ExportedLotScene payload) => new(
             1,
             payload.House,
@@ -3497,19 +3666,23 @@ internal static partial class SceneExporter
             payload.Textures,
             payload.Sprites,
             payload.SoundSources.Select(s => new SoundSourceJson(s.ObjectID, s.Level, s.X, s.Y, s.Z)).ToArray(),
-            payload.Terrain.Select(vertex => new TerrainVertex(
-                vertex.X, vertex.Y - payload.PlacementLift, vertex.R, vertex.G, vertex.B,
-                vertex.Dr, vertex.Dg, vertex.Db, vertex.Grass)).ToArray(),
-            payload.Terrain.Select((vertex, index) =>
-            {
-                var tileIndex = index / 6;
-                var tx = tileIndex % payload.LotSize;
-                var ty = tileIndex / payload.LotSize;
-                var v = (tx == 0 || tx == payload.LotSize - 1 || ty == 0 || ty == payload.LotSize - 1) ? payload.Terrain[tileIndex * 6] : vertex;
-                return new TerrainVertex(
-                    v.X, v.Y, v.R, v.G, v.B,
-                    v.Dr, v.Dg, v.Db, v.Grass);
-            }).ToArray(),
+            payload.LotThumbnail
+                ? null
+                : payload.Terrain.Select(vertex => new TerrainVertex(
+                    vertex.X, vertex.Y - payload.PlacementLift, vertex.R, vertex.G, vertex.B,
+                    vertex.Dr, vertex.Dg, vertex.Db, vertex.Grass)).ToArray(),
+            !payload.LotThumbnail && payload.Terrain.Length == payload.LotSize * payload.LotSize * 6
+                ? payload.Terrain.Select((vertex, index) =>
+                {
+                    var tileIndex = index / 6;
+                    var tx = tileIndex % payload.LotSize;
+                    var ty = tileIndex / payload.LotSize;
+                    var v = (tx == 0 || tx == payload.LotSize - 1 || ty == 0 || ty == payload.LotSize - 1) ? payload.Terrain[tileIndex * 6] : vertex;
+                    return new TerrainVertex(
+                        v.X, v.Y, v.R, v.G, v.B,
+                        v.Dr, v.Dg, v.Db, v.Grass);
+                }).ToArray()
+                : payload.Terrain,
             payload.Meshes,
             payload.CensorRects,
             payload.Limitations,
@@ -3524,7 +3697,11 @@ internal static partial class SceneExporter
                 : null,
             payload.Scenery,
             payload.NonInteractiveObjectIds,
-            payload.SceneryTypes);
+            payload.SceneryTypes,
+            payload.LotThumbnail,
+            payload.ThumbnailFootprintMinX,
+            payload.ThumbnailFootprintMaxX,
+            payload.ThumbnailFootprintMaxY);
         Lap("write");
         if (retain is not null)
         {

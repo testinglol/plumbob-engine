@@ -143,7 +143,7 @@ public sealed record LotScene
         public WallJunction() { }
 
         [SetsRequiredMembers]
-        public WallJunction(int x, int y, int level, int flags, int frame, bool down)
+        public WallJunction(int x, int y, int level, int flags, int frame, bool down, bool roofed = false)
         {
             X = x;
             Y = y;
@@ -151,6 +151,7 @@ public sealed record LotScene
             Flags = flags;
             Frame = frame;
             Down = down;
+            Roofed = roofed;
         }
 
         [JsonPropertyName("x")]
@@ -170,6 +171,9 @@ public sealed record LotScene
 
         [JsonPropertyName("down")]
         public required bool Down { get; init; }
+
+        [JsonPropertyName("roofed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Roofed { get; init; }
     }
 
     // X/Y/Width/Height in medium-zoom units (near = 2 texels/unit, far = 0.5 texels/unit).
@@ -838,6 +842,18 @@ public sealed record LotScene
     [JsonPropertyName("limitations")]
     public required IReadOnlyList<string> Limitations { get; init; }
 
+    [JsonPropertyName("lotThumbnail"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LotThumbnail { get; init; }
+
+    [JsonPropertyName("thumbnailFootprintMinX"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float? ThumbnailFootprintMinX { get; init; }
+
+    [JsonPropertyName("thumbnailFootprintMaxX"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float? ThumbnailFootprintMaxX { get; init; }
+
+    [JsonPropertyName("thumbnailFootprintMaxY"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float? ThumbnailFootprintMaxY { get; init; }
+
     public static LotScene FromJson(string json) =>
         JsonSerializer.Deserialize<LotScene>(json) ?? throw new ContentError("Lot scene JSON decoded to null");
 
@@ -903,23 +919,30 @@ public sealed record LotScene
         }
 
         int terrainCount = payload.Terrain.Length;
-        var placementVertices = new TerrainVertex[terrainCount];
-        var terrainVertices = new TerrainVertex[terrainCount];
         int lotSize = payload.LotSize;
+        TerrainVertex[]? placementVertices = payload.LotThumbnail ? null : new TerrainVertex[terrainCount];
+        var terrainVertices = new TerrainVertex[terrainCount];
+        bool collapseOuterRing = !payload.LotThumbnail && terrainCount == lotSize * lotSize * 6;
         for (int i = 0; i < terrainCount; i++)
         {
             var vertex = payload.Terrain[i];
-            placementVertices[i] = new TerrainVertex(
-                vertex.X, vertex.Y - payload.PlacementLift,
-                (byte)vertex.R, (byte)vertex.G, (byte)vertex.B,
-                (byte)vertex.Dr, (byte)vertex.Dg, (byte)vertex.Db, (byte)vertex.Grass);
+            if (placementVertices is not null)
+            {
+                placementVertices[i] = new TerrainVertex(
+                    vertex.X, vertex.Y - payload.PlacementLift,
+                    (byte)vertex.R, (byte)vertex.G, (byte)vertex.B,
+                    (byte)vertex.Dr, (byte)vertex.Dg, (byte)vertex.Db, (byte)vertex.Grass);
+            }
 
-            int tileIndex = i / 6;
-            int tx = tileIndex % lotSize;
-            int ty = tileIndex / lotSize;
-            var v = (tx == 0 || tx == lotSize - 1 || ty == 0 || ty == lotSize - 1)
-                ? payload.Terrain[tileIndex * 6]
-                : vertex;
+            SimsSimulation.SceneExporter.TerrainVertex v = vertex;
+            if (collapseOuterRing)
+            {
+                int tileIndex = i / 6;
+                int tx = tileIndex % lotSize;
+                int ty = tileIndex / lotSize;
+                if (tx == 0 || tx == lotSize - 1 || ty == 0 || ty == lotSize - 1)
+                    v = payload.Terrain[tileIndex * 6];
+            }
             terrainVertices[i] = new TerrainVertex(
                 v.X, v.Y,
                 (byte)v.R, (byte)v.G, (byte)v.B,
@@ -1003,7 +1026,11 @@ public sealed record LotScene
             SceneryTypes = payload.SceneryTypes is { } st
                 ? st.Select(static t => new SceneryType(t.Guid, t.Name)).ToArray()
                 : null,
-            NonInteractiveObjectIds = payload.NonInteractiveObjectIds
+            NonInteractiveObjectIds = payload.NonInteractiveObjectIds,
+            LotThumbnail = payload.LotThumbnail,
+            ThumbnailFootprintMinX = payload.ThumbnailFootprintMinX,
+            ThumbnailFootprintMaxX = payload.ThumbnailFootprintMaxX,
+            ThumbnailFootprintMaxY = payload.ThumbnailFootprintMaxY
         };
     }
 
@@ -1092,7 +1119,7 @@ public sealed record LotScene
                 Level = s.Level,
                 Room = s.Room,
                 Junction = s.Junction is { } j
-                    ? new WallJunction(j.X, j.Y, j.Level, j.Flags, j.Frame, j.Down)
+                    ? new WallJunction(j.X, j.Y, j.Level, j.Flags, j.Frame, j.Down, j.Roofed)
                     : null,
                 ArchitectureDepth = s.ArchitectureDepth is { } d
                     ? new WallDepth(d.X, d.Y, d.Level, d.Configuration)
@@ -1334,7 +1361,7 @@ public sealed record LotScene
             {
                 if (room is < 0 or > 65535)
                     throw new ContentError("Invalid material room ID");
-                if (roomLimit is int limit && room >= limit)
+                if (roomLimit is int limit && room >= limit && room is not (255 or SceneLighting.PoolAttachmentRoom or 65535))
                     throw new ContentError("Sprite or mesh references a room outside the lighting table");
             }
         }
@@ -1347,7 +1374,7 @@ public sealed record LotScene
                 {
                     if (room is < 0 or > 65535)
                         throw new ContentError("Invalid material room ID");
-                    if (roomLimit is int limit && room >= limit)
+                    if (roomLimit is int limit && room >= limit && room is not (255 or SceneLighting.PoolAttachmentRoom or 65535))
                         throw new ContentError("Sprite or mesh references a room outside the lighting table");
                 }
             }
@@ -1411,9 +1438,13 @@ public sealed record LotScene
 
         if (!wallSurface && (LotWidth is not null || LotHeight is not null))
         {
+            bool validTerrainCount = LotWidth is int lwVal && LotHeight is int lhVal && TerrainVertices is not null
+                && (LotThumbnail
+                    ? TerrainVertices.Count <= lwVal * lhVal * 6 && TerrainVertices.Count % 6 == 0
+                    : TerrainVertices.Count == lwVal * lhVal * 6);
             if (LotWidth is not int lw || LotHeight is not int lh
                 || lw is < 1 or > 128 || lh is < 1 or > 128
-                || TerrainVertices is null || TerrainVertices.Count != lw * lh * 6)
+                || !validTerrainCount)
             {
                 throw new ContentError("Invalid lot terrain grid");
             }

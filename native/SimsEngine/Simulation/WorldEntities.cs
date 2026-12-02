@@ -66,7 +66,10 @@ public sealed class SimulationDialogRecord(string token, XObject owner, XObject?
     public bool? HideBookItem4 { get; internal set; }
     public Formats.IffFile? ImageFile { get; set; }
     public ushort ImageBitmapId { get; set; }
+    internal List<DeferredDialogSoundCue>? DeferredSounds { get; set; }
 }
+
+internal readonly record struct DeferredDialogSoundCue(string Name, short OwnerId, bool Pan, bool Zoom);
 
 public readonly record struct SimulationBookAvailability(short ContextItemId, short ItemId, bool Made);
 

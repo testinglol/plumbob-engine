@@ -258,6 +258,7 @@ public sealed partial class SimulationWorld
         if (tableSlot > 0 && tableSlot <= _objectTableEntries.Count && ReferenceEquals(_objectTableEntries[tableSlot - 1], item))
             _objectTableEntries[tableSlot - 1] = null;
         SavedExecutionStacks.Remove(id);
+        DeferredDialogSounds.Remove(id);
         foreach (var existing in WalkOrder)
         {
             if (existing is not XPerson existingPerson) continue;
@@ -427,6 +428,26 @@ public sealed partial class SimulationWorld
     public bool HasVisibleBlockingDialog => DialogRecords.Any(record => record.Visible && record.Blocking && record.State < 2);
     public bool HasVisibleDialog => DialogRecords.Any(record => record.Visible);
 
+    internal XObject? DeferringDialogSoundOwner { get; set; }
+    internal bool BlockedOnVisibleDialogThisSlice { get; set; }
+    internal List<DeferredDialogSoundCue> TransientSliceSounds { get; } = [];
+    internal Dictionary<short, List<DeferredDialogSoundCue>> DeferredDialogSounds { get; } = [];
+
+    internal void FlushDeferredDialogSounds(SimulationDialogRecord record)
+    {
+        if (DeferredDialogSounds.Remove(record.Owner.Id, out var ownerCues))
+        {
+            foreach (var cue in ownerCues)
+                PlaySoundEvent?.Invoke(cue.Name, cue.OwnerId, cue.Pan, cue.Zoom);
+        }
+        if (record.DeferredSounds is { Count: > 0 } recordCues)
+        {
+            record.DeferredSounds = null;
+            foreach (var cue in recordCues)
+                PlaySoundEvent?.Invoke(cue.Name, cue.OwnerId, cue.Pan, cue.Zoom);
+        }
+    }
+
     public SimulationDialogRecord? CreateMessageDialog(XObject owner, XObject? icon, string title, string message,
         string? yes, string? no, string? cancel, byte kind = 0, bool blocking = true, bool awaitsResponse = true)
     {
@@ -436,7 +457,14 @@ public sealed partial class SimulationWorld
             Visible = blocking ? !HasVisibleBlockingDialog : !HasVisibleDialog,
             State = !awaitsResponse && !blocking ? 1 : 0,
         };
+        if (!record.Visible && ReferenceEquals(DeferringDialogSoundOwner, owner) && TransientSliceSounds.Count > 0)
+        {
+            record.DeferredSounds = [.. TransientSliceSounds];
+            TransientSliceSounds.Clear();
+        }
         DialogRecords.Add(record);
+        if (record.Visible)
+            FlushDeferredDialogSounds(record);
         SyncGenericSimsCall03DialogHandle();
         return record;
     }
@@ -634,12 +662,17 @@ public sealed partial class SimulationWorld
             if (nextBlocking is not null)
             {
                 nextBlocking.Visible = true;
+                FlushDeferredDialogSounds(nextBlocking);
                 return;
             }
         }
         if (HasVisibleDialog) return;
         var next = DialogRecords.FirstOrDefault(record => !record.Visible && record.State < 2);
-        if (next is not null) next.Visible = true;
+        if (next is not null)
+        {
+            next.Visible = true;
+            FlushDeferredDialogSounds(next);
+        }
     }
 
     public XObject? TutorialOwner { get; set; }

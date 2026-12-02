@@ -83,7 +83,7 @@ internal static class NeighborhoodExport
         2 => (21, 30),
         3 => (40, 49),
         5 => (81, 89),
-        7 => (90, 99),
+        7 => (90, 98),
         _ => null
     };
 
@@ -534,6 +534,7 @@ internal static class NeighborhoodExport
             }
         }
 
+        AtomicSaveCommitter.RecoverIfNeeded(profile);
         var locationsId = (ushort)(variant == "unleashed" ? 4 : mode);
         var locationsPath = ResolveUserFile(userPath, gameRoot, "LotLocations.iff")
             ?? throw new FileNotFoundException($"LotLocations.iff not found in {userPath}");
@@ -591,7 +592,7 @@ internal static class NeighborhoodExport
                 if (index > 0) break;
                 throw new InvalidDataException($"Invalid LotLocations entry {index} in STR {locationsId}");
             }
-            if (TownRange(mode) is (int first, int last) && (house < first || house > last)) continue;
+            if (house == 99 || (TownRange(mode) is (int first, int last) && (house < first || house > last))) continue;
 
             var houseName = $"House{house:D2}.iff";
             var roomPath = ResolveUserFile(userPath, gameRoot, Path.Combine("Houses", houseName))
@@ -733,11 +734,7 @@ internal static class NeighborhoodExport
             mode,
             variant,
             neighborhood = Neighborhoods.Current,
-            neighborhoods = Neighborhoods.Installed(profile)
-                .Concat(Neighborhoods.Installed(gameRoot))
-                .Distinct()
-                .Order()
-                .ToArray(),
+            neighborhoods = Neighborhoods.Visible(profile, gameRoot),
             neighborhoodNames = TownNames(profile, gameRoot),
             backgroundResource = config.BackgroundResource,
             backgroundSource = config.BackgroundResource.StartsWith("UIGraphics/", StringComparison.Ordinal)
@@ -790,13 +787,9 @@ internal static class NeighborhoodExport
     private static Dictionary<string, string> TownNames(string profile, string gameRoot)
     {
         var names = new Dictionary<string, string>();
-        var installed = Neighborhoods.Installed(profile)
-            .Concat(Neighborhoods.Installed(gameRoot))
-            .Distinct()
-            .Order();
+        var installed = Neighborhoods.Visible(profile, gameRoot);
         foreach (var number in installed)
         {
-            if (number == 1) continue;
             var dirName = Neighborhoods.DirectoryName(number);
             var dir = Path.Combine(profile, dirName);
             if (!Directory.Exists(dir)) dir = Path.Combine(gameRoot, dirName);

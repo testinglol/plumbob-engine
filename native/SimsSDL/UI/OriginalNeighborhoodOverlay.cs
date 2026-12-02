@@ -16,8 +16,6 @@ public enum BannerAction
     Quit,
     Internet,
     Credits,
-    Previous,
-    Next,
     ImportFamily,
     Downtown,
     SimsLogo,
@@ -26,7 +24,8 @@ public enum BannerAction
     StudioTown,
     MagicTown,
     ReturnHome,
-    Mods
+    Mods,
+    Neighborhoods
 }
 
 public static class BannerActionExtensions
@@ -61,8 +60,7 @@ public static class BannerActionExtensions
         BannerAction.Quit => "exit",
         BannerAction.Internet => "inetbtn",
         BannerAction.Mods => "mods",
-        BannerAction.Previous => "previous",
-        BannerAction.Next => "next",
+        BannerAction.Neighborhoods => "neighborhoods",
         BannerAction.ImportFamily => "import",
         BannerAction.Downtown => "downtown",
         BannerAction.SimsLogo => "thesimslogo",
@@ -76,16 +74,13 @@ public static class BannerActionExtensions
 
     public static VectorBannerRenderer.ButtonKind VectorButtonKind(this BannerAction action) => action switch
     {
-        BannerAction.Previous or BannerAction.Next => VectorBannerRenderer.ButtonKind.SmallArrow26,
-        BannerAction.Internet or BannerAction.Mods => VectorBannerRenderer.ButtonKind.InsetRing39,
+        BannerAction.Internet => VectorBannerRenderer.ButtonKind.InsetRing39,
         _ => VectorBannerRenderer.ButtonKind.Medallion53
     };
 
     public static float RingCenterX1x(this BannerAction action) => action switch
     {
-        BannerAction.Previous => 12.94f,
-        BannerAction.Next => 13.19f,
-        BannerAction.Internet or BannerAction.Mods => 19.97f,
+        BannerAction.Internet => 19.97f,
         BannerAction.SelectFamily => 24.32f,
         BannerAction.ImportFamily => 24.56f,
         BannerAction.Downtown => 24.87f,
@@ -104,17 +99,18 @@ public static class BannerActionExtensions
             or BannerAction.StudioTown
             or BannerAction.MagicTown
             or BannerAction.Quit
-            or BannerAction.ReturnHome;
+            or BannerAction.ReturnHome
+            or BannerAction.Neighborhoods
+            or BannerAction.Mods;
 
     public static string Resource(this BannerAction action, int mapMode) => action switch
     {
         BannerAction.SelectFamily => "UIGraphics/NghUI/MoveIn.bmp",
         BannerAction.Bulldoze => mapMode == 1 ? "UIGraphics/NghUI/Bulldoze.bmp" : "UIGraphics/Downtown/Bulldoze.bmp",
         BannerAction.Quit => "UIGraphics/NghUI/Exit.bmp",
-        BannerAction.Internet or BannerAction.Mods => "UIGraphics/NghUI/InetBtn.bmp",
+        BannerAction.Internet => "UIGraphics/NghUI/InetBtn.bmp",
+        BannerAction.Mods or BannerAction.Neighborhoods => "UIGraphics/NghUI/MoveIn.bmp",
         BannerAction.Credits => "UIGraphics/Nbhd/CreditBtn.BMP",
-        BannerAction.Previous => "UIGraphics/NghUI/Previous.bmp",
-        BannerAction.Next => "UIGraphics/NghUI/Next.bmp",
         BannerAction.ImportFamily => mapMode switch
         {
             2 => "UIGraphics/Downtown/Import.bmp",
@@ -138,11 +134,10 @@ public static class BannerActionExtensions
         BannerAction.SelectFamily => new CGPoint(200, 0),
         BannerAction.Bulldoze => new CGPoint(mapMode == 1 ? 300 : 373, 0),
         BannerAction.Quit => new CGPoint(600, 0),
-        BannerAction.Mods => new CGPoint(724, 1.15),
-        BannerAction.Internet => new CGPoint(762, 1.15),
+        BannerAction.Neighborhoods => new CGPoint(150, 0),
+        BannerAction.Mods => new CGPoint(mapMode == 1 ? 650 : 472, 0),
+        BannerAction.Internet => new CGPoint(758, 0),
         BannerAction.Credits => new CGPoint(195, 540),
-        BannerAction.Previous => new CGPoint(106, 1.85),
-        BannerAction.Next => new CGPoint(141, 1.85),
         BannerAction.ImportFamily => new CGPoint(mapMode == 1 ? 250 : 422, 0),
         BannerAction.Downtown => new CGPoint(400, 0),
         BannerAction.SimsLogo => new CGPoint(5, 0),
@@ -162,8 +157,6 @@ public static class BannerActionExtensions
         BannerAction.Bulldoze => 1,
         BannerAction.Quit => 2,
         BannerAction.Internet => 3,
-        BannerAction.Previous => 4,
-        BannerAction.Next => 5,
         BannerAction.ImportFamily => 6,
         BannerAction.Downtown => 7,
         BannerAction.Credits or BannerAction.SimsLogo => 8,
@@ -196,6 +189,7 @@ public static class BannerActionExtensions
     {
         BannerAction.ReturnHome => "Return to Neighborhood View",
         BannerAction.Mods => "Mods & Custom Content",
+        BannerAction.Neighborhoods => "Choose Neighborhood",
         _ => FallbackTooltips[action.TooltipIndex()]
     };
 
@@ -518,12 +512,23 @@ public sealed class OriginalNeighborhoodOverlay
         }
     }
 
-    private sealed record House(
-        Manifest.Entry Entry,
-        OriginalGameplayOverlay.Image Closed,
-        OriginalGameplayOverlay.Image Open,
-        CGRect HitRect,
-        IReadOnlyList<OriginalGameplayOverlay.Image?> MemberPortraits);
+    private sealed class House(
+        Manifest.Entry entry,
+        OriginalGameplayOverlay.Image closed,
+        OriginalGameplayOverlay.Image open,
+        CGRect hitRect,
+        IReadOnlyList<OriginalGameplayOverlay.Image?> memberPortraits)
+    {
+        public Manifest.Entry Entry { get; } = entry;
+        public OriginalGameplayOverlay.Image Closed { get; set; } = closed;
+        public OriginalGameplayOverlay.Image Open { get; set; } = open;
+        public double XOff { get; set; } = entry.XOff;
+        public double BaseYOff { get; set; } = entry.BaseYOff;
+        public double AddYOff { get; set; } = entry.AddYOff;
+        public bool HasHighResThumbnail { get; set; }
+        public CGRect HitRect { get; } = hitRect;
+        public IReadOnlyList<OriginalGameplayOverlay.Image?> MemberPortraits { get; } = memberPortraits;
+    }
 
     private sealed record RolloverCard(
         int House,
@@ -640,8 +645,6 @@ public sealed class OriginalNeighborhoodOverlay
     private readonly OriginalGameplayOverlay.Image _outerFill;
     private readonly OriginalGameplayOverlay.Image? _largeBackground;
     private readonly ExtendedNeighborhoodBackdrop.Result? _extendedBackground;
-    private readonly OriginalGameplayOverlay.Image _frameShadow;
-    private readonly OriginalGameplayOverlay.Image _frameHighlight;
     public int Mode { get; }
     public int Neighborhood { get; }
     private readonly Dictionary<int, string> _townNames;
@@ -653,6 +656,44 @@ public sealed class OriginalNeighborhoodOverlay
     private readonly House[] _houses;
     private readonly House[] _housesBackToFront;
     private readonly IReadOnlyList<Manifest.Entry> _entries;
+
+    internal IReadOnlyList<Manifest.Entry> HouseEntries => _entries;
+
+    internal void ApplyHighResHouseThumbnail(
+        int house,
+        OriginalGameplayOverlay.Image closed,
+        OriginalGameplayOverlay.Image open,
+        double xOff,
+        double baseYOff,
+        double addYOff)
+    {
+        for (int i = 0; i < _houses.Length; i++)
+        {
+            if (_houses[i].Entry.House == house)
+            {
+                _houses[i].Closed = closed;
+                _houses[i].Open = open;
+                _houses[i].XOff = xOff;
+                _houses[i].BaseYOff = baseYOff;
+                _houses[i].AddYOff = addYOff;
+                _houses[i].HasHighResThumbnail = true;
+                break;
+            }
+        }
+    }
+
+    internal (int ClosedPixelWidth, int ClosedPixelHeight, int OpenPixelWidth, int OpenPixelHeight)? HouseTexturePixelSize(int house)
+    {
+        for (int i = 0; i < _houses.Length; i++)
+        {
+            if (_houses[i].Entry.House == house)
+            {
+                var h = _houses[i];
+                return (h.Closed.Texture.Width, h.Closed.Texture.Height, h.Open.Texture.Width, h.Open.Texture.Height);
+            }
+        }
+        return null;
+    }
 
     public IReadOnlyList<OriginalFamilyPickerOverlay.Family> Families { get; }
 
@@ -944,7 +985,7 @@ public sealed class OriginalNeighborhoodOverlay
             if (present)
                 installed.Add(action);
 
-            if (action == BannerAction.Mods)
+            if (action is BannerAction.Mods or BannerAction.Neighborhoods)
             {
                 tips[action] = action.FallbackTooltip();
             }
@@ -1116,6 +1157,13 @@ public sealed class OriginalNeighborhoodOverlay
                     new CGPoint(ExtendedNeighborhoodBackdrop.LogicalOffsetX, ExtendedNeighborhoodBackdrop.LogicalOffsetY),
                     extendedFrames);
             }
+            else if (extendedBackground is not null
+                && waterScratch is not null
+                && rawBitmaps.Length == 1
+                && ExtendedNeighborhoodBackdrop.TryCreateStaticForegroundLayer(waterScratch, rawBitmaps[0], ox, oy) is { } fgLayer)
+            {
+                animations[layerIdx] = new Animation(fgLayer.Position, [fgLayer.Image]);
+            }
             else
             {
                 if (waterOom)
@@ -1149,24 +1197,24 @@ public sealed class OriginalNeighborhoodOverlay
                 var bmp = new SimsBitmap(content.Read(path));
                 if (bmp.Width >= 64 && bmp.Height >= 64)
                 {
-                    // Extract a clean 64x64 9-slice frame from the outer 32px border of largeback.bmp so its
-                    // baked-in 1024x768 center cutout shadow does not appear as a second floating box on widescreen/4K.
-                    byte[] cleanFrame = new byte[64 * 64 * 4];
-                    for (int y = 0; y < 64; y++)
+                    int fh = bmp.Height;
+                    int sx = Math.Min(32, bmp.Width - 1);
+                    byte[] cleanFrame = new byte[64 * fh * 4];
+                    for (int y = 0; y < fh; y++)
                     {
-                        int sy = y < 32 ? y : bmp.Height - (64 - y);
+                        int sy = Math.Clamp(y, 16, Math.Max(16, fh - 17));
+                        int src = (sy * bmp.Width + sx) * 4;
+                        byte r = bmp.Rgba[src], g = bmp.Rgba[src + 1], b = bmp.Rgba[src + 2];
                         for (int x = 0; x < 64; x++)
                         {
-                            int sx = x < 32 ? x : bmp.Width - (64 - x);
-                            int src = (sy * bmp.Width + sx) * 4;
                             int dst = (y * 64 + x) * 4;
-                            cleanFrame[dst] = bmp.Rgba[src];
-                            cleanFrame[dst + 1] = bmp.Rgba[src + 1];
-                            cleanFrame[dst + 2] = bmp.Rgba[src + 2];
+                            cleanFrame[dst] = r;
+                            cleanFrame[dst + 1] = g;
+                            cleanFrame[dst + 2] = b;
                             cleanFrame[dst + 3] = 255;
                         }
                     }
-                    loadedLargeBack = OriginalGameplayOverlay.CreateImage(device, 64, 64, cleanFrame);
+                    loadedLargeBack = OriginalGameplayOverlay.CreateImage(device, 64, fh, cleanFrame);
                 }
                 else
                 {
@@ -1179,39 +1227,11 @@ public sealed class OriginalNeighborhoodOverlay
             }
         }
         _largeBackground = loadedLargeBack;
-
-        _frameShadow = OriginalGameplayOverlay.CreateImage(device, 1, 1, [0, 6, 48, 255]);
-        _frameHighlight = OriginalGameplayOverlay.CreateImage(device, 1, 1, [74, 90, 148, 255]);
         Background = OriginalGameplayOverlay.CreateImage(device, backgroundBitmap.Width, backgroundBitmap.Height, backgroundPixels);
 
         Mode = manifest.Mode;
         Neighborhood = manifest.Neighborhood ?? 1;
-
-        if (manifest.Mode == 1)
-        {
-            OriginalGameplayOverlay.Image? numImg = null;
-            foreach (string fontPath in new[] { "UIGraphics/Fonts/variablesans_12.ffn", "UIGraphics/Fonts/variablesans_11.ffn", "UIGraphics/Fonts/variablesans_10.ffn" })
-            {
-                try
-                {
-                    var numberFont = new SimsBitmapFont(content.Read(fontPath));
-                    numImg = OriginalGameplayOverlay.Text(
-                        Neighborhood.ToString(CultureInfo.InvariantCulture),
-                        numberFont,
-                        device,
-                        (255, 255, 255));
-                    break;
-                }
-                catch
-                {
-                }
-            }
-            _neighborhoodNumberImage = numImg;
-        }
-        else
-        {
-            _neighborhoodNumberImage = null;
-        }
+        _neighborhoodNumberImage = null;
 
         Neighborhoods = (manifest.Neighborhoods ?? [Neighborhood])
             .Where(static n => n is >= 1 and <= 99)
@@ -1228,7 +1248,8 @@ public sealed class OriginalNeighborhoodOverlay
         }
         _townNames = townNames;
 
-        _entries = manifest.Entries;
+        var visibleEntries = manifest.Entries.Where(static e => e.House != 99).ToArray();
+        _entries = visibleEntries;
         Families = manifest.Families ?? [];
         Imports = (manifest.Imports ?? []).Take(256).ToArray();
         _importEnabled = manifest.ImportEnabled ?? false;
@@ -1241,10 +1262,10 @@ public sealed class OriginalNeighborhoodOverlay
         Music = manifest.Music;
         AmbientSound = manifest.AmbientSound;
 
-        var houses = new House[manifest.Entries.Count];
-        for (int entryIdx = 0; entryIdx < manifest.Entries.Count; entryIdx++)
+        var houses = new House[visibleEntries.Length];
+        for (int entryIdx = 0; entryIdx < visibleEntries.Length; entryIdx++)
         {
-            var entry = manifest.Entries[entryIdx];
+            var entry = visibleEntries[entryIdx];
             if (entry.House is < 0 or > 100
                 || !float.IsFinite(entry.X) || !float.IsFinite(entry.Y)
                 || entry.ClosedImageWidth <= 0 || entry.ClosedImageHeight <= 0
@@ -1321,19 +1342,22 @@ public sealed class OriginalNeighborhoodOverlay
 
     public static int? ModeForDialogKind(byte kind) => NeighborhoodTravel.ModeForDialogKind(kind);
 
-    private string? ResolveSessionFile(string path)
+    private string? ResolveSessionFile(string path) =>
+        ResolveSessionFileInRoot(_sessionRoot, path);
+
+    private static string? ResolveSessionFileInRoot(string sessionRoot, string path)
     {
         if (string.IsNullOrEmpty(path))
             return null;
 
         string candidate = Path.IsPathRooted(path)
             ? path
-            : Path.Combine(_sessionRoot, path);
+            : Path.Combine(sessionRoot, path);
         string resolved = LotScene.ResolveRealPath(candidate);
         StringComparison cmp = OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
-        string rootPrefix = _sessionRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+        string rootPrefix = sessionRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             + Path.DirectorySeparatorChar;
         if (!resolved.StartsWith(rootPrefix, cmp))
             return null;
@@ -1362,7 +1386,7 @@ public sealed class OriginalNeighborhoodOverlay
         return bitmap;
     }
 
-    private double TopChromeY(double top) => _extendedBackground is not null ? 0.0 : top;
+    private double TopChromeY(double top) => _extendedBackground is { OffsetY: < 0 } ? 0.0 : top;
 
     private (double Left, double Top, double Factor) Transform(CGSize canvas, float uiScale = 1f)
     {
@@ -1370,7 +1394,7 @@ public sealed class OriginalNeighborhoodOverlay
         double w = _canvasWidth;
         double h = _canvasHeight;
         double fit = Math.Max(0.001, Math.Min(canvas.Width / w, canvas.Height / h));
-        double factor = _extendedBackground is { } ext
+        double factor = _extendedBackground is { } ext && (ext.Width > w || ext.Height > h)
             ? Math.Max(fit, Math.Max(canvas.Width / ext.Width, canvas.Height / ext.Height))
             : fit;
         double left = (canvas.Width - w * factor) / 2.0;
@@ -1575,7 +1599,7 @@ public sealed class OriginalNeighborhoodOverlay
         string bannerResPath = mode == 1 ? "UIGraphics/NghUI/banner_neighborhood.bmp" : "UIGraphics/NghUI/banner_downtown.bmp";
         bool bannerOverriddenByMod = _content.Packs.Assets.ContainsKey(PackContentPaths.ResourceKey(bannerResPath));
 
-        if (vectorEnabled && !bannerOverriddenByMod)
+        if (!bannerOverriddenByMod)
         {
             float[] collarCenters = actions
                 .Where(static a => a.HasLowerCollarBulge())
@@ -1600,11 +1624,11 @@ public sealed class OriginalNeighborhoodOverlay
         foreach (var action in actions)
         {
             string resPath = action.Resource(mode);
-            bool modOverridden = action != BannerAction.Mods
+            bool modOverridden = action is not (BannerAction.Mods or BannerAction.Neighborhoods)
                 && _content.Packs.Assets.ContainsKey(PackContentPaths.ResourceKey(resPath));
             string? stem = action.VectorSvgStem();
 
-            if (!modOverridden && stem is not null && (vectorEnabled || action == BannerAction.Mods) && VectorBannerRenderer.HasEmbeddedSvg(stem))
+            if (!modOverridden && stem is not null && (vectorEnabled || action is BannerAction.Mods or BannerAction.Neighborhoods) && VectorBannerRenderer.HasEmbeddedSvg(stem))
             {
                 var raster = action == BannerAction.SimsLogo
                     ? VectorBannerRenderer.RenderSimsLogo(vectorScale)
@@ -1624,28 +1648,14 @@ public sealed class OriginalNeighborhoodOverlay
         }
 
         _bannerButtons = sheets;
+        _neighborhoodNumberImage = null;
+    }
 
-        if (mode == 1 && Neighborhood > 0)
-        {
-            OriginalGameplayOverlay.Image? numImg = null;
-            foreach (string fontPath in new[] { "UIGraphics/Fonts/variablesans_12.ffn", "UIGraphics/Fonts/variablesans_11.ffn", "UIGraphics/Fonts/variablesans_10.ffn" })
-            {
-                try
-                {
-                    var numberFont = new SimsBitmapFont(_content.Read(fontPath));
-                    numImg = OriginalGameplayOverlay.Text(
-                        Neighborhood.ToString(CultureInfo.InvariantCulture),
-                        numberFont,
-                        _device,
-                        (255, 255, 255));
-                    break;
-                }
-                catch
-                {
-                }
-            }
-            _neighborhoodNumberImage = numImg;
-        }
+    public void SetTownName(int neighborhood, string name)
+    {
+        if (!string.IsNullOrWhiteSpace(name))
+            _townNames[neighborhood] = name.Length > 40 ? name[..40] : name;
+        _bannerTip = null;
     }
 
     public void ClearTextCaches()
@@ -1927,11 +1937,66 @@ public sealed class OriginalNeighborhoodOverlay
         return card;
     }
 
+    public sealed class ParsedWebExport
+    {
+        private readonly IReadOnlyList<Manifest.Entry> _entries;
+        private readonly IReadOnlyList<OriginalFamilyPickerOverlay.Family> _families;
+        private readonly string _sessionRoot;
+
+        internal ParsedWebExport(
+            IReadOnlyList<Manifest.Entry> entries,
+            IReadOnlyList<OriginalFamilyPickerOverlay.Family> families,
+            string sessionRoot)
+        {
+            _entries = entries;
+            _families = families;
+            _sessionRoot = sessionRoot;
+        }
+
+        public IReadOnlyList<(int House, string Thumbnail, string Exterior, string Floor1, string? Floor2)> WebHouseRenderRequests =>
+            BuildWebHouseRenderRequests(_entries, _sessionRoot);
+
+        public IReadOnlyList<NeighborhoodWebExport.Family> WebFamilies(
+            IReadOnlyDictionary<int, NeighborhoodWebExport.HouseViews>? houseViews = null) =>
+            BuildWebFamilies(_entries, _families, _sessionRoot, houseViews);
+    }
+
+    public static ParsedWebExport ReadWebExportManifest(string manifestPath, string sessionPath)
+    {
+        ArgumentNullException.ThrowIfNull(manifestPath);
+        ArgumentNullException.ThrowIfNull(sessionPath);
+
+        var manifestInfo = new FileInfo(manifestPath);
+        if (!manifestInfo.Exists)
+            throw new FileNotFoundException("Neighborhood manifest not found", manifestPath);
+        if (manifestInfo.Length > 4 * 1024 * 1024)
+            throw new ContentError("Neighborhood manifest exceeds 4 MiB");
+
+        byte[] manifestData = File.ReadAllBytes(manifestPath);
+        if (manifestData.Length > 4 * 1024 * 1024)
+            throw new ContentError("Neighborhood manifest exceeds 4 MiB");
+
+        var manifest = JsonSerializer.Deserialize<Manifest>(manifestData)
+            ?? throw new ContentError("Neighborhood manifest decoded to null");
+        string root = LotScene.ResolveRealPath(sessionPath);
+        return new ParsedWebExport(manifest.Entries, manifest.Families ?? [], root);
+    }
+
     public IReadOnlyList<NeighborhoodWebExport.Family> WebFamilies(
-        IReadOnlyDictionary<int, NeighborhoodWebExport.HouseViews>? houseViews = null)
+        IReadOnlyDictionary<int, NeighborhoodWebExport.HouseViews>? houseViews = null) =>
+        BuildWebFamilies(_entries, Families, _sessionRoot, houseViews);
+
+    public IReadOnlyList<(int House, string Thumbnail, string Exterior, string Floor1, string? Floor2)> WebHouseRenderRequests =>
+        BuildWebHouseRenderRequests(_entries, _sessionRoot);
+
+    private static IReadOnlyList<NeighborhoodWebExport.Family> BuildWebFamilies(
+        IReadOnlyList<Manifest.Entry> entries,
+        IReadOnlyList<OriginalFamilyPickerOverlay.Family> families,
+        string sessionRoot,
+        IReadOnlyDictionary<int, NeighborhoodWebExport.HouseViews>? houseViews)
     {
         var result = new List<NeighborhoodWebExport.Family>();
-        foreach (var entry in _entries)
+        foreach (var entry in entries)
         {
             if (!entry.Occupied || !entry.Residential || string.IsNullOrEmpty(entry.FamilyName))
                 continue;
@@ -1946,9 +2011,9 @@ public sealed class OriginalNeighborhoodOverlay
                 friends: entry.FamilyFriends ?? 0,
                 cashBalance: entry.FamilyCashBalance,
                 memberNames: entry.MemberNames ?? [],
-                memberThumbnails: ThumbnailData(entry.MemberImages),
+                memberThumbnails: ThumbnailData(entry.MemberImages, sessionRoot),
                 memberProfiles: entry.MemberProfiles ?? [],
-                scrapbookPhotos: ScrapbookPhotos(entry.ScrapbookPhotos),
+                scrapbookPhotos: ScrapbookPhotos(entry.ScrapbookPhotos, sessionRoot),
                 houseViews: views,
                 houseSquareFeet: entry.HouseSquareFeet,
                 houseBathrooms: entry.HouseBathrooms,
@@ -1962,7 +2027,7 @@ public sealed class OriginalNeighborhoodOverlay
                 houseLayoutRating: entry.HouseLayoutRating));
         }
 
-        foreach (var fam in Families)
+        foreach (var fam in families)
         {
             result.Add(new NeighborhoodWebExport.Family(
                 name: fam.Name,
@@ -1977,30 +2042,32 @@ public sealed class OriginalNeighborhoodOverlay
         return result;
     }
 
-    public IReadOnlyList<(int House, string Thumbnail, string Exterior, string Floor1, string? Floor2)> WebHouseRenderRequests
+    private static IReadOnlyList<(int House, string Thumbnail, string Exterior, string Floor1, string? Floor2)> BuildWebHouseRenderRequests(
+        IReadOnlyList<Manifest.Entry> entries,
+        string sessionRoot)
     {
-        get
+        var requests = new List<(int, string, string, string, string?)>();
+        foreach (var entry in entries)
         {
-            var requests = new List<(int, string, string, string, string?)>();
-            foreach (var entry in _entries)
+            if (!entry.Occupied || !entry.Residential || entry.RenderScenes is not { } scenes)
+                continue;
+            if (ResolveSessionFileInRoot(sessionRoot, scenes.Thumbnail) is not { } thumbnail
+                || ResolveSessionFileInRoot(sessionRoot, scenes.Exterior) is not { } exterior
+                || ResolveSessionFileInRoot(sessionRoot, scenes.Floor1) is not { } floor1)
             {
-                if (!entry.Occupied || !entry.Residential || entry.RenderScenes is not { } scenes)
-                    continue;
-                if (ResolveSessionFile(scenes.Thumbnail) is not { } thumbnail
-                    || ResolveSessionFile(scenes.Exterior) is not { } exterior
-                    || ResolveSessionFile(scenes.Floor1) is not { } floor1)
-                {
-                    continue;
-                }
-
-                string? floor2 = scenes.Floor2 is not null ? ResolveSessionFile(scenes.Floor2) : null;
-                requests.Add((entry.House, thumbnail, exterior, floor1, floor2));
+                continue;
             }
-            return requests;
+
+            string? floor2 = scenes.Floor2 is not null ? ResolveSessionFileInRoot(sessionRoot, scenes.Floor2) : null;
+            requests.Add((entry.House, thumbnail, exterior, floor1, floor2));
         }
+        return requests;
     }
 
-    private IReadOnlyList<byte[]?> ThumbnailData(IReadOnlyList<string?>? paths)
+    private IReadOnlyList<byte[]?> ThumbnailData(IReadOnlyList<string?>? paths) =>
+        ThumbnailData(paths, _sessionRoot);
+
+    private static IReadOnlyList<byte[]?> ThumbnailData(IReadOnlyList<string?>? paths, string sessionRoot)
     {
         if (paths is null || paths.Count == 0)
             return [];
@@ -2010,7 +2077,7 @@ public sealed class OriginalNeighborhoodOverlay
         {
             if (paths[i] is not { } path)
                 continue;
-            if (ResolveSessionFile(path) is not { } file)
+            if (ResolveSessionFileInRoot(sessionRoot, path) is not { } file)
                 continue;
             try
             {
@@ -2024,8 +2091,9 @@ public sealed class OriginalNeighborhoodOverlay
         return result;
     }
 
-    private IReadOnlyList<NeighborhoodWebExport.ScrapbookPhoto> ScrapbookPhotos(
-        IReadOnlyList<Manifest.Entry.ScrapbookPhotoSource>? sources)
+    private static IReadOnlyList<NeighborhoodWebExport.ScrapbookPhoto> ScrapbookPhotos(
+        IReadOnlyList<Manifest.Entry.ScrapbookPhotoSource>? sources,
+        string sessionRoot)
     {
         if (sources is null || sources.Count == 0)
             return [];
@@ -2035,16 +2103,16 @@ public sealed class OriginalNeighborhoodOverlay
         {
             var source = sources[i];
             result[i] = new NeighborhoodWebExport.ScrapbookPhoto(
-                WebImageData(source.Image),
-                source.Thumbnail is not null ? WebImageData(source.Thumbnail) : null,
+                WebImageData(source.Image, sessionRoot),
+                source.Thumbnail is not null ? WebImageData(source.Thumbnail, sessionRoot) : null,
                 source.Caption);
         }
         return result;
     }
 
-    private byte[]? WebImageData(string path)
+    private static byte[]? WebImageData(string path, string sessionRoot)
     {
-        if (ResolveSessionFile(path) is not { } file)
+        if (ResolveSessionFileInRoot(sessionRoot, path) is not { } file)
             return null;
         var info = new FileInfo(file);
         if (info.Length > 32 * 1024 * 1024)
@@ -2062,11 +2130,11 @@ public sealed class OriginalNeighborhoodOverlay
     public bool IsEnabled(BannerAction action) => action switch
     {
         BannerAction.Quit or BannerAction.Bulldoze or BannerAction.ReturnHome or BannerAction.SimsLogo or BannerAction.Mods => true,
+        BannerAction.Neighborhoods => Mode == 1,
         BannerAction.ImportFamily => _importEnabled,
         BannerAction.SelectFamily => Mode == 1 || Mode == 7,
         BannerAction.Credits => Mode == 1,
         BannerAction.Internet => Mode is 1 or 2 or 3 or 5,
-        BannerAction.Previous or BannerAction.Next => Mode == 1 && Neighborhoods.Distinct().Count() > 1,
         BannerAction.Downtown or BannerAction.Vacation or BannerAction.StudioTown or BannerAction.MagicTown =>
             _installedBannerActions.Contains(action),
         BannerAction.Rezone => true,
@@ -2090,12 +2158,27 @@ public sealed class OriginalNeighborhoodOverlay
 
     public BannerAction? BannerActionAt(CGPoint point, CGSize canvas, float uiScale = 1f)
     {
+        var (left, _, factor) = Transform(canvas, uiScale);
+        BannerAction? best = null;
+        double bestDx = double.PositiveInfinity;
         foreach (var action in BannerActionExtensions.AllCases)
         {
-            if (_bannerButtons.ContainsKey(action) && BannerRect(action, canvas, uiScale).Contains(point))
-                return action;
+            if (!_bannerButtons.ContainsKey(action))
+                continue;
+            var rect = BannerRect(action, canvas, uiScale);
+            if (!rect.Contains(point))
+                continue;
+            double cx = action == BannerAction.Credits || action == BannerAction.SimsLogo
+                ? rect.MidX
+                : left + (action.Position(Mode).X + action.RingCenterX1x()) * factor;
+            double dx = Math.Abs(point.X - cx);
+            if (dx < bestDx)
+            {
+                bestDx = dx;
+                best = action;
+            }
         }
-        return null;
+        return best;
     }
 
     public void UpdateBannerHover(CGPoint point, CGSize canvas, bool quickTips, float uiScale = 1f)
@@ -2143,13 +2226,12 @@ public sealed class OriginalNeighborhoodOverlay
         if (!_bannerTooltips.TryGetValue(action, out string? text))
             return null;
 
-        if ((action == BannerAction.Previous || action == BannerAction.Next)
-            && Mode == 1
-            && NeighborhoodAfter(Neighborhood, Neighborhoods, forward: action == BannerAction.Next) is int target
-            && target != Neighborhood
-            && _townNames.TryGetValue(target, out string? name))
+        if (action == BannerAction.Neighborhoods && Mode == 1)
         {
-            return $"{text}: {name}";
+            string currentName = _townNames.TryGetValue(Neighborhood, out string? n) && !string.IsNullOrWhiteSpace(n)
+                ? n
+                : $"Neighborhood {Neighborhood.ToString(CultureInfo.InvariantCulture)}";
+            return $"{text}: {currentName}";
         }
         return text;
     }
@@ -2199,40 +2281,21 @@ public sealed class OriginalNeighborhoodOverlay
         var backgroundRect = new CGRect(left, top, _canvasWidth * factor, _canvasHeight * factor);
         var items = new List<DrawItem>();
 
-        if (_extendedBackground is { } extendedBackground)
-        {
-            var extendedRect = new CGRect(
+        var mapRect = _extendedBackground is { } extendedBackground
+            ? new CGRect(
                 left + extendedBackground.OffsetX * factor,
                 top + extendedBackground.OffsetY * factor,
                 extendedBackground.Width * factor,
-                extendedBackground.Height * factor);
-            items.Add(new DrawItem(extendedBackground.Image, extendedRect));
-        }
-        else
-        {
-            if (left > 0 || top > 0)
-            {
-                if (_largeBackground is { } largeBackground)
-                {
-                    items.AddRange(NineSlice(
-                        largeBackground,
-                        new CGRect(0, 0, canvas.Width, canvas.Height),
-                        requestedEdge: 16 * factor,
-                        sourceEdge: 16));
-                    double border = Math.Max(1.0, factor);
-                    items.Add(new DrawItem(_frameShadow, new CGRect(backgroundRect.MinX - border, backgroundRect.MinY - border, backgroundRect.Width + border * 2, border)));
-                    items.Add(new DrawItem(_frameShadow, new CGRect(backgroundRect.MinX - border, backgroundRect.MinY, border, backgroundRect.Height)));
-                    items.Add(new DrawItem(_frameHighlight, new CGRect(backgroundRect.MinX - border, backgroundRect.MaxY, backgroundRect.Width + border * 2, border)));
-                    items.Add(new DrawItem(_frameHighlight, new CGRect(backgroundRect.MaxX, backgroundRect.MinY, border, backgroundRect.Height)));
-                }
-                else
-                {
-                    items.Add(new DrawItem(_outerFill, new CGRect(0, 0, canvas.Width, canvas.Height)));
-                }
-            }
+                extendedBackground.Height * factor)
+            : backgroundRect;
 
-            items.Add(new DrawItem(Background, backgroundRect));
+        bool hasSurround = mapRect.MinX > 0.5 || mapRect.MinY > 0.5 || mapRect.MaxX < canvas.Width - 0.5 || mapRect.MaxY < canvas.Height - 0.5;
+        if (hasSurround)
+        {
+            items.Add(new DrawItem(_largeBackground ?? _outerFill, new CGRect(0, 0, canvas.Width, canvas.Height)));
         }
+
+        items.Add(new DrawItem(_extendedBackground?.Image ?? Background, mapRect));
 
         void AppendAnimations(bool multiFrame)
         {
@@ -2268,19 +2331,25 @@ public sealed class OriginalNeighborhoodOverlay
         {
             var entry = house.Entry;
             double scale = factor / _houseScale;
-            double x = left + entry.X * factor + (entry.XOff / 2.0 - entry.ClosedImageWidth / 2.0) * scale;
-            double y = top + entry.Y * factor + (entry.BaseYOff / 2.0 - entry.ClosedImageHeight / 2.0) * scale;
-            if (_extendedBackground is null || entry.LotHasHouse != false)
+            double closedW = house.Closed.Size.Width;
+            double closedH = house.Closed.Size.Height;
+            double x = left + entry.X * factor + (house.XOff / 2.0 - closedW / 2.0) * scale;
+            double y = top + entry.Y * factor + (house.BaseYOff / 2.0 - closedH / 2.0) * scale;
+            bool isHovered = HoveredHouse == entry.House;
+            if ((_extendedBackground is null || entry.LotHasHouse != false) && !(isHovered && house.HasHighResThumbnail))
             {
                 items.Add(new DrawItem(
                     house.Closed,
-                    new CGRect(x, y, entry.ClosedImageWidth * scale, entry.ClosedImageHeight * scale)));
+                    new CGRect(x, y, closedW * scale, closedH * scale)));
             }
 
-            if (HoveredHouse == entry.House)
+            if (isHovered)
             {
-                double openY = y - entry.AddYOff * scale;
-                var openRect = new CGRect(x, openY, entry.OpenImageWidth * scale, entry.OpenImageHeight * scale);
+                double openW = house.Open.Size.Width;
+                double openH = house.Open.Size.Height;
+                double openX = left + entry.X * factor + (house.XOff / 2.0 - openW / 2.0) * scale;
+                double openY = y - house.AddYOff * scale;
+                var openRect = new CGRect(openX, openY, openW * scale, openH * scale);
                 items.Add(new DrawItem(house.Open, openRect));
 
                 if (entry.OnVacation == true && _vacationMark is { } mark)
@@ -2406,6 +2475,11 @@ public sealed class OriginalNeighborhoodOverlay
             }
         }
 
+        if (hasSurround)
+        {
+            AppendSurroundMask(canvas, mapRect, factor, items);
+        }
+
         double chromeTop = TopChromeY(top);
         if (_travelFilter is null && _banner is { } banner)
         {
@@ -2477,6 +2551,31 @@ public sealed class OriginalNeighborhoodOverlay
         return items;
     }
 
+    private void AppendSurroundMask(CGSize canvas, CGRect mapRect, double factor, List<DrawItem> items)
+    {
+        _ = factor;
+        ReadOnlySpan<CGRect> margins =
+        [
+            new(0, 0, Math.Max(0, mapRect.MinX), canvas.Height),
+            new(mapRect.MaxX, 0, Math.Max(0, canvas.Width - mapRect.MaxX), canvas.Height),
+            new(mapRect.MinX, 0, mapRect.Width, Math.Max(0, mapRect.MinY)),
+            new(mapRect.MinX, mapRect.MaxY, mapRect.Width, Math.Max(0, canvas.Height - mapRect.MaxY)),
+        ];
+
+        var fill = _largeBackground ?? _outerFill;
+        double ch = Math.Max(1.0, canvas.Height);
+        foreach (var mask in margins)
+        {
+            if (mask.Width <= 0.5 || mask.Height <= 0.5)
+                continue;
+
+            items.Add(new DrawItem(
+                fill,
+                mask,
+                uv: new Vector4(0f, (float)(mask.MinY / ch), 1f, (float)(mask.Height / ch))));
+        }
+    }
+
     public static IReadOnlyList<DrawItem> NineSlice(
         OriginalGameplayOverlay.Image image,
         CGRect rect,
@@ -2539,10 +2638,11 @@ public sealed class OriginalNeighborhoodOverlay
 
         var (left, top, factor) = Transform(canvas, uiScale);
         double tipScale = uiScale > 0f ? Math.Min(factor, Math.Max(0.25, uiScale)) : factor;
-        double boundLeft = _extendedBackground is not null ? 0.0 : left;
-        double boundTop = _extendedBackground is not null ? 0.0 : top;
-        double panelRight = _extendedBackground is not null ? canvas.Width : left + _canvasWidth * factor;
-        double panelBottom = _extendedBackground is not null ? canvas.Height : top + _canvasHeight * factor;
+        bool fullBleed = _extendedBackground is { } extBg && (extBg.Width > _canvasWidth || extBg.Height > _canvasHeight);
+        double boundLeft = fullBleed ? 0.0 : left;
+        double boundTop = fullBleed ? 0.0 : top;
+        double panelRight = fullBleed ? canvas.Width : left + _canvasWidth * factor;
+        double panelBottom = fullBleed ? canvas.Height : top + _canvasHeight * factor;
         var button = BannerRect(tip.Action, canvas, uiScale);
         double width = tip.Image.Size.Width * tipScale;
         double height = tip.Image.Size.Height * tipScale;

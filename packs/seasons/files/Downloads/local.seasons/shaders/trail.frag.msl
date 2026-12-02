@@ -26,6 +26,7 @@ struct Ambient
     float4 seasonExtra2;
     float4 shadowView;
     float4 prevView;
+    float4 outdoorTint;
 };
 
 struct main0_out

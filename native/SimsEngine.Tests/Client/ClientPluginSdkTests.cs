@@ -1,3 +1,5 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using SimsNative.Plugins;
 using SimsSDL;
@@ -482,6 +484,192 @@ public sealed class ClientPluginSdkTests
                 clientHost.ApplyServerStates(snapDoc.RootElement);
             }
             Assert.True(clientHost.SuppressVanillaRoomLighting);
+        }
+        finally
+        {
+            if (Directory.Exists(temp))
+                Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    private sealed class RecordingPluginRenderContext(
+        PluginRenderStage stage,
+        PluginLotRenderState scene,
+        Dictionary<string, PluginTextureHandle> targets,
+        RefInt nextId) : IPluginRenderContext
+    {
+        private readonly Dictionary<string, PluginTextureHandle> _shared = new(StringComparer.Ordinal);
+
+        public PluginRenderStage Stage => stage;
+        public PluginLotRenderState Scene => scene;
+        public List<(string Shader, Vector4[] Uniforms)> Passes { get; } = [];
+
+        public PluginTextureHandle AcquireSceneBuffer(SceneBufferKind kind) => new(nextId.Next(), 64, 64);
+
+        public PluginTextureHandle AcquireDepthSpriteColor(ReadOnlySpan<PluginPixelRect> scissors = default) => new(nextId.Next(), 64, 64);
+
+        public PluginTextureHandle GetOrCreateTarget(string key, int width, int height, PluginTextureFormat format, out bool wasCreated)
+        {
+            if (targets.TryGetValue(key, out var existing) && existing.Width == width && existing.Height == height)
+            {
+                wasCreated = false;
+                return existing;
+            }
+            wasCreated = true;
+            var created = new PluginTextureHandle(nextId.Next(), width, height);
+            targets[key] = created;
+            return created;
+        }
+
+        public PluginTextureHandle UploadTexture(string key, int width, int height, ReadOnlySpan<byte> rgba) =>
+            new(nextId.Next(), width, height);
+
+        public void ShareTexture(string globalKey, PluginTextureHandle texture) => _shared[globalKey] = texture;
+
+        public bool TryGetSharedTexture(string globalKey, out PluginTextureHandle texture) =>
+            _shared.TryGetValue(globalKey, out texture);
+
+        public void CopyTexture(PluginTextureHandle source, PluginTextureHandle destination, ReadOnlySpan<PluginPixelRect> regions = default) { }
+
+        public void CopyTextureShifted(PluginTextureHandle source, PluginTextureHandle destination, int deltaX, int deltaY) { }
+
+        public void StampDepthSprites(PluginTextureHandle depthTarget, float alphaCutoff, ReadOnlySpan<PluginPixelRect> scissors = default) { }
+
+        public void DrawFullscreenPass(
+            string fragmentShaderResource,
+            PluginTextureHandle target,
+            PluginBlendMode blendMode,
+            bool loadTarget,
+            ReadOnlySpan<PluginTextureHandle> sampledTextures,
+            ReadOnlySpan<byte> uniformBytes,
+            PluginTextureHandle? secondaryTarget = null,
+            uint linearSamplerMask = 0,
+            ReadOnlySpan<PluginPixelRect> scissors = default)
+        {
+            Passes.Add((fragmentShaderResource, MemoryMarshal.Cast<byte, Vector4>(uniformBytes).ToArray()));
+        }
+    }
+
+    private sealed class RefInt
+    {
+        private int _value = 1;
+        public int Next() => _value++;
+    }
+
+    [Fact]
+    public void SeasonsWinterPassesApplyVanillaNightTintAndInvalidateCacheWhenEnhancedLightingIsOff()
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "plumbob-winter-vanilla-night-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string gameRoot = CreateMinimalGameRoot(temp);
+            string dataRoot = Path.Combine(temp, "data");
+            Directory.CreateDirectory(dataRoot);
+
+            string lightingPack = Path.Combine(RepoRoot, "packs", "lighting");
+            string seasonsPack = Path.Combine(RepoRoot, "packs", "seasons");
+            var content = new GameContent(gameRoot, [lightingPack, seasonsPack]);
+            ModManager.TrustAllPlugins(content, dataRoot);
+
+            using var host = new ClientPluginHost(content, dataRoot);
+            byte[] disabledLighting = JsonSerializer.SerializeToUtf8Bytes(new { enabled = false });
+            byte[] winterNight = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                active = true,
+                house = 7,
+                season = 3,
+                surfaceMode = 2,
+                surfaceAmount = 1.16f,
+                precipitation = 0.55f,
+                snowfall = 1f,
+                atmosphere = true,
+                displacedSurface = true,
+                seasonalTerrain = true,
+                nightGlow = 1f,
+                sunUp = -0.28f,
+                sunToward = -0.60f,
+                sunRight = -0.74f,
+            });
+            using (var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                states = new[]
+                {
+                    new { packId = "local.lighting", data = Convert.ToBase64String(disabledLighting) },
+                    new { packId = "local.seasons", data = Convert.ToBase64String(winterNight) },
+                },
+                blackboard = new Dictionary<string, float>(),
+            })))
+            {
+                host.ApplyServerStates(doc.RootElement);
+            }
+
+            Assert.False(host.SuppressVanillaRoomLighting);
+
+            var nightTint = new Vector3(0.21586f, 0.21586f, 0.21586f);
+            PluginLotRenderState MakeScene(bool suppressVanilla, Vector3 outdoorTint, ulong hostSig) =>
+                new(
+                    House: 7,
+                    SceneRevision: 1,
+                    CameraOrientation: 0,
+                    ViewLevel: 1,
+                    RoofsVisible: true,
+                    LotWidth: 64,
+                    LotHeight: 64,
+                    ViewportOrigin: Vector2.Zero,
+                    ViewportScale: 1f,
+                    CanvasSize: new Vector2(64, 64),
+                    LotHeightFrame: new Vector4(0f, 0f, 8f, 4f),
+                    IndoorBaseAltitude: 0f,
+                    WorldShadowViewport: null,
+                    Speed: 0,
+                    DeltaSeconds: 0.0,
+                    DebugViewMode: 0,
+                    ShadowsEnabled: true,
+                    SunDirectionOverride: null,
+                    TimeOverrideSeconds: 1f,
+                    Lights: [])
+                {
+                    HostRenderSignature = hostSig,
+                    VanillaLightingSuppressed = suppressVanilla,
+                    OutdoorLightTint = outdoorTint,
+                };
+
+            var persistentTargets = new Dictionary<string, PluginTextureHandle>(StringComparer.Ordinal);
+            var ids = new RefInt();
+
+            var nightCtx = new RecordingPluginRenderContext(PluginRenderStage.PreLighting, MakeScene(false, nightTint, 101UL), persistentTargets, ids);
+            host.RenderStage(PluginRenderStage.PreLighting, _ => nightCtx);
+            var winterPass = Assert.Single(nightCtx.Passes, p => p.Shader.EndsWith("seasonWinter.frag", StringComparison.Ordinal));
+            Assert.Equal(50, winterPass.Uniforms.Length);
+            Assert.Equal(0f, winterPass.Uniforms[1].Y);
+            Assert.True(winterPass.Uniforms[7].Z > 0.5f);
+            Assert.InRange(winterPass.Uniforms[10].W, 0.95f, 1.0f);
+            Assert.Equal(nightTint.X, winterPass.Uniforms[49].X, 4);
+            Assert.Equal(nightTint.Y, winterPass.Uniforms[49].Y, 4);
+            Assert.Equal(nightTint.Z, winterPass.Uniforms[49].Z, 4);
+
+            var cachedNightCtx = new RecordingPluginRenderContext(PluginRenderStage.PreLighting, MakeScene(false, nightTint, 101UL), persistentTargets, ids);
+            host.RenderStage(PluginRenderStage.PreLighting, _ => cachedNightCtx);
+            Assert.DoesNotContain(cachedNightCtx.Passes, p => p.Shader.EndsWith("seasonWinter.frag", StringComparison.Ordinal));
+
+            var dayCtx = new RecordingPluginRenderContext(PluginRenderStage.PreLighting, MakeScene(false, Vector3.One, 102UL), persistentTargets, ids);
+            host.RenderStage(PluginRenderStage.PreLighting, _ => dayCtx);
+            var dayPass = Assert.Single(dayCtx.Passes, p => p.Shader.EndsWith("seasonWinter.frag", StringComparison.Ordinal));
+            Assert.Equal(0f, dayPass.Uniforms[10].W, 4);
+            Assert.Equal(1f, dayPass.Uniforms[49].X, 4);
+
+            var enhancedNightCtx = new RecordingPluginRenderContext(PluginRenderStage.PreLighting, MakeScene(true, Vector3.One, 103UL), persistentTargets, ids);
+            host.RenderStage(PluginRenderStage.PreLighting, _ => enhancedNightCtx);
+            var enhancedPass = Assert.Single(enhancedNightCtx.Passes, p => p.Shader.EndsWith("seasonWinter.frag", StringComparison.Ordinal));
+            Assert.Equal(1f, enhancedPass.Uniforms[1].Y, 4);
+            Assert.Equal(1f, enhancedPass.Uniforms[49].X, 4);
+
+            var atmosNightCtx = new RecordingPluginRenderContext(PluginRenderStage.Atmosphere, MakeScene(false, nightTint, 101UL), persistentTargets, ids);
+            host.RenderStage(PluginRenderStage.Atmosphere, _ => atmosNightCtx);
+            var atmosPass = Assert.Single(atmosNightCtx.Passes, p => p.Shader.EndsWith("atmosphere.frag", StringComparison.Ordinal));
+            Assert.Equal(0f, atmosPass.Uniforms[1].Y, 4);
+            Assert.InRange(atmosPass.Uniforms[10].W, 0.95f, 1.0f);
+            Assert.Equal(nightTint.X, atmosPass.Uniforms[49].X, 4);
         }
         finally
         {

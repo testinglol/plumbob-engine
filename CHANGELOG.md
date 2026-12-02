@@ -2,6 +2,13 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
+## [0.9.2] - 2026-12-02
+
+- Added **Select a Neighborhood** (`OriginalSavesOverlay`, `SaveManager`) from a new top-banner **Choose Neighborhood** medallion, discovering all installed base neighborhoods (`Neighborhood 1` through `Neighborhood 8`, including `Neighborhood 2` with the Mashugas and Livin' Large Sim Lane houses) alongside custom towns with zoomed district previews, Sim portrait strips, resident family lists, inline rename, one-click `Copy`, sub-second `Reset` (`With Sims` / `Empty`) with automatic rolling safety backups, and per-profile `Delete`.
+- Added sandboxed lot-session staging and crash-safe journaled commits (`AtomicSaveCommitter`) across home lots and away trips so exiting without saving reverts all mid-lot neighborhood, character, house, and plugin changes, and defaulted `ExportHTML` off (migrating legacy `options.json` once) for sub-second in-lot saves.
+- Split **Seasons** into dedicated modular passes (`seasonAutumn`, `seasonWinter`, `snowField`, `seasonWinterResolve`) with vanilla night-tint support when **Enhanced Graphics** is off, and upgraded **Enhanced Graphics** with dedicated object ambient occlusion (`objectAo`, `objectAoFilter`), filtered sun shadows (`sunFilter`), and refined `ambient` / `radiance` passes across synchronized Metal, Vulkan, and Direct3D 12 shaders.
+- Added GPU-rendered, disk-cached neighborhood lot thumbnails (`LotThumbnailGenerator`) with baked thumbnail AO, aspect-fitted 4K neighborhood backdrops with classic outer fill and native top-banner medallion spacing, sequential startup intro dialog audio playback, residential community-trolley pruning, and multi-tile `ObjectCatalog` discovery when graphics reside on sub-tiles.
+
 ## [0.9.1] - 2026-11-29
 
 - Fixed standalone release bundles stamping `SimsPluginApi.dll` with `0.x.y.0` instead of `1.0.0.0` and hardened `PluginHost` / `ClientPluginHost` assembly resolution so bundled **Enhanced Graphics**, **Seasons**, **Smart Free Will**, and **Custom Content Browser** plugins load, render dynamic lighting/shadows and the HUD weather indicator, and respond to Options menu clicks across macOS, Windows, and Linux.

@@ -338,6 +338,7 @@ public sealed class GPUContext : IDisposable
     {
         Sprite,
         SpriteBatch,
+        SpriteDepthBatch,
         Ghost,
         SpriteDepth,
         Terrain,
@@ -546,6 +547,10 @@ public sealed class GPUContext : IDisposable
             Program.SpriteBatch => (
                 new ShaderSpec("spriteBatch.vert", SDL_GPU_SHADERSTAGE_VERTEX),
                 new ShaderSpec("sprite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT),
+                true, false, false),
+            Program.SpriteDepthBatch => (
+                new ShaderSpec("spriteBatch.vert", SDL_GPU_SHADERSTAGE_VERTEX),
+                new ShaderSpec("spriteDepth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT),
                 true, false, false),
             Program.Sprite => (
                 new ShaderSpec("sprite.vert", SDL_GPU_SHADERSTAGE_VERTEX),
@@ -1408,24 +1413,133 @@ public sealed class GPUContext : IDisposable
         UploadBufferBytes(target, rawBytes, cycle: false);
     }
 
+    private const int MaxPooledTransferBufferBytes = 8 * 1024 * 1024;
+    private const int MaxPooledTransferBuffers = 8;
+    private readonly object _transferPoolLock = new();
+    private readonly List<(nint Handle, int Capacity)> _uploadTransferPool = [];
+    private readonly List<(nint Handle, int Capacity)> _batchRentedTransfers = [];
+
+    private nint RentUploadTransferBuffer(int minBytes, out int capacity, out bool mapCycle)
+    {
+        if (minBytes <= MaxPooledTransferBufferBytes)
+        {
+            lock (_transferPoolLock)
+            {
+                if (_disposed == 0)
+                {
+                    int bestIdx = -1;
+                    int bestCap = int.MaxValue;
+                    for (int i = 0; i < _uploadTransferPool.Count; i++)
+                    {
+                        int cap = _uploadTransferPool[i].Capacity;
+                        if (cap >= minBytes && cap < bestCap)
+                        {
+                            bestCap = cap;
+                            bestIdx = i;
+                        }
+                    }
+                    if (bestIdx >= 0)
+                    {
+                        var chosen = _uploadTransferPool[bestIdx];
+                        _uploadTransferPool.RemoveAt(bestIdx);
+                        capacity = chosen.Capacity;
+                        mapCycle = true;
+                        return chosen.Handle;
+                    }
+                }
+            }
+        }
+
+        int targetCap = minBytes <= MaxPooledTransferBufferBytes
+            ? (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(65536, minBytes))
+            : minBytes;
+        var info = new SDL_GPUTransferBufferCreateInfo
+        {
+            usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+            size = (uint)targetCap,
+        };
+        nint created = SDL_CreateGPUTransferBuffer(Device, in info);
+        if (created == nint.Zero)
+            throw new SDLError("SDL_CreateGPUTransferBuffer");
+        capacity = targetCap;
+        mapCycle = false;
+        return created;
+    }
+
+    private void ReturnUploadTransferBuffer(nint handle, int capacity, bool deferForBatch)
+    {
+        if (handle == nint.Zero)
+            return;
+        if (capacity > MaxPooledTransferBufferBytes)
+        {
+            nint dev = Device;
+            if (dev != nint.Zero)
+                SDL_ReleaseGPUTransferBuffer(dev, handle);
+            return;
+        }
+        if (deferForBatch)
+        {
+            _batchRentedTransfers.Add((handle, capacity));
+            return;
+        }
+        ReturnTransferToPoolCore(handle, capacity);
+    }
+
+    private void ReturnTransferToPoolCore(nint handle, int capacity)
+    {
+        nint toRelease = nint.Zero;
+        lock (_transferPoolLock)
+        {
+            if (_disposed != 0)
+            {
+                toRelease = handle;
+            }
+            else if (_uploadTransferPool.Count < MaxPooledTransferBuffers)
+            {
+                _uploadTransferPool.Add((handle, capacity));
+            }
+            else
+            {
+                int smallestIdx = -1;
+                int smallestCap = capacity;
+                for (int i = 0; i < _uploadTransferPool.Count; i++)
+                {
+                    if (_uploadTransferPool[i].Capacity < smallestCap)
+                    {
+                        smallestCap = _uploadTransferPool[i].Capacity;
+                        smallestIdx = i;
+                    }
+                }
+                if (smallestIdx >= 0)
+                {
+                    toRelease = _uploadTransferPool[smallestIdx].Handle;
+                    _uploadTransferPool[smallestIdx] = (handle, capacity);
+                }
+                else
+                {
+                    toRelease = handle;
+                }
+            }
+        }
+        if (toRelease != nint.Zero)
+        {
+            nint dev = Device;
+            if (dev != nint.Zero)
+                SDL_ReleaseGPUTransferBuffer(dev, toRelease);
+        }
+    }
+
     private unsafe void UploadBufferBytes(GPUBuffer target, ReadOnlySpan<byte> rawBytes, bool cycle)
     {
         if (rawBytes.IsEmpty)
             return;
 
-        int allocSize = Math.Max(4, (rawBytes.Length + 3) & ~3);
-        var transferInfo = new SDL_GPUTransferBufferCreateInfo
-        {
-            usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-            size = (uint)allocSize,
-        };
-        nint transfer = SDL_CreateGPUTransferBuffer(Device, in transferInfo);
-        if (transfer == nint.Zero)
-            throw new SDLError("SDL_CreateGPUTransferBuffer");
-
+        int minSize = Math.Max(4, (rawBytes.Length + 3) & ~3);
+        nint transfer = RentUploadTransferBuffer(minSize, out int allocSize, out bool mapCycle);
+        bool deferred = false;
         try
         {
-            nint mapped = SDL_MapGPUTransferBuffer(Device, transfer, false);
+            nint mapped = SDL_MapGPUTransferBuffer(Device, transfer, mapCycle);
             if (mapped == nint.Zero)
                 throw new SDLError("SDL_MapGPUTransferBuffer");
             try
@@ -1461,6 +1575,7 @@ public sealed class GPUContext : IDisposable
             if (EnsureBatchCopyPass() is var batchCopy && batchCopy != nint.Zero)
             {
                 Record(batchCopy);
+                deferred = true;
                 return;
             }
 
@@ -1480,7 +1595,7 @@ public sealed class GPUContext : IDisposable
         }
         finally
         {
-            SDL_ReleaseGPUTransferBuffer(Device, transfer);
+            ReturnUploadTransferBuffer(transfer, allocSize, deferred);
         }
     }
 
@@ -1507,19 +1622,12 @@ public sealed class GPUContext : IDisposable
             total = checked(total + ((chunks[i].Length + 3) & ~3));
         }
 
-        int allocSize = Math.Max(4, total);
-        var info = new SDL_GPUTransferBufferCreateInfo
-        {
-            usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-            size = (uint)allocSize,
-        };
-        nint transfer = SDL_CreateGPUTransferBuffer(Device, in info);
-        if (transfer == nint.Zero)
-            throw new SDLError("SDL_CreateGPUTransferBuffer");
-
+        int minSize = Math.Max(4, total);
+        nint transfer = RentUploadTransferBuffer(minSize, out int allocSize, out bool mapCycle);
+        bool deferred = false;
         try
         {
-            nint mapped = SDL_MapGPUTransferBuffer(Device, transfer, false);
+            nint mapped = SDL_MapGPUTransferBuffer(Device, transfer, mapCycle);
             if (mapped == nint.Zero)
                 throw new SDLError("SDL_MapGPUTransferBuffer");
             try
@@ -1544,6 +1652,7 @@ public sealed class GPUContext : IDisposable
             if (EnsureBatchCopyPass() is var batchCopy && batchCopy != nint.Zero)
             {
                 encode(batchCopy, transfer, offsets);
+                deferred = true;
                 return;
             }
 
@@ -1563,7 +1672,7 @@ public sealed class GPUContext : IDisposable
         }
         finally
         {
-            SDL_ReleaseGPUTransferBuffer(Device, transfer);
+            ReturnUploadTransferBuffer(transfer, allocSize, deferred);
         }
     }
 
@@ -1609,6 +1718,15 @@ public sealed class GPUContext : IDisposable
                 SDL_EndGPUCopyPass(copy);
             if (owned)
                 _ = SDL_SubmitGPUCommandBuffer(command);
+            if (_batchRentedTransfers.Count > 0)
+            {
+                for (int i = 0; i < _batchRentedTransfers.Count; i++)
+                {
+                    var item = _batchRentedTransfers[i];
+                    ReturnTransferToPoolCore(item.Handle, item.Capacity);
+                }
+                _batchRentedTransfers.Clear();
+            }
         }
     }
 
@@ -1706,6 +1824,21 @@ public sealed class GPUContext : IDisposable
                 SDL_ReleaseGPUSampler(dev, AnisoSampler);
             if (PixelSampler != nint.Zero)
                 SDL_ReleaseGPUSampler(dev, PixelSampler);
+            lock (_transferPoolLock)
+            {
+                foreach (var item in _uploadTransferPool)
+                {
+                    if (item.Handle != nint.Zero)
+                        SDL_ReleaseGPUTransferBuffer(dev, item.Handle);
+                }
+                _uploadTransferPool.Clear();
+            }
+            foreach (var item in _batchRentedTransfers)
+            {
+                if (item.Handle != nint.Zero)
+                    SDL_ReleaseGPUTransferBuffer(dev, item.Handle);
+            }
+            _batchRentedTransfers.Clear();
         }
 
         _pipelines.Clear();

@@ -11,10 +11,12 @@ internal static partial class SceneExporter
     private static readonly HashSet<uint> DisallowedWildSceneryGuids =
     [
         0xBB83A08Au, 0xD68E73D8u, 0xF2999F51u,
+        0x2C555EA3u, 0x4B4D30A9u, 0xD5CA5425u,
         0xE4FB60EBu, 0xE48328E1u, 0xE482787Cu, 0xE48D0746u, 0xE48C2A23u,
         0xAC66D6CAu, 0x1671A218u, 0x00DD7908u,
         0x34431396u, 0xB1153E7Du,
         0x54C3E0CFu, 0xFA733902u, 0x17332210u,
+        0x10444309u, 0x2ABC6E73u,
         0x5D723615u, 0x5D767E1Fu, 0x5D7B6688u,
         0x65274A4Fu, 0xA2DAA08Cu, 0xC02B406Au, 0x96E3398Du,
     ];
@@ -38,18 +40,18 @@ internal static partial class SceneExporter
         if (terrainType == 1)
             return [0xDE802250u, 0xA02C8857u, 0xD9BD21CDu, 0xDC0BEF65u, 0x52ED4B7Cu, 0x11EC66D9u];
         if (terrainType == 5 || house is >= 90 and <= 94)
-            return [0xF9E11D1Cu, 0xB9020120u, 0x110CF4B1u, 0x39319021u, 0x1468C3A7u, 0x7C24A376u, 0xE9693F98u, 0x10444309u, 0x2ABC6E73u];
+            return [0xF9E11D1Cu, 0xB9020120u, 0x110CF4B1u, 0x39319021u, 0x1468C3A7u, 0x7C24A376u, 0xE9693F98u];
         if (terrainType == 6 || house is >= 95 and <= 98)
-            return [0x110CF4B1u, 0xB9020120u, 0x39319021u, 0x09D8DCECu, 0x1468C3A7u, 0x7C24A376u, 0xE9693F98u, 0x10444309u, 0x2ABC6E73u];
+            return [0x110CF4B1u, 0xB9020120u, 0x39319021u, 0x09D8DCECu, 0x1468C3A7u, 0x7C24A376u, 0xE9693F98u];
         if (house is >= 81 and <= 89)
-            return [0xA02C8857u, 0xDE802250u, 0x9DA7B210u, 0x678F09FFu, 0x3484C1F7u, 0x154522AFu, 0x15460FCAu, 0x2C555EA3u];
+            return [0xA02C8857u, 0xDE802250u, 0x9DA7B210u, 0x678F09FFu, 0x3484C1F7u, 0x154522AFu, 0x15460FCAu];
         if (house is >= 43 and <= 45)
             return [0x3026A0F4u, 0xAA86AD2Au, 0x3007996Eu, 0x39319021u, 0x1468C3A7u, 0x15460FCAu, 0x154522AFu];
         if (house is >= 20 and <= 39)
-            return [0x5F421524u, 0x8BA56284u, 0x51474702u, 0x3484C1F7u, 0x9DA7B210u, 0xC99AC74Eu, 0x154522AFu, 0x2C555EA3u, 0x15460FCAu];
+            return [0x5F421524u, 0x8BA56284u, 0x51474702u, 0x3484C1F7u, 0x9DA7B210u, 0xC99AC74Eu, 0x154522AFu, 0x15460FCAu];
         if (house is >= 50 and <= 80)
-            return [0x6854DA61u, 0xCEB2F9B8u, 0x39319021u, 0x1468C3A7u, 0x09D8DCECu, 0x5C198CBEu, 0x2C555EA3u, 0x15460FCAu, 0xD5CA5425u];
-        return [0x39319021u, 0x1468C3A7u, 0x09D8DCECu, 0x2B83B971u, 0x5C198CBEu, 0x2C555EA3u, 0x154522AFu, 0xD5CA5425u];
+            return [0x6854DA61u, 0xCEB2F9B8u, 0x8BA56284u, 0x39319021u, 0x1468C3A7u, 0x09D8DCECu, 0x5C198CBEu, 0x154522AFu, 0x15460FCAu];
+        return [0x6854DA61u, 0xCEB2F9B8u, 0x8BA56284u, 0x51474702u, 0x39319021u, 0x1468C3A7u, 0x5C198CBEu, 0x09D8DCECu, 0x154522AFu, 0x15460FCAu];
     }
 
     private static bool IsEligibleWildScenery(ObjectRegistry registry, ObjectEntry lead, int terrainType)
@@ -69,6 +71,9 @@ internal static partial class SceneExporter
         string label = lead.Chunk.Label ?? string.Empty;
         if (label.Contains("Hedge", StringComparison.OrdinalIgnoreCase) ||
             label.Contains("Topiar", StringComparison.OrdinalIgnoreCase) ||
+            label.Contains("Flower", StringComparison.OrdinalIgnoreCase) ||
+            label.Contains("Rose", StringComparison.OrdinalIgnoreCase) ||
+            label.Contains("Round", StringComparison.OrdinalIgnoreCase) ||
             label.Contains("Curb", StringComparison.OrdinalIgnoreCase) ||
             label.Contains("Plot", StringComparison.OrdinalIgnoreCase) ||
             label.Contains("Lamp", StringComparison.OrdinalIgnoreCase) ||

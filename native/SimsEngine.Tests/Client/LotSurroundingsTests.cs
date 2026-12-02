@@ -134,7 +134,7 @@ public sealed class LotSurroundingsTests
     }
 
     [Fact]
-    public void Roads_CenterlineBorderHalfStreet_MirrorsOuterLanesSidewalkAndSynthesizesStubDashes()
+    public void Roads_CenterlineBorderHalfStreet_CompletesCornerTurnOuterSidewalksAndDividedBoulevard()
     {
         const int size = 48;
         var lotSize = new Vector2(size, size);
@@ -171,7 +171,24 @@ public sealed class LotSurroundingsTests
         for (int x = 19; x <= 25; x++)
             meshes.Add(RoadTileMesh(camera, lotSize, x, 46, x == 22 ? (ushort)11 : (ushort)9, x == 22 ? 1 : 0));
 
-        var scene = BuildTestScene(size, size, cameraOrientation: 3, meshes: meshes);
+        Vector2 hedgeAnchor = camera.ProjectedPoint(new Vector2(18.5f, 46.5f), lotSize);
+        var medianHedge = new LotScene.Sprite
+        {
+            Texture = 0,
+            X = hedgeAnchor.X - 16f,
+            Y = hedgeAnchor.Y - 32f,
+            Width = 32f,
+            Height = 32f,
+            Flip = false,
+            ObjectID = 42,
+            Layer = 1,
+            Level = 1,
+        };
+
+        var scene = BuildTestScene(size, size, cameraOrientation: 3, meshes: meshes) with
+        {
+            Sprites = [medianHedge],
+        };
         var surroundings = new LotSurroundings(scene, margin: 18);
 
         bool HasTileNear(int tx, int ty, int expectedTex)
@@ -199,16 +216,82 @@ public sealed class LotSurroundingsTests
         Assert.False(HasTileNear(50, 20, 2));
         Assert.True(HasTileNear(51, 20, 2));
 
+        Assert.True(HasTileNear(48, 42, 0));
+        Assert.False(HasTileNear(54, 42, 0));
+        Assert.False(HasTileNear(55, 37, 2));
+
         Assert.True(HasTileNear(48, -6, 0));
         Assert.True(HasTileNear(51, -6, 2));
-        Assert.True(HasTileNear(55, 37, 2));
 
-        Assert.True(HasTileNear(14, 47, 1));
-        Assert.True(HasTileNear(14, 48, 1));
-        Assert.True(HasTileNear(14, 49, 0));
-        Assert.True(HasTileNear(14, 50, 0));
-        Assert.True(HasTileNear(14, 51, 0));
-        Assert.True(HasTileNear(14, 52, 1));
+        Assert.True(HasTileNear(51, 47, 2));
+        Assert.True(HasTileNear(35, 47, 2));
+        Assert.True(HasTileNear(27, 47, 2));
+        Assert.False(HasTileNear(26, 47, 2));
+        Assert.False(HasTileNear(18, 47, 2));
+        Assert.False(HasTileNear(10, 47, 2));
+        Assert.True(HasTileNear(9, 47, 2));
+        Assert.True(HasTileNear(-5, 47, 2));
+
+        for (int y = 47; y <= 52; y++)
+        {
+            Assert.True(HasTileNear(14, y, 0));
+            Assert.False(HasTileNear(14, y, 1));
+            Assert.True(HasTileNear(22, y, 0));
+            Assert.False(HasTileNear(22, y, 1));
+        }
+
+        Assert.Equal(18, surroundings.Decorations.Count);
+        Assert.Equal(18, surroundings.SceneryInstances.Count);
+        Assert.All(surroundings.SceneryInstances, inst => Assert.Equal(18.5f, inst.X));
+    }
+
+    [Fact]
+    public void Roads_OneLaneClippedBorderStreet_RestoresSymmetricSeventhLaneAndOuterSidewalk()
+    {
+        const int size = 30;
+        var lotSize = new Vector2(size, size);
+        var camera = LotCamera.TopLeft;
+        var meshes = new List<LotScene.Mesh>();
+
+        for (int y = 1; y <= 28; y++)
+        {
+            bool dash = ((y - 1) % 6) < 3;
+            meshes.Add(RoadTileMesh(camera, lotSize, 1, y, 9, 0));
+            meshes.Add(RoadTileMesh(camera, lotSize, 2, y, 9, 0));
+            meshes.Add(RoadTileMesh(camera, lotSize, 3, y, dash ? (ushort)11 : (ushort)9, dash ? 1 : 0));
+            meshes.Add(RoadTileMesh(camera, lotSize, 4, y, 9, 0));
+            meshes.Add(RoadTileMesh(camera, lotSize, 5, y, 9, 0));
+            meshes.Add(RoadTileMesh(camera, lotSize, 6, y, 9, 0));
+            meshes.Add(RoadTileMesh(camera, lotSize, 7, y, 12, 2));
+        }
+
+        var scene = BuildTestScene(size, size, cameraOrientation: 0, meshes: meshes);
+        var surroundings = new LotSurroundings(scene, margin: 10);
+
+        bool HasTileNear(int tx, int ty, int expectedTex)
+        {
+            Vector2 c = (camera.ProjectedPoint(new Vector2(tx, ty), lotSize)
+                       + camera.ProjectedPoint(new Vector2(tx + 1, ty + 1), lotSize)) * 0.5f;
+            var batch = surroundings.Roads.FirstOrDefault(r => r.Texture == expectedTex);
+            if (batch is null)
+                return false;
+            for (int i = 0; i + 5 < batch.Vertices.Count; i += 6)
+            {
+                Vector2 mc = Vector2.Zero;
+                for (int k = 0; k < 6; k++)
+                    mc += new Vector2(batch.Vertices[i + k].X, batch.Vertices[i + k].Y);
+                mc /= 6f;
+                if (Vector2.Distance(mc, c) < 1.5f)
+                    return true;
+            }
+            return false;
+        }
+
+        Assert.True(HasTileNear(0, 15, 0));
+        Assert.True(HasTileNear(-1, 15, 2));
+        Assert.True(HasTileNear(0, -4, 0));
+        Assert.True(HasTileNear(-1, -4, 2));
+        Assert.True(HasTileNear(7, -4, 2));
     }
 
     [Fact]
@@ -304,6 +387,105 @@ public sealed class LotSurroundingsTests
                 Assert.True((first.Decorations[i].Depth ?? 0f) >= (first.Decorations[i - 1].Depth ?? 0f));
             }
         }
+    }
+
+    [Fact]
+    public void SceneryDecorations_FormOrganicGrovesWithOpenMeadowsAndPreserveInnerTreesOnZoomOut()
+    {
+        const int size = 32;
+        static LotScene.Sprite MakeProtoSprite(int tex, float h) => new()
+        {
+            Texture = tex,
+            X = -16f,
+            Y = -h,
+            Width = 32f,
+            Height = h,
+            Flip = false,
+            DepthTexture = 0,
+            DepthNear = -0.002f,
+            DepthFar = 0.002f,
+        };
+
+        var prototypes = new IReadOnlyList<LotScene.Sprite>[]
+        {
+            [MakeProtoSprite(0, 120f)],
+            [MakeProtoSprite(1, 110f)],
+            [MakeProtoSprite(2, 105f)],
+            [MakeProtoSprite(0, 36f)],
+        };
+
+        var scene = BuildTestScene(size, size, scenery: prototypes) with
+        {
+            SceneryTypes =
+            [
+                new LotScene.SceneryType(0x39319021u, "Trees - Pine"),
+                new LotScene.SceneryType(0x1468C3A7u, "Trees - Birch"),
+                new LotScene.SceneryType(0x5C198CBEu, "Trees - Willow"),
+                new LotScene.SceneryType(0x154522AFu, "Shrub - Juniper Bush"),
+            ],
+        };
+
+        var nearZoom = new LotSurroundings(scene, margin: 36);
+        var farZoom = new LotSurroundings(scene, margin: 72);
+
+        var nearTrees = nearZoom.SceneryInstances.Where(i => i.Guid != 0x154522AFu).ToList();
+        var farTreeSet = farZoom.SceneryInstances.Where(i => i.Guid != 0x154522AFu).ToHashSet();
+        Assert.NotEmpty(nearTrees);
+        Assert.All(nearTrees, t => Assert.Contains(t, farTreeSet));
+
+        var farTrees = farZoom.SceneryInstances.Where(i => i.Guid != 0x154522AFu).ToList();
+        var farShrubs = farZoom.SceneryInstances.Where(i => i.Guid == 0x154522AFu).ToList();
+
+        for (int i = 0; i < farTrees.Count; i++)
+        {
+            for (int j = i + 1; j < farTrees.Count; j++)
+            {
+                float dist = Vector2.Distance(new Vector2(farTrees[i].X, farTrees[i].Y), new Vector2(farTrees[j].X, farTrees[j].Y));
+                Assert.True(dist >= 2.95f, $"Trees too close: {dist}");
+            }
+        }
+
+        Assert.All(farShrubs, shrub =>
+        {
+            float nearestTree = farTrees.Min(t => Vector2.Distance(new Vector2(shrub.X, shrub.Y), new Vector2(t.X, t.Y)));
+            Assert.True(nearestTree <= 3.6f);
+        });
+
+        int openPatches = 0;
+        int woodedPatches = 0;
+        for (int py = -60; py <= size + 48; py += 16)
+        {
+            for (int px = -60; px <= size + 48; px += 16)
+            {
+                if (px + 16 >= -5 && px <= size + 5 && py + 16 >= -5 && py <= size + 5)
+                    continue;
+                int count = farTrees.Count(t => t.X >= px && t.X < px + 16 && t.Y >= py && t.Y < py + 16);
+                if (count == 0) openPatches++;
+                else if (count >= 2) woodedPatches++;
+            }
+        }
+
+        Assert.True(openPatches >= 8, $"Expected clear open meadows, got {openPatches} open 16x16 patches");
+        Assert.True(woodedPatches >= 4, $"Expected clustered groves, got {woodedPatches} wooded 16x16 patches");
+
+        int sameSpeciesNeighbors = 0;
+        int closePairs = 0;
+        for (int i = 0; i < farTrees.Count; i++)
+        {
+            for (int j = i + 1; j < farTrees.Count; j++)
+            {
+                float d = Vector2.Distance(new Vector2(farTrees[i].X, farTrees[i].Y), new Vector2(farTrees[j].X, farTrees[j].Y));
+                if (d <= 8f)
+                {
+                    closePairs++;
+                    if (farTrees[i].Guid == farTrees[j].Guid)
+                        sameSpeciesNeighbors++;
+                }
+            }
+        }
+
+        Assert.True(closePairs >= 10);
+        Assert.True(sameSpeciesNeighbors > closePairs / 2, $"Expected cohesive species stands, got {sameSpeciesNeighbors}/{closePairs}");
     }
 
     [Fact]

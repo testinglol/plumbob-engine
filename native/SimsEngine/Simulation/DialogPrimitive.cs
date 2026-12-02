@@ -91,7 +91,12 @@ public static class DialogPrimitive
 
         if (state is null)
         {
-            if (host?.HasVisibleDialog(world) ?? world.HasVisibleBlockingDialog) return PrimitiveResult.Stop;
+            if (host?.HasVisibleDialog(world) ?? world.HasVisibleBlockingDialog)
+            {
+                if (ReferenceEquals(world.DeferringDialogSoundOwner, me))
+                    world.BlockedOnVisibleDialogThisSlice = true;
+                return PrimitiveResult.Stop;
+            }
             CreateNativeMessageDialog(context, operand, blocking: (operand[7] & 0x80) == 0, awaitsResponse: true);
             return PrimitiveResult.Stop;
         }

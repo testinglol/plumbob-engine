@@ -57,19 +57,6 @@ void dayPalette(float p, out vec3 sunCol, out vec3 shadeCol, out vec3 winCol) {
     winCol = mix(winCol, vec3(1.20, 0.70, 0.36), t4);
 }
 
-float cloudLight(vec3 lot) {
-    float cover = ambient.clouds.x;
-    if (cover <= 0.0 || ambient.clouds.y <= 0.0) return 1.0;
-    vec3 sun = ambient.sunLot.xyz;
-    float cloudH = max(ambient.clouds.w, lot.z + 4.0);
-    vec2 source = lotSource(lot.xy + sun.xy * (cloudH - lot.z) / max(sun.z, 0.25));
-    vec2 q = (source - ambient.drift.xy) / 9.0;
-    float field = 0.5 * valueNoise(q) + 0.25 * valueNoise(q * 2.03 + 17.0) + 0.15 * valueNoise(q * 4.01 + 41.0) + 0.1 * valueNoise(q * 8.05 + 7.0);
-    float threshold = mix(0.72, 0.18, cover);
-    float density = smoothstep(threshold - 0.08, threshold + 0.1, field);
-    return 1.0 - ambient.clouds.y * density;
-}
-
 int voxelAoRows(ivec2 oSize) {
     int aoSize = max(1, oSize.x / 4);
     return max(1, (oSize.y - oSize.x - 256) / (512 + aoSize));
@@ -346,7 +333,7 @@ void main() {
         vec3 wRay = bounceWallRay(here);
         if (wRay.x > 0.02 || wRay.y > 0.02) {
             float startT = inside ? max(0.75, wRay.z + 1.10) : 0.14;
-            float sunVis = fastSunVis(here, startT, vSize, hasVoxels, vHalfH, vTopMarginHalf, vSliceMax, sLotSz) * cloudLight(here);
+            float sunVis = fastSunVis(here, startT, vSize, hasVoxels, vHalfH, vTopMarginHalf, vSliceMax, sLotSz);
             float dayAmt = (1.0 - nightFactor) * ambient.lamp.w;
             if (inside) {
                 float patchAmt = max(wRay.x * 0.60, wRay.y * 1.25) * sunVis;

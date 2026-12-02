@@ -513,11 +513,13 @@ internal static class NeighborhoodEdits
         var (withObjects, _) = world.WriteSavedLotObjectsTo(lot);
         var savedLot = ZeroSimiFunds(world.WriteSavedSimulationStateTo(withObjects));
         var profileHousesDir = Path.Combine(userPath, "Houses");
-        Directory.CreateDirectory(profileHousesDir);
         var profileHousePath = Path.Combine(profileHousesDir, $"House{house:D2}.iff");
-        WriteReplace(profileHousePath, savedLot.Bytes);
         var runtimePath = profileHousePath + ".runtime.json";
-        if (File.Exists(runtimePath)) File.Delete(runtimePath);
+        var stagedWrites = new List<AtomicSaveCommitter.StagedWrite>
+        {
+            new(profileHousePath, savedLot.Bytes),
+        };
+        var stagedDeletes = new List<string> { runtimePath };
 
         if (ngh.OfType(ResourceType.Parse("NBRS")).FirstOrDefault() is { } nbrsChunk)
         {
@@ -541,8 +543,8 @@ internal static class NeighborhoodEdits
                     if (registry.Find(entry.Guid) is { Scan: ObjectScan.People } charObj)
                     {
                         var charPath = Path.GetFullPath(charObj.Source);
-                        if (charPath.StartsWith(charDir, StringComparison.OrdinalIgnoreCase) && File.Exists(charPath))
-                            File.Delete(charPath);
+                        if (charPath.StartsWith(charDir, StringComparison.OrdinalIgnoreCase))
+                            stagedDeletes.Add(charPath);
                     }
                 }
                 if (removedNeighborIds.Count > 0)
@@ -558,11 +560,12 @@ internal static class NeighborhoodEdits
                     ngh = ngh.WithChunkDataResized(ResourceType.Parse("NBRS"), nbrsChunk.Id,
                         updatedNbrs.WriteChunkData(nbrsChunk.Data.Span[0] != 0));
                     var profileNghPath = Path.Combine(userPath, "Neighborhood.iff");
-                    WriteReplace(profileNghPath, ngh.Bytes);
+                    stagedWrites.Add(new AtomicSaveCommitter.StagedWrite(profileNghPath, ngh.Bytes));
                 }
             }
         }
 
+        AtomicSaveCommitter.Commit(userPath, stagedWrites, stagedDeletes);
         ClearLotDescriptionStrings(userPath, game, house, language);
         return new { bulldozed = house, deletedObjects = deleted };
     }
@@ -583,6 +586,7 @@ internal static class NeighborhoodEdits
             .Select(c => Family.Read(ngh, c))
             .ToArray();
 
+        var stagedDeletes = new List<string>();
         if (ngh.OfType(ResourceType.Parse("NBRS")).FirstOrDefault() is { } nbrsChunk)
         {
             var nbrs = Neighbors.ReadRecoveringSupportedPrefix(ngh, nbrsChunk);
@@ -611,8 +615,8 @@ internal static class NeighborhoodEdits
                     if (registry.Find(guid) is { Scan: ObjectScan.People } charObj)
                     {
                         var charPath = Path.GetFullPath(charObj.Source);
-                        if (charPath.StartsWith(charDir, StringComparison.OrdinalIgnoreCase) && File.Exists(charPath))
-                            File.Delete(charPath);
+                        if (charPath.StartsWith(charDir, StringComparison.OrdinalIgnoreCase))
+                            stagedDeletes.Add(charPath);
                     }
                 }
                 if (removedNeighborIds.Count > 0)
@@ -634,7 +638,10 @@ internal static class NeighborhoodEdits
         ngh = ngh.WithoutChunk(ResourceType.Parse("FAMs"), famiChunk.Id)
                  .WithoutChunk(ResourceType.Parse("FAMI"), famiChunk.Id);
         var profileNghPath = Path.Combine(userPath, "Neighborhood.iff");
-        WriteReplace(profileNghPath, ngh.Bytes);
+        AtomicSaveCommitter.Commit(
+            userPath,
+            [new AtomicSaveCommitter.StagedWrite(profileNghPath, ngh.Bytes)],
+            stagedDeletes);
         return new { deleted = familyId };
     }
 

@@ -27,6 +27,7 @@ layout(std140, set = 3, binding = 0) uniform Ambient {
     vec4 seasonExtra2;        // x: hail (0..1), y: frost (0..1), z: thunder (0..1), w: reserved
     vec4 shadowView;          // whole-lot world shadow depth viewport: origin x, y, scale, active (>0.5)
     vec4 prevView;            // previous frame viewport: origin x, y, scale, frameIndex + 1 (0 = reset history)
+    vec4 outdoorTint;         // Keep synchronized with SeasonsClientPlugin: linear outdoor tint rgb, vanilla night glow
 } ambient;
 
 const vec3 LAMP_COLOR = vec3(1.0, 0.82, 0.58);

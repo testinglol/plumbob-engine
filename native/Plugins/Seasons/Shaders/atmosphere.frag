@@ -83,36 +83,30 @@ bool isExposedRoofAt(vec2 px, float scale, out float outKey) {
             any(lessThan(pT,  vec2(0.5))) || any(greaterThan(pT,  maxPx)) ||
             any(lessThan(pL,  vec2(0.5))) || any(greaterThan(pL,  maxPx)) ||
             any(lessThan(pR,  vec2(0.5))) || any(greaterThan(pR,  maxPx))) continue;
-        vec4 qML = atmosPosAt(pML); vec4 qMR = atmosPosAt(pMR);
-        vec4 qT  = atmosPosAt(pT);  vec4 qL  = atmosPosAt(pL); vec4 qR = atmosPosAt(pR);
+        vec4 qL = atmosPosAt(pL);
+        vec3 vL = vec3(qL.xy, qL.z * DEPTH_UNIT);
+        if (qL.w >= 0.25 || abs(vL.z - v0.z) >= 22.0) continue;
+        vec4 qR = atmosPosAt(pR);
+        vec3 vR = vec3(qR.xy, qR.z * DEPTH_UNIT);
+        if (qR.w >= 0.25 || abs(vR.z - v0.z) >= 22.0 || abs(vL.z - vR.z) >= 7.5) continue;
+        vec3 cr = cross(vL - v0, vR - v0);
+        float crLen = length(cr);
+        if (crLen <= 1.0) continue;
+        vec3 nW = cr / crLen;
+        if (nW.z < 0.0) nW = -nW;
+        float wFacing = dot(nW, WORLD_UP);
+        if (wFacing <= 0.32 || wFacing >= 0.90 || nW.z <= 0.35 || abs(nW.x) <= 0.15) continue;
+        vec4 qT = atmosPosAt(pT);
+        vec3 vT = vec3(qT.xy, qT.z * DEPTH_UNIT);
+        if (qT.w >= 0.25 || abs(vT.z - v0.z) >= 22.0 || abs(dot(vT - v0, nW)) / nW.z >= 0.55) continue;
+        vec4 qML = atmosPosAt(pML);
         vec3 vML = vec3(qML.xy, qML.z * DEPTH_UNIT);
+        if (qML.w >= 0.25 || abs(vML.z - v0.z) >= 14.0 || abs(dot(vML - v0, nW)) / nW.z >= 0.55) continue;
+        vec4 qMR = atmosPosAt(pMR);
         vec3 vMR = vec3(qMR.xy, qMR.z * DEPTH_UNIT);
-        vec3 vT  = vec3(qT.xy,  qT.z  * DEPTH_UNIT);
-        vec3 vL  = vec3(qL.xy,  qL.z  * DEPTH_UNIT);
-        vec3 vR  = vec3(qR.xy,  qR.z  * DEPTH_UNIT);
-        if (qML.w < 0.25 && abs(vML.z - v0.z) < 14.0 &&
-            qMR.w < 0.25 && abs(vMR.z - v0.z) < 14.0 &&
-            qT.w  < 0.25 && abs(vT.z  - v0.z) < 22.0 &&
-            qL.w  < 0.25 && abs(vL.z  - v0.z) < 22.0 &&
-            qR.w  < 0.25 && abs(vR.z  - v0.z) < 22.0 &&
-            abs(vL.z - vR.z) < 7.5) {
-            vec3 cr = cross(vL - v0, vR - v0);
-            float crLen = length(cr);
-            if (crLen > 1.0) {
-                vec3 nW = cr / crLen;
-                if (nW.z < 0.0) nW = -nW;
-                float wFacing = dot(nW, WORLD_UP);
-                if (wFacing > 0.32 && wFacing < 0.90 && nW.z > 0.35 && abs(nW.x) > 0.15) {
-                    float errML = abs(dot(vML - v0, nW)) / nW.z;
-                    float errMR = abs(dot(vMR - v0, nW)) / nW.z;
-                    float errT  = abs(dot(vT  - v0, nW)) / nW.z;
-                    if (errML < 0.55 && errMR < 0.55 && errT < 0.55) {
-                        outKey = c.z;
-                        return true;
-                    }
-                }
-            }
-        }
+        if (qMR.w >= 0.25 || abs(vMR.z - v0.z) >= 14.0 || abs(dot(vMR - v0, nW)) / nW.z >= 0.55) continue;
+        outKey = c.z;
+        return true;
     }
     float rF = max(6.0, 20.0 * scale);
     float wF = max(3.0, 9.0 * scale);
@@ -130,36 +124,30 @@ bool isExposedRoofAt(vec2 px, float scale, out float outKey) {
             any(lessThan(pT,  vec2(0.5))) || any(greaterThan(pT,  maxPx)) ||
             any(lessThan(pL,  vec2(0.5))) || any(greaterThan(pL,  maxPx)) ||
             any(lessThan(pR,  vec2(0.5))) || any(greaterThan(pR,  maxPx))) continue;
-        vec4 qML = atmosPosAt(pML); vec4 qMR = atmosPosAt(pMR);
-        vec4 qT  = atmosPosAt(pT);  vec4 qL  = atmosPosAt(pL); vec4 qR = atmosPosAt(pR);
+        vec4 qL = atmosPosAt(pL);
+        vec3 vL = vec3(qL.xy, qL.z * DEPTH_UNIT);
+        if (qL.w >= 0.25 || abs(vL.z - v0.z) >= 48.0) continue;
+        vec4 qR = atmosPosAt(pR);
+        vec3 vR = vec3(qR.xy, qR.z * DEPTH_UNIT);
+        if (qR.w >= 0.25 || abs(vR.z - v0.z) >= 48.0 || abs(vL.z - vR.z) >= 20.0) continue;
+        vec3 cr = cross(vL - v0, vR - v0);
+        float crLen = length(cr);
+        if (crLen <= 1.0) continue;
+        vec3 nW = cr / crLen;
+        if (nW.z < 0.0) nW = -nW;
+        float wFacing = dot(nW, WORLD_UP);
+        if (wFacing < 0.92 || nW.z <= 0.35) continue;
+        vec4 qT = atmosPosAt(pT);
+        vec3 vT = vec3(qT.xy, qT.z * DEPTH_UNIT);
+        if (qT.w >= 0.25 || abs(vT.z - v0.z) >= 48.0 || abs(dot(vT - v0, nW)) / nW.z >= 0.80) continue;
+        vec4 qML = atmosPosAt(pML);
         vec3 vML = vec3(qML.xy, qML.z * DEPTH_UNIT);
+        if (qML.w >= 0.25 || abs(vML.z - v0.z) >= 28.0 || abs(dot(vML - v0, nW)) / nW.z >= 0.80) continue;
+        vec4 qMR = atmosPosAt(pMR);
         vec3 vMR = vec3(qMR.xy, qMR.z * DEPTH_UNIT);
-        vec3 vT  = vec3(qT.xy,  qT.z  * DEPTH_UNIT);
-        vec3 vL  = vec3(qL.xy,  qL.z  * DEPTH_UNIT);
-        vec3 vR  = vec3(qR.xy,  qR.z  * DEPTH_UNIT);
-        if (qML.w < 0.25 && abs(vML.z - v0.z) < 28.0 &&
-            qMR.w < 0.25 && abs(vMR.z - v0.z) < 28.0 &&
-            qT.w  < 0.25 && abs(vT.z  - v0.z) < 48.0 &&
-            qL.w  < 0.25 && abs(vL.z  - v0.z) < 48.0 &&
-            qR.w  < 0.25 && abs(vR.z  - v0.z) < 48.0 &&
-            abs(vL.z - vR.z) < 20.0) {
-            vec3 cr = cross(vL - v0, vR - v0);
-            float crLen = length(cr);
-            if (crLen > 1.0) {
-                vec3 nW = cr / crLen;
-                if (nW.z < 0.0) nW = -nW;
-                float wFacing = dot(nW, WORLD_UP);
-                if (wFacing >= 0.92 && nW.z > 0.35) {
-                    float errML = abs(dot(vML - v0, nW)) / nW.z;
-                    float errMR = abs(dot(vMR - v0, nW)) / nW.z;
-                    float errT  = abs(dot(vT  - v0, nW)) / nW.z;
-                    if (errML < 0.80 && errMR < 0.80 && errT < 0.80) {
-                        outKey = c.z;
-                        return true;
-                    }
-                }
-            }
-        }
+        if (qMR.w >= 0.25 || abs(vMR.z - v0.z) >= 28.0 || abs(dot(vMR - v0, nW)) / nW.z >= 0.80) continue;
+        outKey = c.z;
+        return true;
     }
     return false;
 }
@@ -594,8 +582,51 @@ void main() {
     float cover = 0.0;
     float rain = ambient.weather.x;
     float time = ambient.weather.z;
-    // Wet ground and shallow rainwater reflect only a discreet, dark-grounded sky sheen (low grazing Fresnel,
-    // dimmed heavily under overcast rain clouds and at night) so wet patches stay darker than dry ground.
+    bool snowing = ambient.seasonExtra.z > 0.5 || (abs(ambient.seasonExtra.z) < 0.25 && ambient.season.x > 1.5);
+    vec2 q = (pixel - ambient.view.xy) / scale;
+
+    if (rain > 0.0 && snowing) {
+        float aaPad = 0.5 / scale;
+        for (int layer = 0; layer < 3; layer++) {
+            float cell = 26.0 + 14.0 * float(layer);
+            float speed = 40.0 + 25.0 * float(layer);
+            float radius = 1.2 + 0.8 * float(layer);
+            vec2 moved = q - vec2(ambient.tone.y * speed * 1.5 * time, speed * time) + float(layer) * 113.0;
+            vec2 at = floor(moved / cell);
+            float r = hash12(at + float(layer) * 31.0);
+            if (r > rain * 0.9) continue;
+            vec2 centre = (at + 0.2 + 0.6 * vec2(hash12(at + 5.0), hash12(at + 9.0))) * cell;
+            float maxR = radius + aaPad;
+            if (abs(moved.y - centre.y) >= maxR) continue;
+            centre.x += 4.0 * sin(time * (1.2 + r) + r * 40.0);
+            if (abs(moved.x - centre.x) >= maxR) continue;
+            float d = length(moved - centre);
+            cover += (1.0 - smoothstep(radius * 0.4, maxR, d)) * (0.5 + 0.2 * float(layer));
+        }
+        if (cover <= 0.0005 && ambient.weather.y <= 0.001) {
+            color = vec4(0.0);
+            return;
+        }
+        float exposedSnow = exposedAt(pixel);
+        if (exposedSnow <= 0.01) {
+            if (ambient.weather.y <= 0.001) {
+                color = vec4(0.0);
+                return;
+            }
+            float ambScaleSnow = ambient.extent.w > 0.5 ? ambient.extent.w : 1.0;
+            ivec2 ambLimSnow = textureSize(ambientMap, 0) - 1;
+            float waterSnow = 1.0 - texelFetch(ambientMap, clamp(ivec2(floor(pixel / ambScaleSnow)), ivec2(0), ambLimSnow), 0).a;
+            vec3 skySnow = mix(vec3(0.32, 0.40, 0.54), vec3(0.24, 0.27, 0.32), clamp(ambient.clouds.x, 0.0, 1.0))
+                         * mix(1.0, 0.22, ambient.weather.w);
+            color = vec4(skySnow, 1.0) * 0.028 * waterSnow;
+            return;
+        }
+        cover = clamp(cover * 0.8, 0.0, 0.75) * exposedSnow;
+        vec3 snowTint = vec3(0.95, 0.96, 1.0) * (ambient.params.y < 0.01 ? clamp(ambient.outdoorTint.rgb, vec3(0.0), vec3(1.0)) : vec3(1.0));
+        color = vec4(snowTint * cover, cover);
+        return;
+    }
+
     float ambScale = ambient.extent.w > 0.5 ? ambient.extent.w : 1.0;
     ivec2 ambLimit = textureSize(ambientMap, 0) - 1;
     vec4 ambientSample = texelFetch(ambientMap, clamp(ivec2(floor(pixel / ambScale)), ivec2(0), ambLimit), 0);
@@ -605,37 +636,15 @@ void main() {
     vec3 sky = mix(vec3(0.32, 0.40, 0.54), vec3(0.24, 0.27, 0.32), clamp(ambient.clouds.x, 0.0, 1.0))
              * mix(1.0, 0.22, ambient.weather.w);
     vec4 reflection = vec4(sky, 1.0) * 0.028 * water;
-    bool snowing = ambient.seasonExtra.z > 0.5 || (abs(ambient.seasonExtra.z) < 0.25 && ambient.season.x > 1.5);
     float hail = clamp(ambient.seasonExtra2.x, 0.0, 1.0);
     float thunderPulse = clamp(ambient.seasonExtra2.z, 0.0, 1.0);
     float fireflies = clamp(ambient.seasonExtra.w, 0.0, 1.0);
-    vec2 q = (pixel - ambient.view.xy) / scale;
     float dripDrive = (!snowing && rain > 0.02) ? rain : 0.0;
     vec4 eaveDrip = dripDrive > 0.01 ? rooftopEaveDroplets(pixel, q, scale, time, dripDrive) : vec4(0.0);
 
     float exposed = exposedAt(pixel);
     if (exposed <= 0.01) {
         color = eaveDrip + reflection * (1.0 - eaveDrip.a);
-        return;
-    }
-
-    if (rain > 0.0 && snowing) {
-        for (int layer = 0; layer < 3; layer++) {
-            float cell = 26.0 + 14.0 * float(layer);
-            float speed = 40.0 + 25.0 * float(layer);
-            float radius = 1.2 + 0.8 * float(layer);
-            // The field falls and drifts with the wind; each flake sways about its own column.
-            vec2 moved = q - vec2(ambient.tone.y * speed * 1.5 * time, speed * time) + float(layer) * 113.0;
-            vec2 at = floor(moved / cell);
-            float r = hash12(at + float(layer) * 31.0);
-            if (r > rain * 0.9) continue;
-            vec2 centre = (at + 0.2 + 0.6 * vec2(hash12(at + 5.0), hash12(at + 9.0))) * cell;
-            centre.x += 4.0 * sin(time * (1.2 + r) + r * 40.0);
-            float d = length(moved - centre);
-            cover += (1.0 - smoothstep(radius * 0.4, radius + 0.5 / scale, d)) * (0.5 + 0.2 * float(layer));
-        }
-        cover = clamp(cover * 0.8, 0.0, 0.75) * exposed;
-        color = vec4(vec3(0.95, 0.96, 1.0) * cover, cover);
         return;
     }
     vec4 rainCol = vec4(0.0);
@@ -672,7 +681,8 @@ void main() {
             hailCover = clamp(hailCover, 0.0, 0.6) * exposed;
         }
         if (hasThunder || hailCover > 0.001) {
-            vec4 baseCol = vec4(rainCol.rgb + vec3(0.95, 0.98, 1.0) * hailCover + vec3(0.92, 0.94, 1.0) * thunderFlash,
+            vec3 hailTint = vec3(0.95, 0.98, 1.0) * (ambient.params.y < 0.01 ? clamp(ambient.outdoorTint.rgb, vec3(0.0), vec3(1.0)) : vec3(1.0));
+            vec4 baseCol = vec4(rainCol.rgb + hailTint * hailCover + vec3(0.92, 0.94, 1.0) * thunderFlash,
                                 clamp(rainCol.a + hailCover, 0.0, 0.75)) + reflection * (1.0 - rainCol.a);
             color = eaveDrip + baseCol * (1.0 - eaveDrip.a);
             return;

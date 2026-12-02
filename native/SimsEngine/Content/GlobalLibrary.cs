@@ -250,6 +250,7 @@ public sealed record BehaviorScope(IffFile Global, IffFile Private, IffFile? Sem
 
 public sealed class GlobalLibrary
 {
+    private readonly Lock _loadLock = new();
     private readonly Dictionary<string, IffFile?> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Func<ReadOnlyMemory<byte>>> _sources = new(StringComparer.OrdinalIgnoreCase);
 
@@ -281,11 +282,14 @@ public sealed class GlobalLibrary
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
         var key = Path.HasExtension(name) ? name : name + ".iff";
-        if (_files.TryGetValue(key, out var file)) return file;
-        if (!_sources.TryGetValue(key, out var source)) { Missing.Add((name, "not found")); return _files[key] = null; }
-        try { file = new IffFile(source(), key); }
-        catch (ResourceFormatException error) { Missing.Add((name, error.Message)); file = null; }
-        return _files[key] = file;
+        lock (_loadLock)
+        {
+            if (_files.TryGetValue(key, out var file)) return file;
+            if (!_sources.TryGetValue(key, out var source)) { Missing.Add((name, "not found")); return _files[key] = null; }
+            try { file = new IffFile(source(), key); }
+            catch (ResourceFormatException error) { Missing.Add((name, error.Message)); file = null; }
+            return _files[key] = file;
+        }
     }
 
     public BehaviorScope? ScopeOf(ObjectEntry entry) =>

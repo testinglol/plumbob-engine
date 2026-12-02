@@ -95,6 +95,10 @@ void main() {
     vec4 c10 = vec4(0.0);
     vec4 c01 = vec4(0.0);
     vec4 c11 = vec4(0.0);
+    float w00 = (1.0 - f.x) * (1.0 - f.y);
+    float w10 = f.x * (1.0 - f.y);
+    float w01 = (1.0 - f.x) * f.y;
+    float w11 = f.x * f.y;
     vec4 sampled;
     float maxTapA;
     if (minified) {
@@ -122,10 +126,10 @@ void main() {
         vec2 ws = clamp((f - 0.5) / effFw + 0.5, 0.0, 1.0);
         ws = ws * ws * (3.0 - 2.0 * ws);
 
-        float w00 = (1.0 - ws.x) * (1.0 - ws.y);
-        float w10 = ws.x * (1.0 - ws.y);
-        float w01 = (1.0 - ws.x) * ws.y;
-        float w11 = ws.x * ws.y;
+        w00 = (1.0 - ws.x) * (1.0 - ws.y);
+        w10 = ws.x * (1.0 - ws.y);
+        w01 = (1.0 - ws.x) * ws.y;
+        w11 = ws.x * ws.y;
 
         float aaWidth = clamp(0.5 * max(effFw.x, effFw.y), 0.06, 0.5);
         if (f.x + f.y < 0.5 + aaWidth) {
@@ -203,19 +207,21 @@ void main() {
     float resolvedDepth;
     if (isEdgePass) {
         resolvedDepth = minCoreD < 1.0 ? minCoreD : minValidD;
+    } else if (maxValidD - minValidD <= (4.0 / 255.0)) {
+        float dw00 = (d00 < 1.0 && c00.a > 0.0) ? w00 * c00.a : 0.0;
+        float dw10 = (d10 < 1.0 && c10.a > 0.0) ? w10 * c10.a : 0.0;
+        float dw01 = (d01 < 1.0 && c01.a > 0.0) ? w01 * c01.a : 0.0;
+        float dw11 = (d11 < 1.0 && c11.a > 0.0) ? w11 * c11.a : 0.0;
+        float dwSum = dw00 + dw10 + dw01 + dw11;
+        resolvedDepth = dwSum > 1e-5 ? (d00 * dw00 + d10 * dw10 + d01 * dw01 + d11 * dw11) / dwSum : minValidD;
     } else {
-        ivec2 nearCoord = clamp(ivec2(clamp(inUV, 0.0, 1.0) * vec2(depthDims)), ivec2(0), depthDims - 1);
-        float nearD = texelFetch(depthMap, nearCoord, 0).r;
-        if (maxValidD - minValidD <= (4.0 / 255.0)) {
-            float dw00 = (d00 < 1.0 && c00.a > 0.0) ? (1.0 - f.x) * (1.0 - f.y) * c00.a : 0.0;
-            float dw10 = (d10 < 1.0 && c10.a > 0.0) ? f.x * (1.0 - f.y) * c10.a : 0.0;
-            float dw01 = (d01 < 1.0 && c01.a > 0.0) ? (1.0 - f.x) * f.y * c01.a : 0.0;
-            float dw11 = (d11 < 1.0 && c11.a > 0.0) ? f.x * f.y * c11.a : 0.0;
-            float dwSum = dw00 + dw10 + dw01 + dw11;
-            resolvedDepth = dwSum > 1e-5 ? (d00 * dw00 + d10 * dw10 + d01 * dw01 + d11 * dw11) / dwSum : minValidD;
-        } else {
-            resolvedDepth = nearD < 1.0 ? nearD : (minCoreD < 1.0 ? minCoreD : minValidD);
-        }
+        float frontCut = minValidD + (4.0 / 255.0);
+        float fW = 0.0, fD = 0.0, bW = 0.0, bD = 0.0;
+        if (d00 < 1.0 && c00.a > 0.0) { float tw = w00 * c00.a; if (d00 <= frontCut) { fW += tw; fD += d00 * tw; } else { bW += tw; bD += d00 * tw; } }
+        if (d10 < 1.0 && c10.a > 0.0) { float tw = w10 * c10.a; if (d10 <= frontCut) { fW += tw; fD += d10 * tw; } else { bW += tw; bD += d10 * tw; } }
+        if (d01 < 1.0 && c01.a > 0.0) { float tw = w01 * c01.a; if (d01 <= frontCut) { fW += tw; fD += d01 * tw; } else { bW += tw; bD += d01 * tw; } }
+        if (d11 < 1.0 && c11.a > 0.0) { float tw = w11 * c11.a; if (d11 <= frontCut) { fW += tw; fD += d11 * tw; } else { bW += tw; bD += d11 * tw; } }
+        resolvedDepth = (fW >= bW && fW > 1e-5) ? (fD / fW) : (bW > 1e-5 ? (bD / bW) : (minCoreD < 1.0 ? minCoreD : minValidD));
     }
 
     float fragZ = mix(inDepthInterval.x, inDepthInterval.y, resolvedDepth * 255.0 / 254.0);

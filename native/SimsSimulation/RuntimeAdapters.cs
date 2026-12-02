@@ -548,6 +548,16 @@ internal sealed class HitAudioRuntime : IDisposable
                     StopVoice(voiceId);
                 }
             }
+            if (ownerID > 0)
+            {
+                foreach (var voiceId in activeVoices.Values
+                    .Where(v => v.SourceOwnerId == ownerID && !v.Name.Equals("sting_fire", StringComparison.OrdinalIgnoreCase))
+                    .Select(v => v.VoiceId)
+                    .ToArray())
+                {
+                    StopVoice(voiceId);
+                }
+            }
             hitVm?.KillThreadsForOwner(ownerID);
             DrainHitVmCommands(ownerID, pan: true, zoom: true);
         }
@@ -895,6 +905,13 @@ internal sealed class HitAudioRuntime : IDisposable
                     StopVoice(vid);
                 }
             }
+        }
+        foreach (var vid in activeVoices.Values
+            .Where(v => v.SourceOwnerId == ownerId && !v.Group.Equals("AMBIENCE", StringComparison.OrdinalIgnoreCase))
+            .Select(v => v.VoiceId)
+            .ToArray())
+        {
+            StopVoice(vid);
         }
         hitVm?.KillThreadsForOwner(ownerId);
         DrainHitVmCommands(ownerId, pan: true, zoom: true);

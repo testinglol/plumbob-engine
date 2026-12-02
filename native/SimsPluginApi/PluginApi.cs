@@ -837,9 +837,13 @@ public enum SceneBufferKind
     EmptyTransparent = 12,
     EmptyFloat16 = 13,
     EmptyIndoorMask = 14,
+    WorldSceneryShadowDepth = 15,
+    SurroundingsSurfaceMask = 16,
 }
 
 public readonly record struct PluginTextureHandle(int Id, int Width, int Height);
+
+public readonly record struct PluginPixelRect(int X, int Y, int Width, int Height);
 
 public readonly record struct PluginPointLight(float X, float Y, float Toward, float SignedIntensity);
 
@@ -869,10 +873,20 @@ public sealed record PluginLotRenderState(
 {
     public int SurroundingsMargin { get; init; }
     public IReadOnlyList<PluginSceneryInstance> Scenery { get; init; } = [];
+    public Vector4? WorldSceneryShadowViewport { get; init; }
     public Vector4? WorldDynamicShadowBounds { get; init; }
     public Vector4? WorldVoxelShadowBounds { get; init; }
     public Vector4? WorldRoofShadowBounds { get; init; }
     public Vector4? WorldCasterZBounds { get; init; }
+    public long AnimationSequence { get; init; }
+    public long DynamicSpriteSequence { get; init; }
+    public long PreviousAnimationSequence { get; init; }
+    public long PreviousDynamicSpriteSequence { get; init; }
+    public IReadOnlyList<Vector4>? AnimationDirtySceneBoxes { get; init; }
+    public ulong HostRenderSignature { get; init; }
+    public bool HasBuildOverlay { get; init; }
+    public bool VanillaLightingSuppressed { get; init; }
+    public Vector3 OutdoorLightTint { get; init; } = Vector3.One;
 }
 
 public interface IPluginRenderContext
@@ -882,6 +896,8 @@ public interface IPluginRenderContext
 
     PluginTextureHandle AcquireSceneBuffer(SceneBufferKind kind);
 
+    PluginTextureHandle AcquireDepthSpriteColor(ReadOnlySpan<PluginPixelRect> scissors = default);
+
     PluginTextureHandle GetOrCreateTarget(string key, int width, int height, PluginTextureFormat format, out bool wasCreated);
 
     PluginTextureHandle UploadTexture(string key, int width, int height, ReadOnlySpan<byte> rgba);
@@ -890,9 +906,11 @@ public interface IPluginRenderContext
 
     bool TryGetSharedTexture(string globalKey, out PluginTextureHandle texture);
 
-    void CopyTexture(PluginTextureHandle source, PluginTextureHandle destination);
+    void CopyTexture(PluginTextureHandle source, PluginTextureHandle destination, ReadOnlySpan<PluginPixelRect> regions = default);
 
-    void StampDepthSprites(PluginTextureHandle depthTarget, float alphaCutoff);
+    void CopyTextureShifted(PluginTextureHandle source, PluginTextureHandle destination, int deltaX, int deltaY);
+
+    void StampDepthSprites(PluginTextureHandle depthTarget, float alphaCutoff, ReadOnlySpan<PluginPixelRect> scissors = default);
 
     void DrawFullscreenPass(
         string fragmentShaderResource,
@@ -902,7 +920,8 @@ public interface IPluginRenderContext
         ReadOnlySpan<PluginTextureHandle> sampledTextures,
         ReadOnlySpan<byte> uniformBytes,
         PluginTextureHandle? secondaryTarget = null,
-        uint linearSamplerMask = 0);
+        uint linearSamplerMask = 0,
+        ReadOnlySpan<PluginPixelRect> scissors = default);
 }
 
 public interface IPluginAudioContext

@@ -529,6 +529,7 @@ public sealed class LiveUI
     public OriginalNeighborhoodOverlay? Neighborhood { get; set; }
     public OriginalFamilyPickerOverlay? FamilyPicker { get; set; }
     public OriginalModsOverlay? ModsOverlay { get; set; }
+    public OriginalSavesOverlay? SavesOverlay { get; set; }
 
     public OriginalCreditsOverlay? Credits { get; set; }
 
@@ -829,6 +830,7 @@ public sealed class LiveUI
         Build.ClearTextCaches();
         Neighborhood?.ClearTextCaches();
         ModsOverlay?.ClearTextCaches();
+        SavesOverlay?.ClearTextCaches();
         CatalogPopup.ClearTextCaches();
         CheatConsole.ClearTextCaches();
         _overheadTextImages.Clear();
@@ -1357,12 +1359,17 @@ public sealed class LiveUI
                 }
                 else
                 {
-                    bool suppressTips = GameDialog is not null || ModsOverlay is not null;
+                    bool suppressTips = GameDialog is not null || ModsOverlay is not null || SavesOverlay is not null;
                     foreach (var item in Neighborhood.DrawItems(size, scale, suppressTooltips: suppressTips))
                         draws.Add(new UIDraw(item.Image.Texture, PixelRect(item.Rect), item.UV, item.Opacity));
                     if (ModsOverlay is not null)
                     {
                         foreach (var item in ModsOverlay.DrawItems(size, scale))
+                            draws.Add(new UIDraw(item.Image.Texture, PixelRect(item.Rect), item.UV, item.Opacity));
+                    }
+                    if (SavesOverlay is not null)
+                    {
+                        foreach (var item in SavesOverlay.DrawItems(size, scale, suppressTooltips: GameDialog is not null))
                             draws.Add(new UIDraw(item.Image.Texture, PixelRect(item.Rect), item.UV, item.Opacity));
                     }
                 }

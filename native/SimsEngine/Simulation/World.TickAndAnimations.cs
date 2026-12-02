@@ -28,6 +28,8 @@ public sealed partial class SimulationWorld
                         TickAvatarAnimations(heldPerson);
                     return true;
                 }
+                if (item.TypeRecord?.Key == unchecked((int)0x3F79F92C) && ActivePersonIndex(0) == -1)
+                    return true;
                 var outfitTransition = item is XPerson { NativeOutfitTransitionActive: true };
                 var completed = outfitTransition || !SavedExecutionStacks.ContainsKey(item.Id) || TreeRunner.RunRestoredObjectStack(this, item);
                 if (item is XPerson scalingPerson) UpdateAnimatorBodyScale(scalingPerson, tickCounter);

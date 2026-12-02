@@ -1,0 +1,270 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct Ambient
+{
+    float4 view;
+    float4 params;
+    float4 light;
+    float4 extent;
+    float4 lamp;
+    float4 contact;
+    float4 frame;
+    float4 sunLot;
+    float4 clouds;
+    float4 drift;
+    float4 weather;
+    float4 tone;
+    float4 lamps[16];
+    float4 skyExtra;
+    float4 shadowView;
+    float4 dynShadowBounds;
+    float4 voxShadowBounds;
+    float4 roofShadowBounds;
+    float4 casterZBounds;
+    float4 sceneryShadowView;
+};
+
+struct main0_out
+{
+    float4 color [[color(0)]];
+};
+
+static inline __attribute__((always_inline))
+float closeFilterDepth(thread const int2& fullPx, thread const float& rawDepth, thread const float& scale, thread const int2& limitPx, texture2d<float> depthMap, sampler depthMapSmplr)
+{
+    int s1 = max(1, int(round(scale * 0.550000011920928955078125)));
+    int s2 = max(2, int(round(scale * 1.14999997615814208984375)));
+    float dL = fast::min(depthMap.read(uint2(clamp(fullPx - int2(s1, 0), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx - int2(s2, 0), int2(0), limitPx)), 0).x);
+    float dR = fast::min(depthMap.read(uint2(clamp(fullPx + int2(s1, 0), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx + int2(s2, 0), int2(0), limitPx)), 0).x);
+    float dU = fast::min(depthMap.read(uint2(clamp(fullPx - int2(0, s1), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx - int2(0, s2), int2(0), limitPx)), 0).x);
+    float dD = fast::min(depthMap.read(uint2(clamp(fullPx + int2(0, s1), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx + int2(0, s2), int2(0), limitPx)), 0).x);
+    if (rawDepth >= 1.0)
+    {
+        bool _215 = fast::max(dL, dR) < 1.0;
+        bool _222;
+        if (_215)
+        {
+            _222 = fast::max(dU, dD) < 1.0;
+        }
+        else
+        {
+            _222 = _215;
+        }
+        bool _231;
+        if (_222)
+        {
+            _231 = abs(dL - dR) < 0.00179999996908009052276611328125;
+        }
+        else
+        {
+            _231 = _222;
+        }
+        bool _239;
+        if (_231)
+        {
+            _239 = abs(dU - dD) < 0.00179999996908009052276611328125;
+        }
+        else
+        {
+            _239 = _231;
+        }
+        if (_239)
+        {
+            return 0.25 * (((dL + dR) + dU) + dD);
+        }
+        return rawDepth;
+    }
+    float bridge = fast::min(fast::max(dL, dR), fast::max(dU, dD));
+    bool _263 = bridge < 1.0;
+    bool _271;
+    if (_263)
+    {
+        _271 = (rawDepth - bridge) > 0.0005000000237487256526947021484375;
+    }
+    else
+    {
+        _271 = _263;
+    }
+    return _271 ? bridge : rawDepth;
+}
+
+static inline __attribute__((always_inline))
+float3 lotPoint(thread const float2& scene, thread const float& key, thread const bool& terrain, thread const float2& frame)
+{
+    float2 local = scene - frame;
+    float _41;
+    if (terrain)
+    {
+        _41 = ((16.0 * key) - local.y) / 40.0;
+    }
+    else
+    {
+        _41 = ((16.0 * key) - local.y) / 52.799999237060546875;
+    }
+    float h = _41;
+    float _65;
+    if (terrain)
+    {
+        _65 = key;
+    }
+    else
+    {
+        _65 = key - (0.800000011920928955078125 * h);
+    }
+    float s = _65;
+    float u = local.x / 32.0;
+    return float3(0.5 * (s + u), 0.5 * (s - u), h);
+}
+
+static inline __attribute__((always_inline))
+float3 fetchPerceptualRgb(thread const int2& fullPx, thread const bool& hasColor, texture2d<float> sceneColorMap, sampler sceneColorMapSmplr)
+{
+    if (!hasColor)
+    {
+        return float3(0.5);
+    }
+    float3 c = sceneColorMap.read(uint2(fullPx), 0).xyz;
+    return sqrt(fast::clamp(c, float3(0.0), float3(1.0)));
+}
+
+fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<float> aoRawMap [[texture(0)]], texture2d<float> depthMap [[texture(1)]], texture2d<float> sceneColorMap [[texture(2)]], sampler aoRawMapSmplr [[sampler(0)]], sampler depthMapSmplr [[sampler(1)]], sampler sceneColorMapSmplr [[sampler(2)]], float4 gl_FragCoord [[position]])
+{
+    main0_out out = {};
+    int2 aoSize = int2(aoRawMap.get_width(), aoRawMap.get_height());
+    float2 invAoSize = float2(1.0) / float2(max(aoSize, int2(1)));
+    float2 uv = gl_FragCoord.xy * invAoSize;
+    float _330;
+    if (ambient.extent.w > 0.5)
+    {
+        _330 = ambient.extent.w;
+    }
+    else
+    {
+        _330 = 1.0;
+    }
+    float ambScale = _330;
+    float scale = fast::max(ambient.view.z, 0.25);
+    float strideAo = fast::max(1.0, scale / ambScale);
+    float2 checkSpan = float2(2.5 * strideAo) * invAoSize;
+    float c0 = aoRawMap.sample(aoRawMapSmplr, uv).x;
+    float c1 = aoRawMap.sample(aoRawMapSmplr, (uv + float2(-checkSpan.x, -checkSpan.y))).x;
+    float c2 = aoRawMap.sample(aoRawMapSmplr, (uv + float2(checkSpan.x, -checkSpan.y))).x;
+    float c3 = aoRawMap.sample(aoRawMapSmplr, (uv + float2(-checkSpan.x, checkSpan.y))).x;
+    float c4 = aoRawMap.sample(aoRawMapSmplr, (uv + float2(checkSpan.x, checkSpan.y))).x;
+    if (fast::min(c0, fast::min(fast::min(c1, c2), fast::min(c3, c4))) >= 0.995999991893768310546875)
+    {
+        out.color = float4(1.0);
+        return out;
+    }
+    float2 rawPx = (floor(gl_FragCoord.xy) + float2(0.5)) * ambScale;
+    bool _436 = rawPx.x >= ambient.extent.x;
+    bool _445;
+    if (!_436)
+    {
+        _445 = rawPx.y >= ambient.extent.y;
+    }
+    else
+    {
+        _445 = _436;
+    }
+    if (_445)
+    {
+        out.color = float4(1.0);
+        return out;
+    }
+    int2 limitPx = max((int2(ambient.extent.xy) - int2(1)), int2(0));
+    int2 fullPx = clamp(int2(floor(rawPx)), int2(0), limitPx);
+    int2 param = fullPx;
+    float param_1 = depthMap.read(uint2(fullPx), 0).x;
+    float param_2 = scale;
+    int2 param_3 = limitPx;
+    float hereD = closeFilterDepth(param, param_1, param_2, param_3, depthMap, depthMapSmplr);
+    if (hereD >= 1.0)
+    {
+        out.color = float4(1.0);
+        return out;
+    }
+    float2 hereScene = ((float2(fullPx) + float2(0.5)) - ambient.view.xy) / float2(scale);
+    float hereKey = (0.62000000476837158203125 - hereD) / 0.0030000000260770320892333984375;
+    float2 param_4 = hereScene;
+    float param_5 = hereKey;
+    bool param_6 = false;
+    float2 param_7 = ambient.frame.xy;
+    float3 hereLot = lotPoint(param_4, param_5, param_6, param_7);
+    bool hasColor = int2(sceneColorMap.get_width(), sceneColorMap.get_height()).x > 1;
+    int2 param_8 = fullPx;
+    bool param_9 = hasColor;
+    float3 hereRgb = fetchPerceptualRgb(param_8, param_9, sceneColorMap, sceneColorMapSmplr);
+    float sum = 0.0;
+    float wSum = 0.0;
+    for (int oy = -3; oy <= 3; oy++)
+    {
+        for (int ox = -3; ox <= 3; ox++)
+        {
+            float2 sceneOff = float2(float(ox), float(oy));
+            float r2 = dot(sceneOff, sceneOff);
+            if (r2 > 10.5)
+            {
+                continue;
+            }
+            float gW = exp((-r2) / 4.19999980926513671875);
+            if ((ox == 0) && (oy == 0))
+            {
+                sum += (c0 * gW);
+                wSum += gW;
+                continue;
+            }
+            float2 tapAoCoord = fast::clamp(gl_FragCoord.xy + (sceneOff * strideAo), float2(0.5), float2(aoSize) - float2(0.5));
+            int2 tapFull = clamp(int2(floor(tapAoCoord * ambScale)), int2(0), limitPx);
+            int2 param_10 = tapFull;
+            float param_11 = depthMap.read(uint2(tapFull), 0).x;
+            float param_12 = scale;
+            int2 param_13 = limitPx;
+            float tapD = closeFilterDepth(param_10, param_11, param_12, param_13, depthMap, depthMapSmplr);
+            if (tapD >= 1.0)
+            {
+                continue;
+            }
+            float2 tapScene = ((float2(tapFull) + float2(0.5)) - ambient.view.xy) / float2(scale);
+            float2 param_14 = tapScene;
+            float param_15 = (0.62000000476837158203125 - tapD) / 0.0030000000260770320892333984375;
+            bool param_16 = false;
+            float2 param_17 = ambient.frame.xy;
+            float3 tapLot = lotPoint(param_14, param_15, param_16, param_17);
+            float lotDist = length(tapLot - hereLot);
+            float tapVal = aoRawMap.sample(aoRawMapSmplr, (tapAoCoord * invAoSize)).x;
+            float edgeW = 1.0;
+            if (lotDist > 0.1599999964237213134765625)
+            {
+                int2 param_18 = tapFull;
+                bool param_19 = hasColor;
+                float3 tapRgb = fetchPerceptualRgb(param_18, param_19, sceneColorMap, sceneColorMapSmplr);
+                float rgbDist = length(tapRgb - hereRgb);
+                float colorW = exp((-rgbDist) / 0.1599999964237213134765625);
+                float aaCore = exp((-r2) / 2.2000000476837158203125) * (1.0 - smoothstep(0.2800000011920928955078125, 0.62000000476837158203125, lotDist));
+                float creaseW = fast::max(colorW * (1.0 - smoothstep(0.37999999523162841796875, 0.7200000286102294921875, lotDist)), 0.519999980926513671875 * aaCore);
+                edgeW = mix(1.0, creaseW, smoothstep(0.1599999964237213134765625, 0.319999992847442626953125, lotDist));
+            }
+            float w = gW * edgeW;
+            sum += (tapVal * w);
+            wSum += w;
+        }
+    }
+    float _730;
+    if (wSum > 9.9999997473787516355514526367188e-05)
+    {
+        _730 = sum / wSum;
+    }
+    else
+    {
+        _730 = c0;
+    }
+    float filtered = _730;
+    out.color = float4(fast::clamp(filtered, 0.0, 1.0), 0.0, 0.0, 1.0);
+    return out;
+}

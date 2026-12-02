@@ -68,7 +68,7 @@ internal static class ObjectCatalog
             objectClass == ObjectClass.Portal && !buildTool ||
             (master != 0 && subIndex != ushort.MaxValue) || (master == 0 && subIndex != 0) ||
             (definition[ObjdField.RoomSort] == 0 && definition[ObjdField.BuildModeType] != 0 && !buildTool) ||
-            !buildTool && definition[ObjdField.NumGraphics] == 0 ||
+            !buildTool && !HasCatalogGraphics(source) ||
             !buildTool && !validSort)
         {
             item = null;
@@ -95,6 +95,29 @@ internal static class ObjectCatalog
             catDesc ?? "", buildTool ? 0 : definition[ObjdField.RoomSort], definition[ObjdField.FunctionSubsort],
             dtSubsort, vacationSubsort, communitySubsort, stSubsort, mtSubsort);
         return true;
+    }
+
+    private static bool HasCatalogGraphics(ObjectEntry source)
+    {
+        var definition = source.Definition;
+        if (definition[ObjdField.NumGraphics] != 0) return true;
+        var master = definition[ObjdField.MasterId];
+        if (master == 0) return false;
+        foreach (var chunk in source.File.OfType(ResourceType.Objd))
+        {
+            try
+            {
+                var candidate = Objd.Read(source.File, chunk);
+                if (candidate[ObjdField.MasterId] == master &&
+                    candidate[ObjdField.SubIndex] != ushort.MaxValue &&
+                    candidate[ObjdField.NumGraphics] != 0)
+                {
+                    return true;
+                }
+            }
+            catch (ResourceFormatException) { }
+        }
+        return false;
     }
 
     public static object[] All(ObjectRegistry registry, byte language)

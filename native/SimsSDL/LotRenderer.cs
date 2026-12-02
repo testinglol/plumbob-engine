@@ -165,13 +165,42 @@ public sealed partial class LotRenderer : IDisposable
     private GPUBuffer? _surroundingsTerrain;
     private GPUBuffer? _surroundingsRoadBuffer;
     private List<(LotScene.Mesh Mesh, MeshSlice Slice)> _surroundingsRoads = [];
+    private GPUTexture? _surroundingsSurfaceMask;
     private IReadOnlyList<LotScene.Sprite> _surroundingsDecorations = [];
     private IReadOnlyList<SimsNative.Plugins.PluginSceneryInstance> _surroundingsScenery = [];
     private int _surroundingsMargin;
     private List<MeshSlice?> _meshSlices = [];
     private readonly GPUBuffer?[] _dynamicMeshRing = new GPUBuffer?[3];
     private int _dynamicMeshRingSlot;
+    private readonly GPUBuffer?[] _overlayBatchRing = new GPUBuffer?[4];
+    private int _overlayBatchRingSlot;
+    private readonly List<SpriteBatchVertex> _overlayBatchScratch = [];
+    private readonly List<(int Phase, nint Texture, uint FirstInstance, uint InstanceCount)> _overlayRunsScratch = [];
+    private readonly GPUBuffer?[] _depthStampBatchRing = new GPUBuffer?[4];
+    private int _depthStampRingSlot;
+    private readonly List<(nint T0, nint T1, SpriteBatchVertex Vertex)> _depthStampEntriesScratch = [];
+    private readonly List<SpriteBatchVertex> _depthStampVerticesScratch = [];
+    private readonly GPUBuffer?[] _depthColorBatchRing = new GPUBuffer?[4];
+    private int _depthColorRingSlot;
+    private readonly List<SpriteBatchVertex> _depthColorVerticesScratch = [];
+    private readonly List<(nint T0, nint T1, uint FirstInstance, uint InstanceCount)> _depthColorRunsScratch = [];
+    private bool _depthSpriteColorIsBlank;
     private AvatarVertex[] _dynamicVertexScratch = [];
+    private List<ulong> _dynamicMeshHashes = [];
+    private List<ulong> _dynamicMeshHashesScratch = [];
+    private readonly record struct RenderedDynSprite(int ObjectId, nint ColorTex, nint DepthTex, float X, float Y, float W, float H, bool Flip, int Level, int Layer, float Depth);
+    private readonly record struct RenderedDynMesh(int ObjectId, ulong VertHash, Vector4 Bounds);
+    private long _lastPluginSceneRevision = -1;
+    private long _lastPluginAnimSeq = -1;
+    private long _lastPluginDynSpriteSeq = -1;
+    private LotZoom _lastPluginAssetZoom;
+    private byte[]? _lastPluginVoxelPixels;
+    private List<RenderedDynMesh> _lastPluginDynMeshes = [];
+    private List<RenderedDynMesh> _currPluginDynMeshes = [];
+    private List<RenderedDynSprite> _lastPluginDynSprites = [];
+    private List<RenderedDynSprite> _currPluginDynSprites = [];
+    private readonly HashSet<RenderedDynSprite> _dynSpriteDiffSet = [];
+    private readonly List<Vector4> _dirtySceneBoxesScratch = [];
     private Vector4[] _meshBounds = [];
     private List<LotScene.Sprite> _staticSprites = [];
     private List<LotScene.Mesh> _staticMeshes = [];
@@ -183,6 +212,9 @@ public sealed partial class LotRenderer : IDisposable
     private int[] _staticShadowSpriteIndices = [];
     private List<int> _activeShadowSpriteIndices = [];
     private List<int> _activeShadowSpriteIndicesScratch = [];
+    private int[] _staticDynamicShadowSpriteIndices = [];
+    private List<int> _dynamicShadowSpriteIndices = [];
+    private List<int> _dynamicShadowSpriteIndicesScratch = [];
     private List<SceneDrawItem> _drawItems = [];
     private List<SceneDrawItem> _drawItemsScratch = [];
     private readonly List<LotScene.Mesh> _dynamicMeshesScratch = [];
@@ -378,15 +410,25 @@ public sealed partial class LotRenderer : IDisposable
     private GPUTexture? _worldShadowBackDepth;
     private GPUTexture? _worldShadowStaticDepth;
     private GPUTexture? _worldShadowStaticBackDepth;
-    private LotScene? _worldShadowScene;
     private string _worldShadowStaticKey = string.Empty;
     private string _worldShadowKey = string.Empty;
     private long _worldShadowSpriteSeq;
+    private long _worldStaticShadowSpriteSeq;
     private ulong _lastDynamicSpriteHash;
+    private ulong _lastStaticShadowSpriteHash;
     private long _worldShadowAnimSeq;
     private Vector4? _worldHeightFrame;
     private Vector4? _worldFootFrame;
     private SimsSDL.Core.SceneViewport? _worldShadowViewport;
+    private GPUTexture? _sceneryShadowColor;
+    private GPUTexture? _sceneryShadowDepth;
+    private GPUTexture? _emptySceneryDepth;
+    private bool _emptySceneryDepthCleared;
+    private IReadOnlyList<LotScene.Sprite>? _sceneryProjDecorations;
+    private int _sceneryProjOrientation = -1;
+    private Vector4? _cachedSceneryFullBounds;
+    private IReadOnlyList<LotScene.Sprite>? _sceneryShadowDecorations;
+    private string _sceneryShadowKey = string.Empty;
     private enum ShadowItemFilter { All, StaticOnly, DynamicOnly }
     private GPUTexture? _overheadMap;
     private int _uploadedOverheadWidth;
@@ -434,6 +476,7 @@ public sealed partial class LotRenderer : IDisposable
         foreach (var entry in _pluginUploadedTextures.Values)
             Retire(entry.Texture);
         _pluginUploadedTextures.Clear();
+        _lastPluginSceneRevision = -1;
     }
 
     private readonly Queue<(ulong Frame, IDisposable Resource)> _retiredGpu = new();
@@ -579,6 +622,7 @@ public sealed partial class LotRenderer : IDisposable
         Collect(all, _terrainBuffer);
         Collect(all, _surroundingsTerrain);
         Collect(all, _surroundingsRoadBuffer);
+        Collect(all, _surroundingsSurfaceMask);
         Collect(all, _placementBuffer);
         Collect(all, _upperPlacementBuffer);
         Collect(all, _buildGridLevel1Buffer);
@@ -592,6 +636,9 @@ public sealed partial class LotRenderer : IDisposable
         Collect(all, _worldShadowBackDepth);
         Collect(all, _worldShadowStaticDepth);
         Collect(all, _worldShadowStaticBackDepth);
+        Collect(all, _sceneryShadowColor);
+        Collect(all, _sceneryShadowDepth);
+        Collect(all, _emptySceneryDepth);
         Collect(all, _overheadMap);
         Collect(all, _emptyOverhead);
         Collect(all, _voxelMap);
@@ -609,6 +656,9 @@ public sealed partial class LotRenderer : IDisposable
         foreach (MeshSlice? slice in _meshSlices) Collect(all, slice?.Buffer);
         foreach (MeshSlice? slice in _staticMeshSlices) Collect(all, slice?.Buffer);
         foreach (GPUBuffer? ring in _dynamicMeshRing) Collect(all, ring);
+        foreach (GPUBuffer? ring in _overlayBatchRing) Collect(all, ring);
+        foreach (GPUBuffer? ring in _depthStampBatchRing) Collect(all, ring);
+        foreach (GPUBuffer? ring in _depthColorBatchRing) Collect(all, ring);
         foreach (GPUTexture tex in _sceneTextures) all.Add(tex);
         foreach (GPUTexture tex in _cachedTextures.Values) all.Add(tex);
         foreach (GPUTexture tex in _dynamicTextureCache.Values) all.Add(tex);
@@ -653,12 +703,29 @@ public sealed partial class LotRenderer : IDisposable
         _uploadedIndoorHeight = 0;
         _uploadedIndoorHash = 0;
         _hasDynamicShadowSprites = false;
+        _staticDynamicShadowSpriteIndices = [];
+        _dynamicShadowSpriteIndices.Clear();
+        _dynamicShadowSpriteIndicesScratch.Clear();
         _surroundingsRoads = [];
+        _surroundingsSurfaceMask = null;
         _surroundingsDecorations = [];
         _surroundingsScenery = [];
         _surroundingsMargin = 0;
+        _sceneryProjDecorations = null;
+        _sceneryShadowDecorations = null;
+        _sceneryShadowKey = string.Empty;
+        _emptySceneryDepthCleared = false;
         _meshSlices = [];
         _staticMeshSlices = [];
+        _dynamicMeshHashes.Clear();
+        _dynamicMeshHashesScratch.Clear();
+        _lastPluginSceneRevision = -1;
+        _lastPluginVoxelPixels = null;
+        _lastPluginDynMeshes.Clear();
+        _lastPluginDynSprites.Clear();
+        Array.Clear(_depthStampBatchRing);
+        Array.Clear(_depthColorBatchRing);
+        _depthSpriteColorIsBlank = false;
 
         foreach (IDisposable resource in all)
         {
@@ -837,6 +904,18 @@ public sealed partial class LotRenderer : IDisposable
         (LotScene Scene, List<byte[]> Pixels) loaded = LotScene.Load(path);
         PreparedScene prepared = PrepareScene(loaded, path, SnapshotCachedTextureSpecs(), deferMasks: false, gpu: GPU);
         GPU.BatchingUploads(() => Install(prepared, path, revision));
+    }
+
+    internal static (object Prepared, LotScene Scene) PrepareSceneForThumbnail(string path, GPUContext gpu)
+    {
+        (LotScene Scene, List<byte[]> Pixels) loaded = LotScene.Load(path);
+        PreparedScene prepared = PrepareScene(loaded, path, new Dictionary<string, (int Width, int Height, bool Depth8, PickerAlphaMask? Mask)>(), deferMasks: true, gpu: gpu);
+        return (prepared, loaded.Scene);
+    }
+
+    internal void InstallPreparedThumbnailScene(object prepared, string path)
+    {
+        GPU.BatchingUploads(() => Install((PreparedScene)prepared, path, revision: 0));
     }
 
     private Dictionary<string, (int Width, int Height, bool Depth8, PickerAlphaMask? Mask)> SnapshotCachedTextureSpecs()
@@ -1239,13 +1318,18 @@ public sealed partial class LotRenderer : IDisposable
         SceneRoot = rootDir;
         _sceneRevision = revision;
         _animationSequence = 0;
+        _dynamicMeshHashes.Clear();
+        _lastPluginSceneRevision = -1;
         Retire(_terrainBuffer);
         _terrainBuffer = MakeTerrain(loaded.Scene);
         Retire(_surroundingsTerrain);
         _surroundingsTerrain = null;
         Retire(_surroundingsRoadBuffer);
         _surroundingsRoadBuffer = null;
+        Retire(_surroundingsSurfaceMask);
+        _surroundingsSurfaceMask = null;
         _surroundingsRoads = [];
+        _surroundingsSurfaceMask = null;
         _surroundingsDecorations = [];
         _surroundingsScenery = [];
         _surroundingsMargin = 0;
@@ -1417,16 +1501,25 @@ public sealed partial class LotRenderer : IDisposable
         _textureIndexByFile = fileMap;
         UpdateSceneEnvironmentMaps(loaded.Scene);
         _uploadedVoxelPixels = loaded.Scene.VoxelMap?.Pixels;
-        bool initialDynShadowSprites = false;
-        foreach (LotScene.Sprite sprite in loaded.Scene.Sprites)
+        List<int> staticDynShadowIndices = [];
+        List<int> allInitialDynShadowIndices = [];
+        int staticCheckIdx = 0;
+        for (int sIdx = 0; sIdx < loaded.Scene.Sprites.Count; sIdx++)
         {
+            LotScene.Sprite sprite = loaded.Scene.Sprites[sIdx];
+            bool isStaticSprite = (sprite.ObjectID ?? 0) == 0;
             if (sprite.DynamicShadow == true && sprite.DepthTexture is not null)
             {
-                initialDynShadowSprites = true;
-                break;
+                allInitialDynShadowIndices.Add(sIdx);
+                if (isStaticSprite)
+                    staticDynShadowIndices.Add(staticCheckIdx);
             }
+            if (isStaticSprite)
+                staticCheckIdx++;
         }
-        _hasDynamicShadowSprites = initialDynShadowSprites;
+        _staticDynamicShadowSpriteIndices = [.. staticDynShadowIndices];
+        _dynamicShadowSpriteIndices = allInitialDynShadowIndices;
+        _hasDynamicShadowSprites = allInitialDynShadowIndices.Count > 0;
 
         var nextCachedTextures = new Dictionary<string, GPUTexture>(keys.Count);
         var nextCachedMasks = new Dictionary<string, PickerAlphaMask>(loaded.DeferredMasks ? 0 : keys.Count);
@@ -1527,7 +1620,13 @@ public sealed partial class LotRenderer : IDisposable
         }
 
         LotScene updated = frame.Applying(previousScene, _staticSprites, _staticMeshes, _sceneRevision, _animationSequence);
-        ulong dynamicSpriteHash = ComputeDynamicSpriteHash(frame.Sprites);
+        ulong staticShadowSpriteHash = ComputeDynamicSpriteHash(frame.Sprites, updated.Textures, staticShadowOnly: true);
+        if (staticShadowSpriteHash != _lastStaticShadowSpriteHash)
+        {
+            _lastStaticShadowSpriteHash = staticShadowSpriteHash;
+            _worldStaticShadowSpriteSeq++;
+        }
+        ulong dynamicSpriteHash = ComputeDynamicSpriteHash(frame.Sprites, updated.Textures, staticShadowOnly: false);
         if (dynamicSpriteHash != _lastDynamicSpriteHash)
         {
             _lastDynamicSpriteHash = dynamicSpriteHash;
@@ -1673,6 +1772,7 @@ public sealed partial class LotRenderer : IDisposable
 
         List<MeshSlice?> dynamicSlices = _dynamicSlicesScratch;
         dynamicSlices.Clear();
+        _dynamicMeshHashesScratch.Clear();
         if (dynamicMeshes.Count > 0)
         {
             MakeCombinedDynamicMeshes(dynamicMeshes, dynamicSlices);
@@ -1708,15 +1808,20 @@ public sealed partial class LotRenderer : IDisposable
             dynamicEntries.Capacity = neededEntries;
         }
 
-        bool hasDynShadowSprites = false;
+        List<int> nextDynShadows = _dynamicShadowSpriteIndicesScratch;
+        nextDynShadows.Clear();
+        for (int i = 0; i < _staticDynamicShadowSpriteIndices.Length; i++)
+        {
+            nextDynShadows.Add(_staticDynamicShadowSpriteIndices[i]);
+        }
         for (int offset = 0; offset < frame.Sprites.Count; offset++)
         {
             LotScene.Sprite sprite = frame.Sprites[offset];
+            int spriteIndex = _staticSpriteCount + offset;
             if (sprite.DynamicShadow == true && sprite.DepthTexture is not null)
             {
-                hasDynShadowSprites = true;
+                nextDynShadows.Add(spriteIndex);
             }
-            int spriteIndex = _staticSpriteCount + offset;
             if (HasFloorShadow(sprite))
             {
                 nextShadows.Add(spriteIndex);
@@ -1841,7 +1946,9 @@ public sealed partial class LotRenderer : IDisposable
         }
 
         _meshBounds = nextBounds;
+        (_dynamicMeshHashes, _dynamicMeshHashesScratch) = (_dynamicMeshHashesScratch, _dynamicMeshHashes);
         (_activeShadowSpriteIndices, _activeShadowSpriteIndicesScratch) = (_activeShadowSpriteIndicesScratch, _activeShadowSpriteIndices);
+        (_dynamicShadowSpriteIndices, _dynamicShadowSpriteIndicesScratch) = (_dynamicShadowSpriteIndicesScratch, _dynamicShadowSpriteIndices);
         (_drawItems, _drawItemsScratch) = (_drawItemsScratch, _drawItems);
 
         if (!ReferenceEquals(updated.VoxelMap?.Pixels, _uploadedVoxelPixels))
@@ -1851,7 +1958,7 @@ public sealed partial class LotRenderer : IDisposable
             _uploadedVoxelPixels = updated.VoxelMap?.Pixels;
         }
 
-        _hasDynamicShadowSprites = hasDynShadowSprites;
+        _hasDynamicShadowSprites = _dynamicShadowSpriteIndices.Count > 0;
         Scene = updated;
         HasRenderableOverlayContent = _hasStaticRenderableMesh ||
                                       updated.Sprites.Count > 0 ||

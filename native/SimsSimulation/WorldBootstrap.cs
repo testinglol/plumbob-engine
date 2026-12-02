@@ -154,7 +154,7 @@ internal sealed record WorldBootstrap(
         world.CareerHost = GetOrLoadCareers(gameRoot);
         SavedLotObjectLoader.RepairLegacyMissingMotiveChanges(world);
         Mark("career catalog load");
-        Neighborhoods.LoadScriptVariables(world, neighborhoodPath);
+        Neighborhoods.LoadScriptVariables(world, neighborhood, neighborhoodPath);
         var house = lotKey ?? ParseHouseNumber(fullLotPath);
         world.ActiveLotNumber = house;
         var isNonResidentialLot =
@@ -402,6 +402,24 @@ public static class ExpansionBootstrap
 {
     public const int SpellboundControllerGuid = unchecked((int)0x994F1DEC);
     public const int MagicStarterKitGuid = 0x197CDB3C;
+    private const int VillageControllerGuid = unchecked((int)0xDDEBF1B8);
+    private const int VillageNpcControllerGuid = unchecked((int)0xC2F1EBCE);
+    private const int NeighborhoodPedMarkerGuid = unchecked((int)0x3F79F92C);
+    private const int VisitorTrolleyGuid = 0x5DA82330;
+    private const int HelpSystemGuid = unchecked((int)0x8963D7C1);
+    private const int DowntownHelpSystemGuid = unchecked((int)0xF9EDB066);
+    private const int MagicHelpSystemGuid = unchecked((int)0xD557147B);
+    private const int StudioTownHelpSystemGuid = unchecked((int)0x96149594);
+    private const int NeighborhoodHelpSystemGuid = 0x69347D77;
+    private const int VacationHelpSystemGuid = 0x48EEAD1C;
+    private const int HelpSystemLotLoadedAttribute = 26;
+
+    private static bool IsExpansionHelpSystemController(int guid) =>
+        guid is DowntownHelpSystemGuid
+            or MagicHelpSystemGuid
+            or StudioTownHelpSystemGuid
+            or NeighborhoodHelpSystemGuid
+            or VacationHelpSystemGuid;
 
     public static readonly int[] ExpansionPhonePluginGuids =
     [
@@ -436,6 +454,8 @@ public static class ExpansionBootstrap
 
     public static void EnsureGlobalSimObjects(SimulationWorld world, ObjectRegistry registry)
     {
+        PruneCommunityOnlyObjectsOnNonCommunityLot(world);
+
         if (world.ObjectFactory is null ||
             world[SimulationGlobal.IsTutorialHouseNoYes] != 0 ||
             world.ActiveLotNumber == 7) return;
@@ -466,8 +486,13 @@ public static class ExpansionBootstrap
                 if (instance is null) continue;
                 if (!world.WalkOrder.Contains(instance)) world.Add(instance);
                 world.InitializeCreatedObject(instance);
-                if (SimulationWorld.FunctionTreeId(instance, 2) is var loadTree && loadTree != 0 && guid != unchecked((int)0x8963D7C1))
+                if (SimulationWorld.FunctionTreeId(instance, 2) is var loadTree && loadTree != 0 && guid != HelpSystemGuid)
+                {
                     world.RunFunctionToCompletion(instance, 2);
+                    // BHAV 4157 wakes Idle(30/100) for lot entry, but also sets MyAttribute[26]=1 so pre-EP6 controllers re-fire after Idle(20000).
+                    if (IsExpansionHelpSystemController(guid) && instance.Attributes.Length > HelpSystemLotLoadedAttribute)
+                        instance.Attributes[HelpSystemLotLoadedAttribute] = 0;
+                }
             }
             catch (Exception error) when (error is ResourceFormatException or InvalidDataException or NotSupportedException or ArgumentException)
             {
@@ -482,6 +507,23 @@ public static class ExpansionBootstrap
                 world.KillObject(id);
             world.PendingRemovals.Clear();
         }
+    }
+
+    private static void PruneCommunityOnlyObjectsOnNonCommunityLot(SimulationWorld world)
+    {
+        var lotNumber = checked((short)world.ActiveLotNumber);
+        if (lotNumber <= 0 || world.StateClass(lotNumber) == 2 || lotNumber is >= 93 and <= 98)
+            return;
+
+        var staleIds = new List<short>();
+        foreach (var item in world.WalkOrder)
+        {
+            var key = item.TypeRecord?.Key ?? 0;
+            if (key is VillageControllerGuid or VillageNpcControllerGuid or NeighborhoodPedMarkerGuid or VisitorTrolleyGuid)
+                staleIds.Add(item.Id);
+        }
+        foreach (var id in staleIds)
+            world.KillObject(id);
     }
 
     public static XObject? EnsureSpellboundController(SimulationWorld world, string userData, int house, Family? activeFamily)

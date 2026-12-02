@@ -26,6 +26,7 @@ layout(set = 2, binding = 10) uniform sampler2D simMaskMap;
 layout(set = 2, binding = 11) uniform sampler2D sceneColorMap;
 layout(set = 2, binding = 12) uniform sampler2D bounceMap;
 layout(set = 2, binding = 13) uniform sampler2D sunShadowMap;
+layout(set = 2, binding = 14) uniform sampler2D objectAoMap;
 #include "ambientUniforms.glsl"
 layout(location = 0) out vec4 color;
 #include "lotSurface.glsl"
@@ -129,21 +130,6 @@ vec2 hiddenAtSoft(vec3 q, float spreadPx, vec2 rayPerp, vec2 rayDirPx, float key
 // lintel heights are inferred from the window sprites.
 const float WINDOW_SILL = 0.75;
 const float WINDOW_TOP = 2.35;
-// Cloud shadows: a drifting field of soft value noise fixed to the lot (not the camera), sampled where the ray toward
-// the sun crosses the cloud layer, so the shade slides across the ground as the clouds blow and the sun moves. Returns
-// how much of the sun's light the clouds let through.
-float cloudLight(vec3 lot) {
-    float cover = ambient.clouds.x;
-    if (cover <= 0.0 || ambient.clouds.y <= 0.0) return 1.0;
-    vec3 sun = ambient.sunLot.xyz;
-    float cloudH = max(ambient.clouds.w, lot.z + 4.0);
-    vec2 source = lotSource(lot.xy + sun.xy * (cloudH - lot.z) / max(sun.z, 0.25));
-    vec2 q = (source - ambient.drift.xy) / 9.0;
-    float field = 0.5 * valueNoise(q) + 0.25 * valueNoise(q * 2.03 + 17.0) + 0.15 * valueNoise(q * 4.01 + 41.0) + 0.1 * valueNoise(q * 8.05 + 7.0);
-    float threshold = mix(0.72, 0.18, cover);
-    float density = smoothstep(threshold - 0.08, threshold + 0.1, field);
-    return 1.0 - ambient.clouds.y * density;
-}
 
 int effectiveRoomAt(ivec2 cell, int row, vec2 localU) {
     int code = maskCatAt(cell, 0, row);
@@ -722,7 +708,18 @@ float lampMarch(vec3 here, vec3 lampLot, float onFlatFloor, float isVertical, fl
 
     vec4 laneLit = vec4(1.0);
     vec2 simLaneLit = vec2(1.0);
+    bool hasSimInLampRay = false;
+    if (ambient.shadowView.w > 0.5 && ambient.dynShadowBounds.x <= ambient.dynShadowBounds.z) {
+        vec2 wpA = ambient.shadowView.xy + sceneOf(lampLot) * ambient.shadowView.z;
+        vec2 wpB = ambient.shadowView.xy + sceneOf(origin) * ambient.shadowView.z;
+        float padS = 2.6 * wScale + 4.0;
+        vec2 segMin = min(wpA, wpB) - vec2(padS);
+        vec2 segMax = max(wpA, wpB) + vec2(padS);
+        hasSimInLampRay = segMax.x >= ambient.dynShadowBounds.x && segMin.x <= ambient.dynShadowBounds.z
+                       && segMax.y >= ambient.dynShadowBounds.y && segMin.y <= ambient.dynShadowBounds.w;
+    }
 
+    float lampChebRate = max(max(abs(outDir.x), abs(outDir.y)), 1e-4);
     float r = rStart;
     float solidRun = 0.0;
     float lit = 1.0;
@@ -732,6 +729,20 @@ float lampMarch(vec3 here, vec3 lampLot, float onFlatFloor, float isVertical, fl
         float rNext = min(r + dr, rEnd);
         float stepLen = rNext - r;
         if (stepLen <= 1e-4) break;
+        if (hasVoxels && hasColBounds && !hasSimInLampRay) {
+            vec3 qStart = lampLot + outDir * r;
+            if (length(qStart.xy - lampLot.xy) >= (isFire ? 0.45 : 0.42)
+                && qStart.x >= 0.0 && qStart.y >= 0.0 && qStart.x < lotSz.x && qStart.y < lotSz.y) {
+                ivec2 cg0 = clamp(ivec2(floor(qStart.xy * 8.0)), ivec2(0), ivec2(vAoSize - 1));
+                int y0 = vAoYBase + cg0.y;
+                int m0 = int(texelFetch(voxelMap, ivec2(cg0.x, y0), 0).a * 255.0 + 0.5);
+                if (m0 == 0) {
+                    int dCheb = int(texelFetch(voxelMap, ivec2(vAoSize + cg0.x, y0), 0).a * 255.0 + 0.5);
+                    r = dCheb >= 2 ? min(r + max(dr, float(dCheb - 1) * 0.125 / lampChebRate), rEnd) : rNext;
+                    continue;
+                }
+            }
+        }
         float rMid = r + 0.5 * stepLen;
         vec3 q = lampLot + outDir * rMid;
         float xyFromLamp = length(q.xy - lampLot.xy);
@@ -754,10 +765,12 @@ float lampMarch(vec3 here, vec3 lampLot, float onFlatFloor, float isVertical, fl
                         float kTop = 0.06 + 0.38 * rTiles;
                         stepHullCone4(q, dQ, coneU, coneV, rTiles, pad, kTop, fade, vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, invVSize, laneLit);
                     }
-                    float simLampGuard = onSim > 0.5 ? smoothstep(0.40, 0.65, dToReceiver) : 1.0;
-                    if (simLampGuard > 0.01) {
-                        float rSimPx = clamp(0.35 + (isFire ? 2.40 : 1.75) * coneFrac, 0.35, 2.40) * wScale;
-                        stepSimCone2(q, dQ, 0.18, rSimPx, rayPerp, fade * simLampGuard, wSize, simLaneLit);
+                    if (hasSimInLampRay) {
+                        float simLampGuard = onSim > 0.5 ? smoothstep(0.40, 0.65, dToReceiver) : 1.0;
+                        if (simLampGuard > 0.01) {
+                            float rSimPx = clamp(0.35 + (isFire ? 2.40 : 1.75) * coneFrac, 0.35, 2.40) * wScale;
+                            stepSimCone2(q, dQ, 0.18, rSimPx, rayPerp, fade * simLampGuard, wSize, simLaneLit);
+                        }
                     }
                     float maxLane = max(max(laneLit.x, laneLit.y), max(laneLit.z, laneLit.w));
                     float maxSim = max(simLaneLit.x, simLaneLit.y);
@@ -1509,6 +1522,39 @@ vec3 gatherRoomBounceGI(vec3 here, vec2 horizN, vec2 nLotXY, float isVertical, f
     return wSum > 0.01 ? (acc / wSum) : vec3(0.0);
 }
 
+float closeSpritePinholesDepth(ivec2 fullPx, float rawDepth, float scale, ivec2 limitPx) {
+    int s1 = max(1, int(round(scale * 0.55)));
+    int s2 = max(2, int(round(scale * 1.15)));
+    float dL2 = min(
+        texelFetch(depthMap, clamp(fullPx - ivec2(s1, 0), ivec2(0), limitPx), 0).r,
+        texelFetch(depthMap, clamp(fullPx - ivec2(s2, 0), ivec2(0), limitPx), 0).r);
+    float dR2 = min(
+        texelFetch(depthMap, clamp(fullPx + ivec2(s1, 0), ivec2(0), limitPx), 0).r,
+        texelFetch(depthMap, clamp(fullPx + ivec2(s2, 0), ivec2(0), limitPx), 0).r);
+    float dU2 = min(
+        texelFetch(depthMap, clamp(fullPx - ivec2(0, s1), ivec2(0), limitPx), 0).r,
+        texelFetch(depthMap, clamp(fullPx - ivec2(0, s2), ivec2(0), limitPx), 0).r);
+    float dD2 = min(
+        texelFetch(depthMap, clamp(fullPx + ivec2(0, s1), ivec2(0), limitPx), 0).r,
+        texelFetch(depthMap, clamp(fullPx + ivec2(0, s2), ivec2(0), limitPx), 0).r);
+    if (rawDepth >= 1.0) {
+        float hMax = max(dL2, dR2);
+        float vMax = max(dU2, dD2);
+        if (hMax < 1.0 && vMax < 1.0 && abs(dL2 - dR2) < 0.0018 && abs(dU2 - dD2) < 0.0018) {
+            return 0.25 * (dL2 + dR2 + dU2 + dD2);
+        }
+        return rawDepth;
+    }
+    float dNW = texelFetch(depthMap, clamp(fullPx + ivec2(-s1, -s1), ivec2(0), limitPx), 0).r;
+    float dSE = texelFetch(depthMap, clamp(fullPx + ivec2( s1,  s1), ivec2(0), limitPx), 0).r;
+    float dNE = texelFetch(depthMap, clamp(fullPx + ivec2( s1, -s1), ivec2(0), limitPx), 0).r;
+    float dSW = texelFetch(depthMap, clamp(fullPx + ivec2(-s1,  s1), ivec2(0), limitPx), 0).r;
+    float bridge = min(
+        min(max(dL2, dR2), max(dU2, dD2)),
+        min(max(dNW, dSE), max(dNE, dSW)));
+    return (bridge < 1.0 && rawDepth - bridge > 0.00035) ? bridge : rawDepth;
+}
+
 void main() {
     float ambScale = ambient.extent.w > 0.5 ? ambient.extent.w : 1.0;
     vec2 rawPx = (floor(gl_FragCoord.xy) + 0.5) * ambScale;
@@ -1518,8 +1564,13 @@ void main() {
     vec2 pixel = vec2(fullPx) + 0.5;
     vec4 centre = positionAt(pixel);
     if (centre.w > 0.75) { color = vec4(0.5, 0.5, 0.5, 1.0); return; }
-    vec3 p = centre.xyz;
     float scale = ambient.view.z;
+    float closedCentreDepth = closeSpritePinholesDepth(fullPx, texelFetch(depthMap, fullPx, 0).r, scale, limitPx);
+    if (closedCentreDepth < 1.0) {
+        centre.z = (0.62 - closedCentreDepth) / 0.003 * DEPTH_UNIT;
+        centre.w = 0.0;
+    }
+    vec3 p = centre.xyz;
 
     vec3 normal;
     vec3 nSurf;
@@ -1633,74 +1684,15 @@ void main() {
         ? texture(simMaskMap, pixel / ambient.extent.xy).r
         : 0.0;
     float onAvatarMask = smoothstep(0.10, 0.45, simMaskVal);
-
-    float radius = ambient.params.x;
-    float thickness = ambient.params.w;
-    float visibility = 1.0;
+    float occlusion = 1.0;
     vec3 bentNormal = normal;
-    bool worldSpaceAO = ambient.sunLot.w > 0.0;
-    bool runScreenGTAO = !worldSpaceAO && ambient.params.y > 0.001 && onAvatarMask < 0.5;
-    if (runScreenGTAO) {
-        visibility = 0.0;
-        vec3 bentAccum = vec3(0.0);
-        vec3 pAO = centre.w < 0.25 ? pSmooth + normal * 0.95 : p;
-        float aoDistLimit = centre.w > 0.25 ? radius * 1.85 : radius;
-        for (int slice = 0; slice < SLICES; slice++) {
-            float phi = (float(slice) + 0.5) * PI / float(SLICES);
-            vec2 direction = vec2(cos(phi), sin(phi));
-            vec3 axis = vec3(direction.y, -direction.x, 0.0);
-            vec3 projected = normal - axis * dot(normal, axis);
-            float projectedLength = max(length(projected), 1e-4);
-            float cosN = clamp(projected.z / projectedLength, -1.0, 1.0);
-            float n = sign(dot(projected.xy, direction)) * acos(cosN);
-            float sliceRadialShift = (float(slice) + 0.5) / float(SLICES);
-            vec2 horizons = vec2(0.0);
-            for (int side = 0; side < 2; side++) {
-                vec2 sideDirection = side == 0 ? direction : -direction;
-                float best = -1.0;
-                for (int i = 0; i < STEPS; i++) {
-                    float t = (float(i) + sliceRadialShift) / float(STEPS);
-                    vec2 offset = sideDirection * (radius * t * t + 1.5) * scale;
-                    vec2 samplePixel = pixel + offset;
-                    if (any(lessThan(samplePixel, vec2(0))) || samplePixel.x >= ambient.extent.x || samplePixel.y >= ambient.extent.y) break;
-                    vec4 samplePos = positionAt(samplePixel);
-                    if (samplePos.w > 0.75 || (centre.w < 0.25 && samplePos.w > 0.25)) continue;
-                    vec3 delta = samplePos.xyz - pAO;
-                    float distance = length(delta);
-                    float distW = smoothstep(1.0, 0.0, distance / max(aoDistLimit, 1.0));
-                    float falloff = distW * distW * clamp((thickness - delta.z) / (0.5 * thickness), 0.0, 1.0);
-                    float cosine = mix(-1.0, delta.z / max(distance, 1e-4), falloff);
-                    best = max(best, cosine);
-                }
-                if (side == 0) horizons.x = acos(clamp(best, -1.0, 1.0));
-                else horizons.y = -acos(clamp(best, -1.0, 1.0));
-            }
-            float h1 = n + min(horizons.x - n, PI / 2.0);
-            float h0 = n + max(horizons.y - n, -PI / 2.0);
-            float sinN = sin(n);
-            float sliceVis = projectedLength * 0.25 * ((-cos(2.0 * h0 - n) + cosN + 2.0 * h0 * sinN) + (-cos(2.0 * h1 - n) + cosN + 2.0 * h1 * sinN));
-            visibility += sliceVis;
-            float bentAng = 0.5 * (h0 + h1);
-            vec3 sliceBent = vec3(direction * sin(bentAng), cos(bentAng));
-            bentAccum += sliceBent * max(sliceVis, 0.02);
-        }
-        visibility = clamp(visibility / float(SLICES), 0.0, 1.0);
-        float bentLen = length(bentAccum);
-        if (bentLen > 1e-4) {
-            bentNormal = normalize(mix(normal, bentAccum / bentLen, clamp(ambient.params.y, 0.0, 1.0)));
-        }
-    }
-    const float aoAlbedo = 0.22;
-    float mbA = 2.0404 * aoAlbedo - 0.3324;
-    float mbB = -4.7951 * aoAlbedo + 0.6417;
-    float mbC = 2.7552 * aoAlbedo + 0.6903;
-    float multiBounceVis = pow(clamp(visibility * (visibility * (mbA * visibility + mbB) + mbC), 0.0, 1.0), 1.30);
-    float occlusion = clamp(mix(1.0, multiBounceVis, ambient.params.y), 0.20, 1.0);
+    bool hasObjectGTAO = false;
+    bool worldSpaceAO = true;
 
     const vec3 WORLD_UP = vec3(0.0, -0.8660254, 0.5);
     const vec3 WORLD_TOWARD = vec3(0.0, 0.5, 0.8660254);
 
-    float key = centre.w < 0.25 ? (0.62 - texelFetch(depthMap, fullPx, 0).r) / 0.003
+    float key = centre.w < 0.25 ? (0.62 - closedCentreDepth) / 0.003
                                 : (0.62 - texelFetch(groundMap, fullPx, 0).r) / 0.003 + ambient.view.w;
     vec3 here = lotPoint(p.xy, key, centre.w > 0.25, ambient.frame.xy);
     float riseHere;
@@ -1764,11 +1756,13 @@ void main() {
             if (archWallMatch > 0.001) {
                 archWallMatch *= 1.0 - smoothstep(upLo, upHi, upCheck);
                 vec2 wallPlaneXY = matchedWallPos.xy - matchedWallN * 0.035;
-                float frontOfWall = smoothstep(-0.025, 0.020, dot(here.xy - wallPlaneXY, matchedWallN));
+                float frontOfWall = smoothstep(-0.30, -0.16, dot(here.xy - wallPlaneXY, matchedWallN));
                 if (hasVoxels && frontOfWall > 0.001) {
-                    vec3 hullProbe = vec3(wallPlaneXY + matchedWallN * 0.14, here.z);
-                    float selfHull = frontOfWall * dualViewHullSolid(hullProbe, vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 0.09);
-                    archWallMatch *= 1.0 - smoothstep(0.20, 0.68, selfHull);
+                    float h0 = dualViewHullSolid(vec3(wallPlaneXY + matchedWallN * 0.05, here.z), vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 0.16);
+                    float hA = dualViewHullSolid(vec3(wallPlaneXY + matchedWallN * 0.16, here.z), vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 0.14);
+                    float hB = dualViewHullSolid(here + vec3(matchedWallN * 0.08, 0.0), vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 0.16);
+                    float selfHull = frontOfWall * max(h0, max(hA, hB));
+                    archWallMatch *= 1.0 - smoothstep(0.18, 0.58, selfHull);
                 }
             }
         }
@@ -1946,38 +1940,41 @@ void main() {
         occlusion = mix(occlusion, 1.0, 0.72 * isVertical * cornerOcc);
         occlusion = max(occlusion * baseAO * cornerAO * vWallAO, 0.22);
     }
-    if (!onSnow && centre.w < 0.25 && onFlatFloor < 0.5 && onDynamicSim < 0.5 && roofCalm < 0.5 && isVertical < 0.99 && worldSpaceAO && ambient.params.y > 0.001) {
-        float aoParam = clamp(ambient.params.y, 0.0, 1.0) * (1.0 - isVertical);
-        float zProp = max(0.0, hereRelZ);
+    float isObjectSprite = (centre.w < 0.25 ? 1.0 : 0.0)
+        * (1.0 - onFlatFloor)
+        * (1.0 - isVertical)
+        * (1.0 - roofCalm)
+        * (1.0 - onDynamicSim);
+    if (!onSnow && isObjectSprite > 0.01 && worldSpaceAO && ambient.params.y > 0.001) {
+        float aoParam = clamp(ambient.params.y, 0.0, 1.0);
+        float creviceOcc = textureSize(objectAoMap, 0).x > 1
+            ? (1.0 - texelFetch(objectAoMap, ivec2(gl_FragCoord.xy), 0).r) * isObjectSprite
+            : 0.0;
+        vec2 fineScene = (pixel - ambient.view.xy) / max(scale, 0.25);
+        vec3 hereObj = lotPoint(fineScene, pSmooth.z / DEPTH_UNIT, false, ambient.frame.xy);
+        float hereObjRelZ = hereObj.z - terrainBaseAt(hereObj.xy, hereObj.z);
+
+        float zProp = max(0.0, hereObjRelZ);
         float propNorm = zProp / STORY_HEIGHT;
-        float propGrad = mix(0.82, 1.06, propNorm / (0.65 + propNorm));
-        vertSkyLift *= mix(1.0, propGrad, aoParam);
-        float storySpriteZ = max(0.0, hereRelZ - floor(max(0.0, hereRelZ + 0.05) / STORY_HEIGHT) * STORY_HEIGHT);
-        int spriteRow = clamp(int(floor((hereRelZ + 0.15) / STORY_HEIGHT)), 0, storiesCount - 1);
-        float spriteOcc = 0.0;
-        if (storySpriteZ < 0.52) {
-            float selfBase = 0.55;
-            float clusterDensity = 0.0;
-            if (hasVoxels && all(greaterThanEqual(here.xy, vec2(0.0))) && all(lessThan(here.xy, lotSz))) {
-                vec3 selfGround = sampleBakedGroundAO(here.xy, spriteRow, vSize);
-                selfBase = clamp(selfGround.r * 0.65 + selfGround.g * 0.42, 0.0, 1.0);
-                clusterDensity = selfGround.b;
+        float propGrad = mix(0.94, 1.02, propNorm / (0.55 + propNorm));
+        vertSkyLift *= mix(1.0, propGrad, aoParam * isObjectSprite);
+        float storySpriteZ = max(0.0, hereObjRelZ - floor(max(0.0, hereObjRelZ + 0.05) / STORY_HEIGHT) * STORY_HEIGHT);
+        int spriteRow = clamp(int(floor((hereObjRelZ + 0.15) / STORY_HEIGHT)), 0, storiesCount - 1);
+        float worldSpriteOcc = 0.0;
+        if (storySpriteZ < 0.28) {
+            float selfBase = 0.60;
+            if (hasVoxels && all(greaterThanEqual(hereObj.xy, vec2(0.0))) && all(lessThan(hereObj.xy, lotSz))) {
+                vec3 selfGround = sampleBakedGroundAO(hereObj.xy, spriteRow, vSize);
+                selfBase = clamp(0.24 + selfGround.r * 0.58 + selfGround.g * 0.36, 0.0, 1.0);
             }
-            float rootFade = 1.0 - smoothstep(0.03, 0.25, storySpriteZ);
-            float bodyFade = 1.0 - smoothstep(0.06, 0.52, storySpriteZ);
-            spriteOcc += 0.20 * selfBase * rootFade + 0.14 * clusterDensity * bodyFade;
+            float rootFade = 1.0 - smoothstep(0.02, 0.26, storySpriteZ);
+            worldSpriteOcc += 0.25 * selfBase * rootFade;
         }
-        float wallCrevice = spriteWallProximityAO(here, spriteRow) * (1.0 - smoothstep(STORY_HEIGHT - 0.35, STORY_HEIGHT, storySpriteZ));
-        spriteOcc += 0.26 * wallCrevice;
-        if (hasVoxels) {
-            float gapClear = 1.0 - dualViewHullAtPrecomp(here + vec3(0.0, 0.0, 0.26), vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 0.5);
-            if (gapClear > 0.35) {
-                float overNear = dualViewHullAtPrecomp(here + vec3(0.0, 0.0, 0.52), vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 1.2);
-                float overFar = dualViewHullAtPrecomp(here + vec3(0.0, 0.0, 0.90), vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 1.6);
-                spriteOcc += 0.24 * gapClear * max(overNear * 0.85, overFar * 0.55);
-            }
-        }
-        occlusion = max(occlusion * (1.0 - aoParam * clamp(spriteOcc, 0.0, 0.58)), 0.32);
+        float wallCrevice = spriteWallProximityAO(hereObj, spriteRow) * (1.0 - smoothstep(STORY_HEIGHT - 0.35, STORY_HEIGHT, storySpriteZ));
+        worldSpriteOcc += 0.25 * wallCrevice;
+        worldSpriteOcc = clamp(worldSpriteOcc, 0.0, 0.44) * isObjectSprite;
+        float combinedObjOcc = 1.0 - (1.0 - creviceOcc) * (1.0 - worldSpriteOcc * (1.0 - 0.45 * creviceOcc));
+        occlusion = max(occlusion * (1.0 - aoParam * combinedObjOcc), 0.22);
     }
 
     float lit = 1.0, litColumn = 1.0, litShell = 1.0;
@@ -1989,9 +1986,6 @@ void main() {
         litColumn = sunTap.z;
         litShell = sunTap.w;
     }
-    float sky = ambient.sunLot.w > 0.0 ? cloudLight(here) : 1.0;
-    window *= sky;
-    lit *= sky;
     float shadowStr = clamp(ambient.params.z * mix(1.0, 0.68, inside) * (1.0 + 0.28 * isVertical * (1.0 - 0.55 * inside)) * mix(1.0, 0.72, roofCalm), 0.0, 0.85);
     float shadow = mix(1.0, lit, shadowStr);
 
@@ -2003,11 +1997,6 @@ void main() {
     bool sides = ambient.sunLot.w > 0.0;
     float tFire = ambient.weather.z;
     vec3 pLamp = vec3(p.xy, (here.x + here.y + 0.8 * here.z) * DEPTH_UNIT);
-    float isObjectSprite = (centre.w < 0.25 ? 1.0 : 0.0)
-        * (1.0 - onFlatFloor)
-        * (1.0 - isVertical)
-        * (1.0 - roofCalm)
-        * (1.0 - onDynamicSim);
     vec3 spriteLampNormal = normalize(mix(nSurf, vec3(0.0, 0.0, 1.0), max(mix(0.36, 0.85, onDynamicSim), 0.78 * isObjectSprite)));
     vec3 lampNormal = centre.w > 0.25 ? nSurf : normalize(mix(spriteLampNormal, nSurf, onLevel2Floor));
     float fireGainEst = ambient.lamp.z * mix(2.35, 1.15, smoothstep(0.35, 1.35, ambient.lamp.z));
@@ -2057,29 +2046,7 @@ void main() {
             if (contrib < 0.0012) continue;
             falloff *= smoothstep(0.0012, 0.0035, contrib);
             maxNearBulb = max(maxNearBulb, nearBulb * clamp(strength * falloff * sameSide, 0.0, 1.0));
-            float open = 1.0;
-            if (sides) {
-                open = lampMarch(hereSurf, lampLot, onFlatFloor, isVertical, nUp, mix(horizN, vec2(0.0), onDynamicSim), isFire, onDynamicSim);
-            } else {
-                for (int i = 1; i < LAMP_STEPS; i++) {
-                    float t = (float(i) - 0.5) / float(LAMP_STEPS) * distance;
-                    if (isFire && distance - t < 22.0) continue;
-                    vec3 q = pLamp + direction * t;
-                    vec2 samplePixel = ambient.view.xy + q.xy * scale;
-                    if (any(lessThan(samplePixel, vec2(0))) || samplePixel.x >= ambient.extent.x || samplePixel.y >= ambient.extent.y) break;
-                    vec4 samplePos = positionAt(samplePixel);
-                    float sampleZ = samplePos.z;
-                    if (samplePos.w > 0.25 && samplePos.w < 0.75) {
-                        vec3 sampleLot = lotPoint(samplePos.xy, samplePos.z / DEPTH_UNIT, true, ambient.frame.xy);
-                        sampleZ = (sampleLot.x + sampleLot.y + 0.8 * sampleLot.z) * DEPTH_UNIT;
-                    }
-                    float h = sampleZ - q.z;
-                    if (h > 2.0) {
-                        float thickFade = 1.0 - smoothstep(0.65 * thickness, thickness, h);
-                        open = min(open, 1.0 - thickFade * clamp((h - 2.0) / (0.1 * t + 3.0), 0.0, 1.0));
-                    }
-                }
-            }
+            float open = lampMarch(hereSurf, lampLot, onFlatFloor, isVertical, nUp, mix(horizN, vec2(0.0), onDynamicSim), isFire, onDynamicSim);
             if (isFire) {
                 vec3 fireTint = mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.42, 0.08), flicker01);
                 fireLight += fireTint * (strength * flicker * falloff * facing * open * sameSide);
@@ -2110,8 +2077,8 @@ void main() {
     float sunWeight = mix(1.0, 0.70, inside);
     vec3 sunViewDir = normalize(ambient.light.xyz + vec3(0.0, 0.0, 1e-4));
     float keyWrap = dot(normal, sunViewDir);
-    float bentSunOcc = runScreenGTAO
-        ? mix(1.0, smoothstep(-0.40, 0.55, dot(bentNormal, sunViewDir)), 0.28 * (1.0 - onFlatFloor) * (1.0 - roofCalm) * (1.0 - isVertical) * (1.0 - onDynamicSim))
+    float bentSunOcc = hasObjectGTAO
+        ? mix(1.0, smoothstep(-0.42, 0.52, dot(bentNormal, sunViewDir)), 0.42 * isObjectSprite)
         : 1.0;
     float shadowActive = clamp(ambient.params.z * 1.8, 0.0, 1.0) * (1.0 - 0.80 * nightFactor);
     float dirShade = 1.0 + (keyWrap * 0.20 - 0.04) * mix(1.0, 0.55, inside) * lit * shadowActive * (1.0 - 0.45 * onFlatFloor) * (1.0 - onDynamicSim) * (1.0 - 0.88 * isObjectSprite);
@@ -2140,7 +2107,7 @@ void main() {
         }
     }
     vec3 mbOcc = (!onSnow && hasSceneAlbedo && occlusion < 0.999)
-        ? mix(vec3(occlusion), multiBounceAO(occlusion, bounceAlbedo), 0.64)
+        ? mix(vec3(occlusion), multiBounceAO(occlusion, bounceAlbedo), mix(0.64, 0.26, isObjectSprite))
         : vec3(occlusion);
 
     vec3 roomBounceGI = (!onSnow && worldSpaceAO && ambient.params.y > 0.001)
@@ -2154,7 +2121,7 @@ void main() {
     vec3 skyTerm = (1.0 - shadowStr) * envBase;
     vec3 sunTerm = (shadowStr * lit) * envBase + 0.22 * ambient.contact.z * window * windowColor;
     vec3 ambOcc = mix(mbOcc * contact, vec3(1.0), maxNearBulb);
-    float sunOccCouple = mix(0.08, 0.38, isVertical);
+    float sunOccCouple = max(mix(0.08, 0.38, isVertical), 0.68 * isObjectSprite);
     vec3 sunMicroOcc = mix(mix(vec3(1.0), mbOcc, sunOccCouple) * mix(1.0, contact, 0.26), vec3(1.0), maxNearBulb);
     vec3 lampOcc = mix(mix(vec3(1.0), mbOcc, 0.52) * mix(1.0, contact, 0.58), vec3(1.0), maxNearBulb);
     vec3 light = ambOcc * skyTerm + sunMicroOcc * sunTerm + lampOcc * totalLamps + giTerm;
@@ -2281,101 +2248,6 @@ void main() {
         }
     }
 
-    float mode = ambient.extent.z;
-    if (mode > 14.5) {
-        vec3 dbgGI = gatherRoomBounceGI(hereSurf, horizN, nLot.xy, isVertical, onFlatFloor, onDynamicSim, storiesCount);
-        color = vec4(clamp(dbgGI * 1.8 + (mbOcc - vec3(occlusion)) * 1.4, 0.0, 1.0), 1.0);
-        return;
-    }
-    if (mode > 13.5) {
-        ivec2 oSize = textureSize(voxelMap, 0);
-        vec2 lotSz = max(ambient.drift.zw, vec2(1.0));
-        float gDepth = texture(groundMap, pixel / ambient.extent.xy).r;
-        vec3 rayBase = gDepth < 0.9999 ? lotPoint(p.xy, (0.62 - gDepth) / 0.003, true, ambient.frame.xy) : here;
-        float gridLine = (fract(rayBase.x) < 0.04 || fract(rayBase.y) < 0.04) ? 1.15 : 1.0;
-        vec3 litGround = vec3(0.46, 0.50, 0.44) * gridLine;
-        vec3 shadowGround = vec3(0.06, 0.08, 0.14) * gridLine;
-        vec3 baseCol = mix(shadowGround, litGround, clamp(lit, 0.0, 1.0));
-        if (oSize.x > 1 && ambient.shadowView.w > 0.5) {
-            vec2 wSize = vec2(textureSize(worldDepthMap, 0));
-            vec2 wp = ambient.shadowView.xy + p.xy * ambient.shadowView.z;
-            float wFront = texelFetch(worldDepthMap, clamp(ivec2(floor(wp)), ivec2(0), ivec2(wSize) - 1), 0).r;
-            if (wFront < 0.9999) {
-                float frontKeyA = (0.62 - wFront) / 0.003;
-                float baseKeyA = rayBase.x + rayBase.y + 0.8 * rayBase.z;
-                float sFront = (frontKeyA - baseKeyA) / 2.64;
-                float sEnd = max(-0.2, sFront - 2.4);
-                const int STEPS_DBG = 48;
-                vec3 hitCol = baseCol;
-                bool hit = false;
-                for (int i = 0; i <= STEPS_DBG; i++) {
-                    float s = mix(sFront, sEnd, float(i) / float(STEPS_DBG));
-                    vec3 q = rayBase + vec3(1.0, 1.0, 0.8) * s;
-                    float oOcc = dualViewHullAt(q, oSize, lotSz, vec2(0.0), 0.0);
-                    if (oOcc > 0.35) {
-                        float relZ = max(0.0, q.z - rayBase.z);
-                        float hNorm = clamp(relZ / 4.5, 0.0, 1.0);
-                        vec3 ramp = mix(vec3(0.20, 0.78, 0.98), mix(vec3(0.35, 0.95, 0.40), vec3(1.0, 0.55, 0.18), clamp(hNorm * 2.0 - 1.0, 0.0, 1.0)), clamp(hNorm * 2.0, 0.0, 1.0));
-                        hitCol = ramp * (0.65 + 0.35 * oOcc);
-                        hit = true;
-                        break;
-                    }
-                }
-                color = vec4(hit ? hitCol : vec3(0.85, 0.20, 0.45), 1.0);
-            } else {
-                color = vec4(baseCol, 1.0);
-            }
-        } else {
-            color = vec4(baseCol, 1.0);
-        }
-        return;
-    }
-    if (mode > 12.5) {
-        // Lit windows: the spill on the ground in green over how surely a lamp lights the spot in blue.
-        color = vec4(0.0, windowSpill(here, onGround), lampNear(here), 1.0);
-        return;
-    }
-    if (mode > 11.5) { color = vec4(vec3(sky), 1.0); return; }
-    if (mode > 10.5) {
-        ivec2 dbgCell = ivec2(floor(here.xy + ambient.frame.w));
-        int dbgRow = storyRowAt(dbgCell, here.z, here.z, 0.15);
-        int cellMask = maskCatAt(dbgCell, 0, dbgRow);
-        color = vec4(window, float(cellMask & 1) * 0.6, inside * 0.5, 1.0);
-        return;
-    }
-    if (mode > 9.5) {
-        color = vec4(litColumn, lit, litShell, 1.0);
-        return;
-    }
-    if (mode > 8.5) {
-        // The height map from above, under the pixel's lot point: the highest point over it in bands of one tile.
-        vec2 gridSize = vec2(textureSize(heightMap, 0));
-        float top = (0.5 - texture(heightMap, (here.xy + ambient.frame.w) * ambient.frame.z / gridSize).r) * HEIGHT_RANGE;
-        color = vec4(clamp(top / 6.0, 0.0, 1.0), fract(top), top < -16.0 ? 1.0 : 0.0, 1.0);
-        return;
-    }
-    if (mode > 7.5) {
-        float depth = texelFetch(depthMap, ivec2(pixel), 0).r;
-        float ground = texelFetch(groundMap, ivec2(pixel), 0).r;
-        float key = depth < 1.0 ? (0.62 - depth) / 0.003 : (0.62 - ground) / 0.003 + ambient.view.w;
-        vec3 lot = lotPoint(p.xy, key, depth >= 1.0, ambient.frame.xy);
-        vec2 grid = step(0.9, fract(lot.xy));
-        color = vec4(grid, step(0.5, fract(lot.z)), 1.0);
-        color.rgb = mix(color.rgb, vec3(1.0, 0.8, 0.2), 0.6 * indoors(lot));
-        return;
-    }
-    if (mode > 6.5) { color = vec4(vec3(contact), 1.0); return; }
-    if (mode > 5.5) { color = vec4(clamp(lampLight + fireLight, 0.0, 1.0), 1.0); return; }
-    if (mode > 4.5) {
-        float ground = texelFetch(groundMap, ivec2(pixel), 0).r;
-        float difference = centre.w < 0.25 && ground < 1.0 ? ((0.62 - texelFetch(depthMap, ivec2(pixel), 0).r) - (0.62 - ground)) / 0.003 : 0.0;
-        color = vec4(clamp(0.5 + difference / 64.0, 0.0, 1.0), centre.w, ground < 1.0 ? 1.0 : 0.0, 1.0);
-        return;
-    }
-    if (mode > 3.5) { color = vec4(fract(p.z / 32.0), fract(p.z / 256.0), centre.w, 1.0); return; }
-    if (mode > 2.5) { color = vec4(normal * 0.5 + 0.5, 1.0); return; }
-    if (mode > 1.5) { color = vec4(vec3(shadow), 1.0); return; }
-    if (mode > 0.5) { color = vec4(vec3(occlusion * contact), 1.0); return; }
     vec3 outHalf = clamp(light * 0.5, 0.0, 1.0);
     color = vec4(outHalf, 1.0 - standing);
 }

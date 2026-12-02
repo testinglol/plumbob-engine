@@ -457,6 +457,27 @@ internal sealed partial class LiveController
                 self.PlayUISound(name);
             }
         };
+
+        if (!string.Equals(Environment.GetEnvironmentVariable("SIMS_CLASSIC_LOT_THUMBNAILS"), "1", StringComparison.Ordinal))
+        {
+            _lotThumbnails ??= new LotThumbnailGenerator(Renderer.GPU);
+            _lotThumbnails.AttachOverlay(
+                neighborhood,
+                Content,
+                Workspace,
+                Options.DataRoot,
+                Options.Profile,
+                neighborhood.Neighborhood,
+                UsesNativeEngine);
+        }
+    }
+
+    public void PumpLotThumbnails(bool waitForAllPending = false)
+    {
+        if (Ui.Neighborhood is not null && !Ui.ShowsLot)
+        {
+            _lotThumbnails?.PumpMainThread(maxLots: 2, waitForAllPending: waitForAllPending);
+        }
     }
 
     private bool IsCtrlHeld() =>
@@ -475,6 +496,7 @@ internal sealed partial class LiveController
         && !Ui.Album.Visible
         && Ui.HouseholdCreation is null
         && Ui.ModsOverlay is null
+        && Ui.SavesOverlay is null
         && Ui.FamilyPicker is null
         && Ui.Credits is null
         && Ui.OutfitPicker is null

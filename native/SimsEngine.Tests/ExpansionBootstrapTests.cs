@@ -170,4 +170,61 @@ public class ExpansionBootstrapTests
             try { Directory.Delete(userData, true); } catch { }
         }
     }
+
+    [Fact]
+    public void EnsureGlobalSimObjects_PrunesCommunityTrolleyControllersOnResidentialLotIncludingHouse7()
+    {
+        var world = new SimulationWorld { ActiveLotNumber = 7 };
+        world.StateClasses.Add(new StateClassEntry(7, 1));
+        var village = world.Add(new XObject(10, PrimitiveTestWorld.Definition()));
+        village.TypeRecord = new TypeRecord(unchecked((int)0xDDEBF1B8));
+        var pedMarker = world.Add(new XObject(11, PrimitiveTestWorld.Definition()));
+        pedMarker.TypeRecord = new TypeRecord(unchecked((int)0x3F79F92C));
+        var visitorTrolley = world.Add(new XObject(12, PrimitiveTestWorld.Definition()));
+        visitorTrolley.TypeRecord = new TypeRecord(0x5DA82330);
+
+        ExpansionBootstrap.EnsureGlobalSimObjects(world, new ObjectRegistry());
+
+        Assert.DoesNotContain(world.WalkOrder, o => o.TypeRecord?.Key == unchecked((int)0xDDEBF1B8));
+        Assert.DoesNotContain(world.WalkOrder, o => o.TypeRecord?.Key == unchecked((int)0x3F79F92C));
+        Assert.DoesNotContain(world.WalkOrder, o => o.TypeRecord?.Key == 0x5DA82330);
+    }
+
+    [Fact]
+    public void ObjectCatalog_IncludesMultiTileMasterWithZeroNumGraphicsWhenSubTilesHaveGraphics()
+    {
+        static byte[] ObjdBytes(ushort masterId, ushort subIndex, ushort numGraphics, uint guid, ushort roomSort, ushort functionFlags, ushort price)
+        {
+            var fields = new ushort[105];
+            fields[(int)ObjdField.Version1] = 138;
+            fields[(int)ObjdField.NumGraphics] = numGraphics;
+            fields[(int)ObjdField.Type] = 4;
+            fields[(int)ObjdField.MasterId] = masterId;
+            fields[(int)ObjdField.SubIndex] = subIndex;
+            fields[(int)ObjdField.Guid1] = unchecked((ushort)guid);
+            fields[(int)ObjdField.Guid2] = unchecked((ushort)(guid >> 16));
+            fields[(int)ObjdField.Price] = price;
+            fields[(int)ObjdField.RoomSort] = roomSort;
+            fields[(int)ObjdField.FunctionFlags] = functionFlags;
+            var builder = new ChunkBuilder();
+            foreach (var field in fields) builder.U16(field);
+            return builder.ToArray();
+        }
+
+        var iff = new IffFile(ChunkBuilder.File(
+            ("OBJD", 16807, ObjdBytes(masterId: 1, subIndex: ushort.MaxValue, numGraphics: 0, guid: 0x2ECDB068, roomSort: 0x04, functionFlags: 0x40, price: 349)),
+            ("OBJD", 16808, ObjdBytes(masterId: 1, subIndex: 0, numGraphics: 36, guid: 0x2ECDF862, roomSort: 0, functionFlags: 0, price: 0)),
+            ("OBJD", 16809, ObjdBytes(masterId: 0, subIndex: 0, numGraphics: 0, guid: 0x9AEC67D9, roomSort: 0x08, functionFlags: 0x01, price: 0))
+        ), "PetBathTest.iff");
+
+        var masterChunk = iff.Find(ResourceType.Objd, 16807)!;
+        var masterEntry = new ObjectEntry(0, ObjectScan.Unleashed, "PetBathTest.iff", iff, masterChunk, Objd.Read(iff, masterChunk), null);
+        Assert.True(ObjectCatalog.TryGetEntry(masterEntry, 1, CatalogLotType.Residential, out var catalogItem));
+        Assert.NotNull(catalogItem);
+        Assert.Equal(349, catalogItem!.Price);
+
+        var singleZeroChunk = iff.Find(ResourceType.Objd, 16809)!;
+        var singleZeroEntry = new ObjectEntry(1, ObjectScan.ExpansionShared, "PetBathTest.iff", iff, singleZeroChunk, Objd.Read(iff, singleZeroChunk), null);
+        Assert.False(ObjectCatalog.TryGetEntry(singleZeroEntry, 1, CatalogLotType.Residential, out _));
+    }
 }

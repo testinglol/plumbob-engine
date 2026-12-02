@@ -1,0 +1,322 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct Ambient
+{
+    float4 view;
+    float4 params;
+    float4 light;
+    float4 extent;
+    float4 lamp;
+    float4 contact;
+    float4 frame;
+    float4 sunLot;
+    float4 clouds;
+    float4 drift;
+    float4 weather;
+    float4 tone;
+    float4 season;
+    float4 lamps[16];
+    float4 prints[16];
+    float4 seasonExtra;
+    float4 seasonExtra2;
+    float4 shadowView;
+    float4 prevView;
+    float4 outdoorTint;
+};
+
+struct main0_out
+{
+    float4 color [[color(0)]];
+};
+
+static inline __attribute__((always_inline))
+float3 unlitOutdoor(thread const float3& c, constant Ambient& ambient)
+{
+    return c / fast::max(ambient.outdoorTint.xyz, float3(0.0199999995529651641845703125));
+}
+
+static inline __attribute__((always_inline))
+float autumnEdgeMetric(thread const float3& c, constant Ambient& ambient)
+{
+    float3 param = c;
+    float3 p = sqrt(fast::max(unlitOutdoor(param, ambient), float3(0.0)));
+    return dot(p, float3(0.300000011920928955078125, 0.560000002384185791015625, 0.14000000059604644775390625)) + (0.36000001430511474609375 * (p.x - p.z));
+}
+
+static inline __attribute__((always_inline))
+float3 mixPerceptual(thread const float3& a, thread const float3& b, thread const float& t)
+{
+    float3 m = mix(sqrt(fast::max(a, float3(0.0))), sqrt(fast::max(b, float3(0.0))), float3(fast::clamp(t, 0.0, 1.0)));
+    return m * m;
+}
+
+fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<float> stageMap [[texture(0)]], texture2d<float> folActMap [[texture(1)]], texture2d<float> origMap [[texture(2)]], texture2d<float> simMap [[texture(3)]], sampler stageMapSmplr [[sampler(0)]], sampler folActMapSmplr [[sampler(1)]], sampler origMapSmplr [[sampler(2)]], sampler simMapSmplr [[sampler(3)]], float4 gl_FragCoord [[position]])
+{
+    main0_out out = {};
+    int2 ip = int2(floor(gl_FragCoord.xy));
+    float4 origFull = origMap.read(uint2(ip), 0);
+    float2 pixel = float2(ip) + float2(0.5);
+    bool _123 = pixel.x >= ambient.extent.x;
+    bool _133;
+    if (!_123)
+    {
+        _133 = pixel.y >= ambient.extent.y;
+    }
+    else
+    {
+        _133 = _123;
+    }
+    if (_133)
+    {
+        out.color = origFull;
+        return out;
+    }
+    int2 maxI = max((int2(ambient.extent.xy) - int2(1)), int2(0));
+    float3 cM = stageMap.read(uint2(ip), 0).xyz;
+    float3 origM = origFull.xyz;
+    bool hasSim = int2(simMap.get_width(), simMap.get_height()).x > 1;
+    bool _177;
+    if (hasSim)
+    {
+        _177 = simMap.read(uint2(ip), 0).x > 0.5;
+    }
+    else
+    {
+        _177 = hasSim;
+    }
+    if (_177)
+    {
+        float4 _189;
+        if (all(abs(cM - origM) < float3(9.9999997473787516355514526367188e-05)))
+        {
+            _189 = origFull;
+        }
+        else
+        {
+            _189 = float4(cM, 1.0);
+        }
+        out.color = _189;
+        return out;
+    }
+    float fM = folActMap.read(uint2(ip), 0).x;
+    float fN = folActMap.read(uint2(clamp(ip + int2(0, -1), int2(0), maxI)), 0).x;
+    float fS = folActMap.read(uint2(clamp(ip + int2(0, 1), int2(0), maxI)), 0).x;
+    float fW = folActMap.read(uint2(clamp(ip + int2(-1, 0), int2(0), maxI)), 0).x;
+    float fE = folActMap.read(uint2(clamp(ip + int2(1, 0), int2(0), maxI)), 0).x;
+    float fNW = folActMap.read(uint2(clamp(ip + int2(-1), int2(0), maxI)), 0).x;
+    float fNE = folActMap.read(uint2(clamp(ip + int2(1, -1), int2(0), maxI)), 0).x;
+    float fSW = folActMap.read(uint2(clamp(ip + int2(-1, 1), int2(0), maxI)), 0).x;
+    float fSE = folActMap.read(uint2(clamp(ip + int2(1), int2(0), maxI)), 0).x;
+    float fMax = fast::max(fM, fast::max(fast::max(fast::max(fN, fS), fast::max(fE, fW)), fast::max(fast::max(fNW, fNE), fast::max(fSW, fSE))));
+    if (fMax < 0.02999999932944774627685546875)
+    {
+        float4 _318;
+        if (all(abs(cM - origM) < float3(9.9999997473787516355514526367188e-05)))
+        {
+            _318 = origFull;
+        }
+        else
+        {
+            _318 = float4(cM, 1.0);
+        }
+        out.color = _318;
+        return out;
+    }
+    float3 cN = stageMap.read(uint2(clamp(ip + int2(0, -1), int2(0), maxI)), 0).xyz;
+    float3 cS = stageMap.read(uint2(clamp(ip + int2(0, 1), int2(0), maxI)), 0).xyz;
+    float3 cW = stageMap.read(uint2(clamp(ip + int2(-1, 0), int2(0), maxI)), 0).xyz;
+    float3 cE = stageMap.read(uint2(clamp(ip + int2(1, 0), int2(0), maxI)), 0).xyz;
+    float3 cNW = stageMap.read(uint2(clamp(ip + int2(-1), int2(0), maxI)), 0).xyz;
+    float3 cNE = stageMap.read(uint2(clamp(ip + int2(1, -1), int2(0), maxI)), 0).xyz;
+    float3 cSW = stageMap.read(uint2(clamp(ip + int2(-1, 1), int2(0), maxI)), 0).xyz;
+    float3 cSE = stageMap.read(uint2(clamp(ip + int2(1), int2(0), maxI)), 0).xyz;
+    float3 param = cM;
+    float lM = autumnEdgeMetric(param, ambient);
+    float3 param_1 = cN;
+    float lN = autumnEdgeMetric(param_1, ambient);
+    float3 param_2 = cS;
+    float lS = autumnEdgeMetric(param_2, ambient);
+    float3 param_3 = cW;
+    float lW = autumnEdgeMetric(param_3, ambient);
+    float3 param_4 = cE;
+    float lE = autumnEdgeMetric(param_4, ambient);
+    float3 param_5 = cNW;
+    float lNW = autumnEdgeMetric(param_5, ambient);
+    float3 param_6 = cNE;
+    float lNE = autumnEdgeMetric(param_6, ambient);
+    float3 param_7 = cSW;
+    float lSW = autumnEdgeMetric(param_7, ambient);
+    float3 param_8 = cSE;
+    float lSE = autumnEdgeMetric(param_8, ambient);
+    float lMin = fast::min(lM, fast::min(fast::min(lN, lS), fast::min(lE, lW)));
+    float lMax = fast::max(lM, fast::max(fast::max(lN, lS), fast::max(lE, lW)));
+    float lRange = lMax - lMin;
+    if (lRange < fast::max(0.02999999932944774627685546875, abs(lMax) * 0.054999999701976776123046875))
+    {
+        float4 _477;
+        if (all(abs(cM - origM) < float3(9.9999997473787516355514526367188e-05)))
+        {
+            _477 = origFull;
+        }
+        else
+        {
+            _477 = float4(cM, 1.0);
+        }
+        out.color = _477;
+        return out;
+    }
+    float edgeHorz = (abs((((-2.0) * lW) + lNW) + lSW) + (2.0 * abs((((-2.0) * lM) + lN) + lS))) + abs((((-2.0) * lE) + lNE) + lSE);
+    float edgeVert = (abs((((-2.0) * lN) + lNW) + lNE) + (2.0 * abs((((-2.0) * lM) + lW) + lE))) + abs((((-2.0) * lS) + lSW) + lSE);
+    bool isHorz = edgeHorz >= edgeVert;
+    float l1 = isHorz ? lN : lW;
+    float l2 = isHorz ? lS : lE;
+    float g1 = abs(l1 - lM);
+    float g2 = abs(l2 - lM);
+    bool is1Steeper = g1 >= g2;
+    float gradScaled = 0.23999999463558197021484375 * fast::max(g1, g2);
+    int2 _577;
+    if (isHorz)
+    {
+        _577 = int2(0, is1Steeper ? (-1) : 1);
+    }
+    else
+    {
+        _577 = int2(is1Steeper ? (-1) : 1, 0);
+    }
+    int2 stepPerp = _577;
+    int2 stepTan = select(int2(0, 1), int2(1, 0), bool2(isHorz));
+    float lAvg = 0.5 * (lM + (is1Steeper ? l1 : l2));
+    float lEndN = lAvg;
+    float lEndP = lAvg;
+    bool doneN = false;
+    bool doneP = false;
+    int distN = 7;
+    int distP = 7;
+    for (int s = 1; s <= 6; s++)
+    {
+        if (!doneN)
+        {
+            int2 pN = clamp(ip - (stepTan * int2(s)), int2(0), maxI);
+            int2 pNp = clamp(pN + stepPerp, int2(0), maxI);
+            float3 param_9 = stageMap.read(uint2(pN), 0).xyz;
+            float3 param_10 = stageMap.read(uint2(pNp), 0).xyz;
+            float aN = 0.5 * (autumnEdgeMetric(param_9, ambient) + autumnEdgeMetric(param_10, ambient));
+            lEndN = aN - lAvg;
+            if (abs(lEndN) >= gradScaled)
+            {
+                doneN = true;
+                distN = s;
+            }
+        }
+        if (!doneP)
+        {
+            int2 pP = clamp(ip + (stepTan * int2(s)), int2(0), maxI);
+            int2 pPp = clamp(pP + stepPerp, int2(0), maxI);
+            float3 param_11 = stageMap.read(uint2(pP), 0).xyz;
+            float3 param_12 = stageMap.read(uint2(pPp), 0).xyz;
+            float aP = 0.5 * (autumnEdgeMetric(param_11, ambient) + autumnEdgeMetric(param_12, ambient));
+            lEndP = aP - lAvg;
+            if (abs(lEndP) >= gradScaled)
+            {
+                doneP = true;
+                distP = s;
+            }
+        }
+        if (doneN && doneP)
+        {
+            break;
+        }
+    }
+    float dMin = float(min(distN, distP));
+    float spanLen = float(distN + distP);
+    bool goodSpan = (((distN <= distP) ? lEndN : lEndP) < 0.0) != (lM < lAvg);
+    float _746;
+    if (goodSpan)
+    {
+        _746 = fast::max(0.0, 0.5 - (dMin / spanLen));
+    }
+    else
+    {
+        _746 = 0.0;
+    }
+    float edgeBlend = _746;
+    float avg9 = (((((2.0 * (((lN + lS) + lE) + lW)) + lNW) + lNE) + lSW) + lSE) / 12.0;
+    float subpix = fast::clamp(abs(avg9 - lM) / fast::max(lRange, 9.9999997473787516355514526367188e-05), 0.0, 1.0);
+    subpix = smoothstep(0.0, 1.0, subpix);
+    float subpixAA = (0.579999983310699462890625 * subpix) * subpix;
+    int2 perpPx = clamp(ip + stepPerp, int2(0), maxI);
+    bool _808;
+    if (hasSim)
+    {
+        _808 = simMap.read(uint2(perpPx), 0).x > 0.5;
+    }
+    else
+    {
+        _808 = hasSim;
+    }
+    bool perpSim = _808;
+    float _811;
+    if (perpSim)
+    {
+        _811 = 0.0;
+    }
+    else
+    {
+        _811 = fast::max(edgeBlend, subpixAA) * smoothstep(0.02999999932944774627685546875, 0.1599999964237213134765625, fMax);
+    }
+    float finalBlend = _811;
+    float3 _827;
+    if (stepPerp.y < 0)
+    {
+        _827 = cN;
+    }
+    else
+    {
+        float3 _835;
+        if (stepPerp.y > 0)
+        {
+            _835 = cS;
+        }
+        else
+        {
+            _835 = select(cE, cW, bool3(stepPerp.x < 0));
+        }
+        _827 = _835;
+    }
+    float3 perpCol = _827;
+    float fMinCard = fast::min(fM, fast::min(fast::min(fN, fS), fast::min(fE, fW)));
+    float3 cardSqrt = (((sqrt(fast::max(cN, float3(0.0))) + sqrt(fast::max(cS, float3(0.0)))) + sqrt(fast::max(cW, float3(0.0)))) + sqrt(fast::max(cE, float3(0.0)))) * 0.25;
+    float3 _881;
+    if (fMinCard > 0.449999988079071044921875)
+    {
+        float3 param_13 = cardSqrt * cardSqrt;
+        float3 param_14 = perpCol;
+        float param_15 = fast::clamp(edgeBlend * 2.0, 0.0, 1.0);
+        _881 = mixPerceptual(param_13, param_14, param_15);
+    }
+    else
+    {
+        _881 = perpCol;
+    }
+    float3 targetCol = _881;
+    float3 param_16 = cM;
+    float3 param_17 = targetCol;
+    float param_18 = fast::clamp(finalBlend, 0.0, 0.680000007152557373046875);
+    float3 aaCol = mixPerceptual(param_16, param_17, param_18);
+    float4 _914;
+    if (all(abs(aaCol - origM) < float3(9.9999997473787516355514526367188e-05)))
+    {
+        _914 = origFull;
+    }
+    else
+    {
+        _914 = float4(aaCol, 1.0);
+    }
+    out.color = _914;
+    return out;
+}

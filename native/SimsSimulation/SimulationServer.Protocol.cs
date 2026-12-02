@@ -986,13 +986,14 @@ internal sealed partial class SimulationServer
             case "neighborhood":
             {
                 var neighborhoodMode = request.TryGetProperty("mode", out var modeValue) ? modeValue.GetInt32() : 1;
+                bool forceReload = request.TryGetProperty("forceReload", out var forceValue) && forceValue.ValueKind == JsonValueKind.True;
                 if (request.TryGetProperty("neighborhood", out var neighborhoodValue) &&
                     neighborhoodValue.ValueKind == JsonValueKind.Number &&
                     neighborhoodValue.TryGetInt32(out var requestedNeighborhood))
                 {
                     if (requestedNeighborhood is < 1 or > Neighborhoods.Maximum)
                         throw new ArgumentException("neighborhood must be a neighborhood number from 1 through 99");
-                    if (requestedNeighborhood != Neighborhoods.Current)
+                    if (requestedNeighborhood != Neighborhoods.Current || forceReload)
                     {
                         Neighborhoods.Current = requestedNeighborhood;
                         var folderName = Neighborhoods.DirectoryName(requestedNeighborhood);

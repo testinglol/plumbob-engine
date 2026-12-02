@@ -248,7 +248,8 @@ internal static partial class SceneExporter
     internal sealed record Texture(string File, int Width, int Height, string Encoding);
     internal sealed record WallSide(int X, int Y, int Level, int Direction, int Cut = 0, int? Edge = null, int? Side = null);
     internal sealed record WallDepth(int X, int Y, int Level, int Configuration);
-    internal sealed record WallJunction(int X, int Y, int Level, int Flags, int Frame, bool Down);
+    internal sealed record WallJunction(int X, int Y, int Level, int Flags, int Frame, bool Down,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Roofed = false);
     internal sealed record WaterSurface(int Adjacency, ushort Sprite, ushort[] Corners);
     internal sealed record FloorSurface(int X, int Y, ushort Pattern, int Half, int Level = 1, WaterSurface? Water = null);
     internal sealed record ZoomImage(int Texture, float X, float Y, float Width, float Height,
@@ -636,7 +637,11 @@ internal static partial class SceneExporter
         OverheadMapRecord? VoxelMap = null,
         SceneSprite[][]? Scenery = null,
         int[]? NonInteractiveObjectIds = null,
-        SceneryType[]? SceneryTypes = null);
+        SceneryType[]? SceneryTypes = null,
+        bool LotThumbnail = false,
+        float? ThumbnailFootprintMinX = null,
+        float? ThumbnailFootprintMaxX = null,
+        float? ThumbnailFootprintMaxY = null);
 
     internal sealed record DirectAnimationMesh(
         int Texture,

@@ -1,0 +1,285 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct Ambient
+{
+    float4 view;
+    float4 params;
+    float4 light;
+    float4 extent;
+    float4 lamp;
+    float4 contact;
+    float4 frame;
+    float4 sunLot;
+    float4 clouds;
+    float4 drift;
+    float4 weather;
+    float4 tone;
+    float4 season;
+    float4 lamps[16];
+    float4 prints[16];
+    float4 seasonExtra;
+    float4 seasonExtra2;
+    float4 shadowView;
+    float4 prevView;
+    float4 outdoorTint;
+};
+
+struct main0_out
+{
+    float4 color [[color(0)]];
+};
+
+static inline __attribute__((always_inline))
+float3 unlitOutdoor(thread const float3& c, constant Ambient& ambient)
+{
+    return c / fast::max(ambient.outdoorTint.xyz, float3(0.0199999995529651641845703125));
+}
+
+static inline __attribute__((always_inline))
+float snowLuma(thread const float3& c, constant Ambient& ambient)
+{
+    float3 param = c;
+    return sqrt(fast::max(dot(unlitOutdoor(param, ambient), float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)), 0.0));
+}
+
+static inline __attribute__((always_inline))
+float3 mixPerceptual(thread const float3& a, thread const float3& b, thread const float& t)
+{
+    float3 m = mix(sqrt(fast::max(a, float3(0.0))), sqrt(fast::max(b, float3(0.0))), float3(fast::clamp(t, 0.0, 1.0)));
+    return m * m;
+}
+
+fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<float> resolvedMap [[texture(0)]], texture2d<float> origMap [[texture(1)]], texture2d<float> simMap [[texture(2)]], sampler resolvedMapSmplr [[sampler(0)]], sampler origMapSmplr [[sampler(1)]], sampler simMapSmplr [[sampler(2)]], float4 gl_FragCoord [[position]])
+{
+    main0_out out = {};
+    int2 ip = int2(floor(gl_FragCoord.xy));
+    float4 origFull = origMap.read(uint2(ip), 0);
+    float2 pixel = float2(ip) + float2(0.5);
+    bool _112 = pixel.x >= ambient.extent.x;
+    bool _122;
+    if (!_112)
+    {
+        _122 = pixel.y >= ambient.extent.y;
+    }
+    else
+    {
+        _122 = _112;
+    }
+    if (_122)
+    {
+        out.color = origFull;
+        return out;
+    }
+    int2 maxI = max((int2(ambient.extent.xy) - int2(1)), int2(0));
+    float4 cM = resolvedMap.read(uint2(ip), 0);
+    float3 origM = origFull.xyz;
+    bool hasSim = int2(simMap.get_width(), simMap.get_height()).x > 1;
+    bool _165;
+    if (hasSim)
+    {
+        _165 = simMap.read(uint2(ip), 0).x > 0.5;
+    }
+    else
+    {
+        _165 = hasSim;
+    }
+    if (_165)
+    {
+        float4 _178;
+        if (all(abs(cM.xyz - origM) < float3(9.9999997473787516355514526367188e-05)))
+        {
+            _178 = origFull;
+        }
+        else
+        {
+            _178 = float4(cM.xyz, 1.0);
+        }
+        out.color = _178;
+        return out;
+    }
+    float4 cN = resolvedMap.read(uint2(clamp(ip + int2(0, -1), int2(0), maxI)), 0);
+    float4 cS = resolvedMap.read(uint2(clamp(ip + int2(0, 1), int2(0), maxI)), 0);
+    float4 cW = resolvedMap.read(uint2(clamp(ip + int2(-1, 0), int2(0), maxI)), 0);
+    float4 cE = resolvedMap.read(uint2(clamp(ip + int2(1, 0), int2(0), maxI)), 0);
+    float4 cNW = resolvedMap.read(uint2(clamp(ip + int2(-1), int2(0), maxI)), 0);
+    float4 cNE = resolvedMap.read(uint2(clamp(ip + int2(1, -1), int2(0), maxI)), 0);
+    float4 cSW = resolvedMap.read(uint2(clamp(ip + int2(-1, 1), int2(0), maxI)), 0);
+    float4 cSE = resolvedMap.read(uint2(clamp(ip + int2(1), int2(0), maxI)), 0);
+    float sMax = fast::max(cM.w, fast::max(fast::max(fast::max(cN.w, cS.w), fast::max(cE.w, cW.w)), fast::max(fast::max(cNW.w, cNE.w), fast::max(cSW.w, cSE.w))));
+    if (sMax < 0.02999999932944774627685546875)
+    {
+        float4 _304;
+        if (all(abs(cM.xyz - origM) < float3(9.9999997473787516355514526367188e-05)))
+        {
+            _304 = origFull;
+        }
+        else
+        {
+            _304 = float4(cM.xyz, 1.0);
+        }
+        out.color = _304;
+        return out;
+    }
+    float3 param = cM.xyz;
+    float lM = snowLuma(param, ambient);
+    float3 param_1 = cN.xyz;
+    float lN = snowLuma(param_1, ambient);
+    float3 param_2 = cS.xyz;
+    float lS = snowLuma(param_2, ambient);
+    float3 param_3 = cW.xyz;
+    float lW = snowLuma(param_3, ambient);
+    float3 param_4 = cE.xyz;
+    float lE = snowLuma(param_4, ambient);
+    float3 param_5 = cNW.xyz;
+    float lNW = snowLuma(param_5, ambient);
+    float3 param_6 = cNE.xyz;
+    float lNE = snowLuma(param_6, ambient);
+    float3 param_7 = cSW.xyz;
+    float lSW = snowLuma(param_7, ambient);
+    float3 param_8 = cSE.xyz;
+    float lSE = snowLuma(param_8, ambient);
+    float lMin = fast::min(lM, fast::min(fast::min(lN, lS), fast::min(lE, lW)));
+    float lMax = fast::max(lM, fast::max(fast::max(lN, lS), fast::max(lE, lW)));
+    float lRange = lMax - lMin;
+    if ((lRange < fast::max(0.0350000001490116119384765625, lMax * 0.064999997615814208984375)) || (sMax < 0.039999999105930328369140625))
+    {
+        out.color = float4(cM.xyz, 1.0);
+        return out;
+    }
+    float edgeHorz = (abs((((-2.0) * lW) + lNW) + lSW) + (2.0 * abs((((-2.0) * lM) + lN) + lS))) + abs((((-2.0) * lE) + lNE) + lSE);
+    float edgeVert = (abs((((-2.0) * lN) + lNW) + lNE) + (2.0 * abs((((-2.0) * lM) + lW) + lE))) + abs((((-2.0) * lS) + lSW) + lSE);
+    bool isHorz = edgeHorz >= edgeVert;
+    float l1 = isHorz ? lN : lW;
+    float l2 = isHorz ? lS : lE;
+    float g1 = abs(l1 - lM);
+    float g2 = abs(l2 - lM);
+    bool is1Steeper = g1 >= g2;
+    float gradScaled = 0.25 * fast::max(g1, g2);
+    int2 _494;
+    if (isHorz)
+    {
+        _494 = int2(0, is1Steeper ? (-1) : 1);
+    }
+    else
+    {
+        _494 = int2(is1Steeper ? (-1) : 1, 0);
+    }
+    int2 stepPerp = _494;
+    int2 stepTan = select(int2(0, 1), int2(1, 0), bool2(isHorz));
+    float lAvg = 0.5 * (lM + (is1Steeper ? l1 : l2));
+    float lEndN = lAvg;
+    float lEndP = lAvg;
+    bool doneN = false;
+    bool doneP = false;
+    int distN = 7;
+    int distP = 7;
+    for (int s = 1; s <= 6; s++)
+    {
+        if (!doneN)
+        {
+            int2 pN = ip - (stepTan * int2(s));
+            float3 param_9 = resolvedMap.read(uint2(clamp(pN, int2(0), maxI)), 0).xyz;
+            float3 param_10 = resolvedMap.read(uint2(clamp(pN + stepPerp, int2(0), maxI)), 0).xyz;
+            float aN = 0.5 * (snowLuma(param_9, ambient) + snowLuma(param_10, ambient));
+            lEndN = aN - lAvg;
+            if (abs(lEndN) >= gradScaled)
+            {
+                doneN = true;
+                distN = s;
+            }
+        }
+        if (!doneP)
+        {
+            int2 pP = ip + (stepTan * int2(s));
+            float3 param_11 = resolvedMap.read(uint2(clamp(pP, int2(0), maxI)), 0).xyz;
+            float3 param_12 = resolvedMap.read(uint2(clamp(pP + stepPerp, int2(0), maxI)), 0).xyz;
+            float aP = 0.5 * (snowLuma(param_11, ambient) + snowLuma(param_12, ambient));
+            lEndP = aP - lAvg;
+            if (abs(lEndP) >= gradScaled)
+            {
+                doneP = true;
+                distP = s;
+            }
+        }
+        if (doneN && doneP)
+        {
+            break;
+        }
+    }
+    float dMin = float(min(distN, distP));
+    float spanLen = float(distN + distP);
+    bool goodSpan = (((distN <= distP) ? lEndN : lEndP) < 0.0) != (lM < lAvg);
+    float _659;
+    if (goodSpan)
+    {
+        _659 = fast::max(0.0, 0.5 - (dMin / spanLen));
+    }
+    else
+    {
+        _659 = 0.0;
+    }
+    float edgeBlend = _659;
+    float avg9 = (((((2.0 * (((lN + lS) + lE) + lW)) + lNW) + lNE) + lSW) + lSE) / 12.0;
+    float subpix = fast::clamp(abs(avg9 - lM) / fast::max(lRange, 9.9999997473787516355514526367188e-05), 0.0, 1.0);
+    subpix = smoothstep(0.0, 1.0, subpix);
+    float subpixAA = (0.64999997615814208984375 * subpix) * subpix;
+    int2 perpPx = clamp(ip + stepPerp, int2(0), maxI);
+    bool _721;
+    if (hasSim)
+    {
+        _721 = simMap.read(uint2(perpPx), 0).x > 0.5;
+    }
+    else
+    {
+        _721 = hasSim;
+    }
+    bool perpSim = _721;
+    float _724;
+    if (perpSim)
+    {
+        _724 = 0.0;
+    }
+    else
+    {
+        _724 = fast::max(edgeBlend, subpixAA) * smoothstep(0.039999999105930328369140625, 0.180000007152557373046875, sMax);
+    }
+    float finalBlend = _724;
+    float3 _740;
+    if (stepPerp.y < 0)
+    {
+        _740 = cN.xyz;
+    }
+    else
+    {
+        float3 _749;
+        if (stepPerp.y > 0)
+        {
+            _749 = cS.xyz;
+        }
+        else
+        {
+            float3 _758;
+            if (stepPerp.x < 0)
+            {
+                _758 = cW.xyz;
+            }
+            else
+            {
+                _758 = cE.xyz;
+            }
+            _749 = _758;
+        }
+        _740 = _749;
+    }
+    float3 perpCol = _740;
+    float3 param_13 = cM.xyz;
+    float3 param_14 = perpCol;
+    float param_15 = fast::clamp(finalBlend, 0.0, 0.7200000286102294921875);
+    out.color = float4(mixPerceptual(param_13, param_14, param_15), 1.0);
+    return out;
+}

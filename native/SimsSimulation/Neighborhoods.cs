@@ -31,12 +31,19 @@ public static class Neighborhoods
         return Current == 1 && !Directory.Exists(canonical) && Directory.Exists(numberedBase) ? numberedBase : canonical;
     }
 
-    internal static void LoadScriptVariables(SimulationWorld world, string? neighborhoodPath)
+    internal static void LoadScriptVariables(SimulationWorld world, string? neighborhoodPath) =>
+        LoadScriptVariables(world, loadedNeighborhood: null, neighborhoodPath);
+
+    internal static void LoadScriptVariables(SimulationWorld world, IffFile? loadedNeighborhood, string? neighborhoodPath)
     {
-        if (neighborhoodPath is null || !File.Exists(neighborhoodPath)) return;
-        var file = IffFile.Open(neighborhoodPath);
+        var file = loadedNeighborhood;
+        if (file is null)
+        {
+            if (neighborhoodPath is null || !File.Exists(neighborhoodPath)) return;
+            file = IffFile.Open(neighborhoodPath);
+        }
         var chunk = file.Find(ResourceType.Parse("NGBH"), 1)
-            ?? throw new InvalidDataException($"{neighborhoodPath} has no NGBH #1 resource.");
+            ?? throw new InvalidDataException($"{neighborhoodPath ?? "Neighborhood.iff"} has no NGBH #1 resource.");
         world.LoadNeighborhoodData(NeighborhoodData.Read(file, chunk));
     }
 
@@ -66,6 +73,108 @@ public static class Neighborhoods
             .Distinct()
             .Order()
             .ToArray();
+    }
+
+    internal static HashSet<int> ReadDeleted(string profile)
+    {
+        var result = new HashSet<int>();
+        if (string.IsNullOrWhiteSpace(profile))
+            return result;
+
+        var path = Path.Combine(profile, "Settings", "deleted-neighborhoods.json");
+        if (!File.Exists(path))
+            return result;
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array)
+                return result;
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind == System.Text.Json.JsonValueKind.Number &&
+                    item.TryGetInt32(out int num) &&
+                    num is >= 1 and <= Maximum)
+                {
+                    result.Add(num);
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return result;
+    }
+
+    internal static void WriteDeleted(string profile, IReadOnlyCollection<int> deleted)
+    {
+        if (string.IsNullOrWhiteSpace(profile))
+            return;
+
+        var settingsDir = Path.Combine(profile, "Settings");
+        var path = Path.Combine(settingsDir, "deleted-neighborhoods.json");
+        var normalized = deleted
+            .Where(static n => n is >= 1 and <= Maximum)
+            .Distinct()
+            .Order()
+            .ToArray();
+
+        if (normalized.Length == 0)
+        {
+            if (File.Exists(path))
+            {
+                try { File.Delete(path); } catch { }
+            }
+            return;
+        }
+
+        Directory.CreateDirectory(settingsDir);
+        string temp = Path.Combine(settingsDir, $".deleted-neighborhoods.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllBytes(temp, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(normalized));
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                try { File.Delete(temp); } catch { }
+            }
+        }
+    }
+
+    internal static int[] Visible(string profile, string? gameRoot)
+    {
+        static bool HasNeighborhoodIff(string root, int number)
+        {
+            if (File.Exists(Path.Combine(root, DirectoryName(number), "Neighborhood.iff")))
+                return true;
+            return number == 1 && File.Exists(Path.Combine(root, "UserData1", "Neighborhood.iff"));
+        }
+
+        var visible = new HashSet<int>();
+        if (!string.IsNullOrWhiteSpace(profile) && Directory.Exists(profile))
+        {
+            foreach (int n in Installed(profile))
+            {
+                if (HasNeighborhoodIff(profile, n))
+                    visible.Add(n);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(gameRoot) && Directory.Exists(gameRoot))
+        {
+            var deleted = ReadDeleted(profile);
+            foreach (int n in Installed(gameRoot))
+            {
+                if (!deleted.Contains(n) && HasNeighborhoodIff(gameRoot, n))
+                    visible.Add(n);
+            }
+        }
+
+        return visible.Order().ToArray();
     }
 
     internal static int? Number(string? name)

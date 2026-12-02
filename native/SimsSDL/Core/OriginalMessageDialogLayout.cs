@@ -9,7 +9,7 @@ public static class OriginalMessageDialogLayout
     public const double TitleGap = 18;
     public const double ButtonHeight = 33;
     public const double MinButtonWidth = 100;
-    public const double ButtonLabelPadding = 20;
+    public const double ButtonLabelPadding = 44;
     public const double ButtonReserveSpacing = 30;
     public const double InputHeight = 28;
     public const double ProgressBarHeight = 20;

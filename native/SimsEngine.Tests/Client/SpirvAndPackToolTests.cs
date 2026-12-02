@@ -61,11 +61,38 @@ public sealed class SpirvAndPackToolTests
 
         string lightingShaderDir = Path.Combine(packsDir, "lighting", "files", "Downloads", "local.lighting", "shaders");
         string[] lightingSpv = Directory.EnumerateFiles(lightingShaderDir, "*.spv").Select(static p => Path.GetFileName(p)!).OrderBy(static n => n).ToArray();
-        Assert.Equal(new[] { "ambient.frag.spv", "ambientBlur.frag.spv", "radiance.frag.spv", "sunShadow.frag.spv" }, lightingSpv);
+        Assert.Equal(
+            new[]
+            {
+                "ambient.frag.spv",
+                "ambientBlur.frag.spv",
+                "ambientDebug.frag.spv",
+                "aoDebugAa.frag.spv",
+                "objectAo.frag.spv",
+                "objectAoFilter.frag.spv",
+                "radiance.frag.spv",
+                "sunFilter.frag.spv",
+                "sunShadow.frag.spv",
+            },
+            lightingSpv);
 
         string seasonsShaderDir = Path.Combine(packsDir, "seasons", "files", "Downloads", "local.seasons", "shaders");
         string[] seasonsSpv = Directory.EnumerateFiles(seasonsShaderDir, "*.spv").Select(static p => Path.GetFileName(p)!).OrderBy(static n => n).ToArray();
-        Assert.Equal(new[] { "atmosphere.frag.spv", "season.frag.spv", "terrain.frag.spv", "trail.frag.spv" }, seasonsSpv);
+        Assert.Equal(
+            new[]
+            {
+                "atmosphere.frag.spv",
+                "season.frag.spv",
+                "seasonAutumn.frag.spv",
+                "seasonAutumnAa.frag.spv",
+                "seasonWinter.frag.spv",
+                "seasonWinterAa.frag.spv",
+                "seasonWinterResolve.frag.spv",
+                "snowField.frag.spv",
+                "terrain.frag.spv",
+                "trail.frag.spv",
+            },
+            seasonsSpv);
     }
 
     [Fact]

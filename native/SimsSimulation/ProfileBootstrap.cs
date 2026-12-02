@@ -32,10 +32,32 @@ internal static class ProfileBootstrap
     {
         var game = Path.GetFullPath(gameDirectory);
         var profile = Path.GetFullPath(profileDirectory);
-        var sources = FindUserDataDirectories(game)
-            .Where(source => onlySource is null || source.Name.Equals(onlySource, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-        if (sources.Length == 0) throw new DirectoryNotFoundException("The selected Sims installation has no UserData directories.");
+        var allSources = FindUserDataDirectories(game);
+        if (allSources.Length == 0) throw new DirectoryNotFoundException("The selected Sims installation has no UserData directories.");
+
+        if (onlySource is not null)
+        {
+            var existingDestination = Path.Combine(profile, onlySource);
+            if (!Directory.Exists(existingDestination) && onlySource.Equals("UserData", StringComparison.OrdinalIgnoreCase))
+            {
+                var numberedBase = Path.Combine(profile, "UserData1");
+                if (Directory.Exists(numberedBase))
+                    existingDestination = numberedBase;
+            }
+
+            if (Directory.Exists(existingDestination))
+            {
+                EnsureNeighborhoodRoutes(game, existingDestination);
+                return false;
+            }
+        }
+
+        var sources = onlySource is null
+            ? allSources
+            : allSources.Where(source => source.Name.Equals(onlySource, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (sources.Length == 0)
+            return false;
+
         Directory.CreateDirectory(profile);
         var imported = false;
         foreach (var source in sources)
@@ -71,6 +93,11 @@ internal static class ProfileBootstrap
                 try
                 {
                     Directory.Move(staging, destination);
+                    var importedNgh = Path.Combine(destination, "Neighborhood.iff");
+                    if (File.Exists(importedNgh))
+                    {
+                        try { File.SetLastWriteTimeUtc(importedNgh, DateTime.UtcNow); } catch { }
+                    }
                     imported = true;
                 }
                 catch (IOException) when (Directory.Exists(destination))
@@ -146,20 +173,29 @@ internal static class ProfileBootstrap
         }
     }
 
+    private static bool IsExcludedNeighborhoodSubdirectory(string name) =>
+        IsUserDataDirectoryName(name) ||
+        name.Equals("Web Templates", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Web_Templates", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Other Web Templates", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Web Pages", StringComparison.OrdinalIgnoreCase);
+
     private static IEnumerable<string> EnumerateNeighborhoodFiles(string source)
     {
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var pending = new Stack<string>();
         pending.Push(source);
         while (pending.Count != 0)
         {
             var directory = pending.Pop();
+            bool isRoot = string.Equals(directory, source, cmp);
             foreach (var file in Directory.EnumerateFiles(directory))
                 if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0)
                     yield return file;
             foreach (var child in Directory.EnumerateDirectories(directory))
             {
                 if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0) continue;
-                if (directory == source && IsUserDataDirectoryName(Path.GetFileName(child))) continue;
+                if (isRoot && IsExcludedNeighborhoodSubdirectory(Path.GetFileName(child))) continue;
                 pending.Push(child);
             }
         }
@@ -609,16 +645,17 @@ internal static class ProfileBootstrap
             try { return ReadStringChunk(path, 1)?.Bytes.Length ?? 0; }
             catch (InvalidDataException) { return 0; }
         }
-        var currentLength = ZoningTableLength(destination);
+        var initialLength = ZoningTableLength(destination);
+        var bestLength = initialLength;
         string? best = null;
         foreach (var template in TemplateDirectories)
         {
             if (FindSubdirectoryIgnoreCase(gameDirectory, template) is not { } templateDir) continue;
             var source = Path.Combine(templateDir, "LotZoning.iff");
             var length = ZoningTableLength(source);
-            if (length > currentLength) { best = source; currentLength = length; }
+            if (length > bestLength) { best = source; bestLength = length; }
         }
-        if (best != null && currentLength == 0) CopyProfileFile(best, destination, overwrite: true);
+        if (best != null && initialLength == 0) CopyProfileFile(best, destination, overwrite: true);
     }
 
     private static void UpgradeBaseNeighborhoodLayout(string gameDirectory, string userData)
@@ -711,5 +748,342 @@ internal static class ProfileBootstrap
     {
         ReadResourceStringChunks(data, out var chunks);
         return chunks;
+    }
+
+    internal static void CreateFreshProfile(string gameDirectory, string profileDirectory)
+    {
+        var game = Path.GetFullPath(gameDirectory);
+        var profile = Path.GetFullPath(profileDirectory);
+        if (Directory.Exists(profile) || File.Exists(profile))
+            throw new IOException($"Profile '{Path.GetFileName(profile)}' already exists.");
+
+        var discoveredIndices = FindUserDataDirectories(game)
+            .Select(static s => UserDataDirectoryIndex(s.Name))
+            .Where(static idx => idx is >= 1 and <= Neighborhoods.Maximum)
+            .Distinct()
+            .Order()
+            .ToArray();
+        if (discoveredIndices.Length == 0)
+        {
+            if (ResolveFactoryNeighborhoodSource(game, 1) is null)
+                throw new DirectoryNotFoundException("The selected Sims installation has no UserData directories.");
+            discoveredIndices = [1];
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(profile)!);
+        var staging = profile + ".creating-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(staging);
+        try
+        {
+            foreach (var index in discoveredIndices)
+            {
+                var targetName = Neighborhoods.DirectoryName(index);
+                var sourcePath = ResolveFactoryNeighborhoodSource(game, index)
+                    ?? throw new DirectoryNotFoundException($"Could not locate factory template for {targetName}.");
+                StageNeighborhoodDirectory(game, sourcePath, Path.Combine(staging, targetName), index == 1);
+            }
+
+            Directory.Move(staging, profile);
+        }
+        finally
+        {
+            DeleteDirectorySafely(staging);
+        }
+    }
+
+    internal static void ResetNeighborhoodToFactory(
+        string gameDirectory,
+        string profileDirectory,
+        int neighborhood,
+        bool? includeStartingFamilies = null)
+    {
+        if (neighborhood is < 1 or > Neighborhoods.Maximum)
+            throw new ArgumentOutOfRangeException(nameof(neighborhood));
+
+        bool withFamilies = includeStartingFamilies ?? (neighborhood == 1);
+        var game = Path.GetFullPath(gameDirectory);
+        var profile = Path.GetFullPath(profileDirectory);
+        var targetName = Neighborhoods.DirectoryName(neighborhood);
+        var sourcePath = ResolveFactoryNeighborhoodSource(game, neighborhood, includeStartingFamilies)
+            ?? throw new DirectoryNotFoundException($"Could not locate factory template for {targetName}.");
+        bool seedUnleashed = withFamilies &&
+            (neighborhood == 1 || !string.Equals(Path.GetFileName(sourcePath), targetName, StringComparison.OrdinalIgnoreCase));
+
+        Directory.CreateDirectory(profile);
+        var destination = Path.Combine(profile, targetName);
+        byte[]? preservedTownJson = null;
+        if (Directory.Exists(destination))
+        {
+            var existingTown = Directory.EnumerateFiles(destination, "*.json", SearchOption.TopDirectoryOnly)
+                .FirstOrDefault(f => string.Equals(Path.GetFileName(f), "Town.json", StringComparison.OrdinalIgnoreCase));
+            if (existingTown is not null)
+            {
+                try { preservedTownJson = File.ReadAllBytes(existingTown); } catch { }
+            }
+        }
+
+        var staging = Path.Combine(profile, targetName + ".resetting-" + Guid.NewGuid().ToString("N"));
+        var backupOld = Path.Combine(profile, targetName + ".old-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            StageNeighborhoodDirectory(game, sourcePath, staging, seedUnleashed);
+            if (preservedTownJson is not null)
+                File.WriteAllBytes(Path.Combine(staging, "Town.json"), preservedTownJson);
+            if (Directory.Exists(destination))
+                Directory.Move(destination, backupOld);
+            try
+            {
+                Directory.Move(staging, destination);
+            }
+            catch
+            {
+                if (!Directory.Exists(destination) && Directory.Exists(backupOld))
+                {
+                    try { Directory.Move(backupOld, destination); } catch { }
+                }
+                throw;
+            }
+
+            if (neighborhood == 1)
+            {
+                var altNumbered = Path.Combine(profile, "UserData1");
+                if (Directory.Exists(altNumbered))
+                    DeleteDirectorySafely(altNumbered);
+            }
+
+            ClearNeighborhoodSaveEnvelopes(profile, neighborhood);
+        }
+        finally
+        {
+            DeleteDirectorySafely(staging);
+            if (Directory.Exists(backupOld))
+            {
+                if (Directory.Exists(Path.Combine(backupOld, "Web Templates")) ||
+                    Directory.Exists(Path.Combine(backupOld, "Other Web Templates")))
+                {
+                    var asyncTrash = Path.Combine(Path.GetTempPath(), "plumbob-trash-" + Guid.NewGuid().ToString("N"));
+                    try
+                    {
+                        Directory.Move(backupOld, asyncTrash);
+                        _ = Task.Run(() => DeleteDirectorySafely(asyncTrash));
+                    }
+                    catch
+                    {
+                        var fallbackDelete = backupOld;
+                        _ = Task.Run(() => DeleteDirectorySafely(fallbackDelete));
+                    }
+                }
+                else
+                {
+                    DeleteDirectorySafely(backupOld);
+                }
+            }
+        }
+    }
+
+    internal static void CloneDirectoryContents(
+        string sourceDirectory,
+        string destinationDirectory,
+        Func<string, bool>? includeTopLevelEntry = null)
+    {
+        var source = Path.GetFullPath(sourceDirectory);
+        var destination = Path.GetFullPath(destinationDirectory);
+        if (!Directory.Exists(source))
+            throw new DirectoryNotFoundException($"Source directory '{source}' does not exist.");
+
+        Directory.CreateDirectory(destination);
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var destPrefix = destination.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+        var pending = new Stack<string>();
+        pending.Push(source);
+        while (pending.Count > 0)
+        {
+            var current = pending.Pop();
+            bool isRoot = string.Equals(current, source, cmp);
+            foreach (var file in Directory.EnumerateFiles(current))
+            {
+                var name = Path.GetFileName(file);
+                if (IsTransientStagingName(name)) continue;
+                if (isRoot && includeTopLevelEntry is not null && !includeTopLevelEntry(name)) continue;
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+
+                var relative = Path.GetRelativePath(source, file);
+                var target = Path.GetFullPath(Path.Combine(destination, relative));
+                if (!target.StartsWith(destPrefix, cmp))
+                    throw new InvalidDataException("A cloned path escapes its destination directory.");
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                CopyProfileFile(file, target);
+            }
+
+            foreach (var child in Directory.EnumerateDirectories(current))
+            {
+                var name = Path.GetFileName(child);
+                if (IsTransientStagingName(name)) continue;
+                if (isRoot && IsExcludedNeighborhoodSubdirectory(name)) continue;
+                if (isRoot && includeTopLevelEntry is not null && !includeTopLevelEntry(name)) continue;
+                if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0) continue;
+
+                var relative = Path.GetRelativePath(source, child);
+                var targetDir = Path.GetFullPath(Path.Combine(destination, relative));
+                if (!targetDir.StartsWith(destPrefix, cmp))
+                    throw new InvalidDataException("A cloned directory escapes its destination directory.");
+                Directory.CreateDirectory(targetDir);
+                pending.Push(child);
+            }
+        }
+    }
+
+    internal static void DeleteProfileDirectory(string directory) => DeleteDirectorySafely(directory);
+
+    private static bool IsTransientStagingName(string name) =>
+        name.Contains(".importing-", StringComparison.Ordinal) ||
+        name.Contains(".resetting-", StringComparison.Ordinal) ||
+        name.Contains(".creating-", StringComparison.Ordinal) ||
+        name.Contains(".restoring-", StringComparison.Ordinal) ||
+        name.Contains(".staging-", StringComparison.Ordinal) ||
+        name.Contains(".old-", StringComparison.Ordinal) ||
+        name.Contains(".deleting-", StringComparison.Ordinal);
+
+    private static string? ResolveFactoryNeighborhoodSource(string game, int neighborhood, bool? includeStartingFamilies = null)
+    {
+        static bool HasNeighborhoodIff(string? dir) =>
+            dir is not null && Directory.Exists(dir) &&
+            Directory.EnumerateFiles(dir).Any(f => string.Equals(Path.GetFileName(f), "Neighborhood.iff", StringComparison.OrdinalIgnoreCase));
+
+        static bool HasStartingFamilies(string? dir)
+        {
+            if (dir is null || !Directory.Exists(dir))
+                return false;
+
+            var charsDir = FindSubdirectoryIgnoreCase(dir, "Characters");
+            if (charsDir is not null && Directory.EnumerateFiles(charsDir, "*.iff").Any())
+                return true;
+
+            var nghFile = Directory.EnumerateFiles(dir)
+                .FirstOrDefault(f => string.Equals(Path.GetFileName(f), "Neighborhood.iff", StringComparison.OrdinalIgnoreCase));
+            if (nghFile is null)
+                return false;
+
+            try
+            {
+                var famiType = ResourceType.Parse("FAMI");
+                var iff = IffFile.Open(nghFile);
+                return iff.OfType(famiType).Any(static c => c.Id != 0);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        if (includeStartingFamilies is null && neighborhood >= 2)
+        {
+            var exactNumbered = FindSubdirectoryIgnoreCase(game, $"UserData{neighborhood}");
+            if (HasNeighborhoodIff(exactNumbered))
+                return exactNumbered;
+        }
+
+        bool withFamilies = includeStartingFamilies ?? (neighborhood == 1);
+        var templateRoot = FindSubdirectoryIgnoreCase(game, "TemplateUserData");
+        if (withFamilies)
+        {
+            if (neighborhood >= 2)
+            {
+                var numberedWithFamilies = FindSubdirectoryIgnoreCase(game, $"UserData{neighborhood}");
+                if (HasNeighborhoodIff(numberedWithFamilies) && HasStartingFamilies(numberedWithFamilies))
+                    return numberedWithFamilies;
+            }
+
+            var factoryUser1 = templateRoot is null ? null : FindSubdirectoryIgnoreCase(templateRoot, "UserData");
+            if (HasNeighborhoodIff(factoryUser1))
+                return factoryUser1;
+            var baseUser = FindSubdirectoryIgnoreCase(game, "UserData");
+            if (HasNeighborhoodIff(baseUser))
+                return baseUser;
+            if (HasNeighborhoodIff(templateRoot))
+                return templateRoot;
+            return null;
+        }
+
+        if (HasNeighborhoodIff(templateRoot))
+            return templateRoot;
+        var numbered = FindSubdirectoryIgnoreCase(game, $"UserData{Math.Max(2, neighborhood)}");
+        if (HasNeighborhoodIff(numbered))
+            return numbered;
+        var anyNumbered = FindSubdirectoryIgnoreCase(game, "UserData2");
+        if (HasNeighborhoodIff(anyNumbered))
+            return anyNumbered;
+        var fallbackBase = FindSubdirectoryIgnoreCase(game, "UserData");
+        return HasNeighborhoodIff(fallbackBase) ? fallbackBase : null;
+    }
+
+    private static void StageNeighborhoodDirectory(string game, string sourcePath, string staging, bool seedUnleashedFamilies)
+    {
+        var sourceFiles = EnumerateNeighborhoodFiles(sourcePath).ToArray();
+        if (sourceFiles.Length == 0)
+            throw new InvalidDataException($"Factory source '{sourcePath}' has no files.");
+
+        Directory.CreateDirectory(staging);
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var stagingPrefix = staging.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        foreach (var file in sourceFiles)
+        {
+            var relative = Path.GetRelativePath(sourcePath, file);
+            var target = Path.GetFullPath(Path.Combine(staging, relative));
+            if (!target.StartsWith(stagingPrefix, cmp))
+                throw new InvalidDataException("A factory neighborhood path escapes staging.");
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            CopyProfileFile(file, target);
+        }
+
+        MergeNeighborhoodTemplates(game, staging);
+        if (seedUnleashedFamilies)
+            OfferUnleashedFamilies(game, staging);
+    }
+
+    internal static void ClearNeighborhoodSaveEnvelopes(string profileDirectory, int neighborhood)
+    {
+        static bool BelongsToNeighborhood(string fileName, int targetNeighborhood)
+        {
+            if (fileName.StartsWith("neighborhood", StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = fileName.AsSpan("neighborhood".Length);
+                int digits = 0;
+                while (digits < rest.Length && char.IsAsciiDigit(rest[digits]))
+                    digits++;
+                if (digits > 0 && digits < rest.Length && rest[digits] == '-' &&
+                    int.TryParse(rest[..digits], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int parsed))
+                {
+                    return parsed == targetNeighborhood;
+                }
+            }
+
+            return targetNeighborhood == 1;
+        }
+
+        foreach (var subDir in new[]
+                 {
+                     Path.Combine(profileDirectory, "Saves"),
+                     Path.Combine(profileDirectory, "Saves", "backups"),
+                     Path.Combine(profileDirectory, "native-saves")
+                 })
+        {
+            if (!Directory.Exists(subDir))
+                continue;
+            foreach (var file in Directory.EnumerateFiles(subDir))
+            {
+                if (!BelongsToNeighborhood(Path.GetFileName(file), neighborhood))
+                    continue;
+                try
+                {
+                    ClearReadOnlyAttribute(file);
+                    File.Delete(file);
+                }
+                catch
+                {
+                }
+            }
+        }
     }
 }

@@ -27,7 +27,9 @@ internal sealed class Options
     public string? Workspace { get; set; }
     public string? DataRoot { get; set; }
     public string Profile { get; set; } = "player";
+    public bool ExplicitProfile { get; set; }
     public int Neighborhood { get; set; } = 1;
+    public bool ExplicitNeighborhood { get; set; }
 
     public int? Speed { get; set; } = 1;
 
@@ -142,11 +144,13 @@ internal sealed class Options
                     break;
                 case "--profile":
                     Profile = ReadValue(argument);
+                    ExplicitProfile = true;
                     break;
                 case "--neighborhood":
                     if (int.TryParse(ReadValue(argument), NumberStyles.Integer, CultureInfo.InvariantCulture, out int neighborhood))
                     {
                         Neighborhood = neighborhood;
+                        ExplicitNeighborhood = true;
                     }
                     break;
                 case "--speed":
@@ -853,6 +857,14 @@ internal static unsafe partial class Program
                     : null;
                 box.Complete(selected);
             }
+            else if (handle.Target is Action<string?> asyncCallback)
+            {
+                string? selected = filelist != null && filelist[0] != nint.Zero
+                    ? Marshal.PtrToStringUTF8(filelist[0])
+                    : null;
+                AppLog.EndModalWait();
+                MainThreadDispatcher.Post(() => asyncCallback(selected));
+            }
         }
         catch
         {
@@ -1221,6 +1233,31 @@ internal static unsafe partial class Program
                     {
                         var cs = CanvasSize();
                         renderer.UIScale = LiveUI.AutomaticUIScale((int)cs.Width, (int)cs.Height, EffectiveDisplayScale(window));
+                    }
+                };
+                live.FolderPickerRequested = onSelected =>
+                {
+                    GCHandle cbHandle = GCHandle.Alloc(onSelected, GCHandleType.Normal);
+                    bool handed = false;
+                    AppLog.BeginModalWait("SDL_ShowOpenFolderDialog (import save)");
+                    try
+                    {
+                        SDL_ShowOpenFolderDialog(
+                            &FolderDialogCallback,
+                            GCHandle.ToIntPtr(cbHandle),
+                            window,
+                            default_location: null,
+                            allow_many: false);
+                        handed = true;
+                    }
+                    finally
+                    {
+                        if (!handed)
+                        {
+                            AppLog.EndModalWait();
+                            if (cbHandle.IsAllocated)
+                                cbHandle.Free();
+                        }
                     }
                 };
             }
@@ -1864,6 +1901,7 @@ internal static unsafe partial class Program
                         }
 
                         live.PrepareFrame();
+                        live.PumpLotThumbnails(waitForAllPending: pendingShot is not null);
                         live.UpdateAudio();
                         profiler.Mark("tick");
                         live.Ui.RoofsVisible = renderer.RoofsVisible;

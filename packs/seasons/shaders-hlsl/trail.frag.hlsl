@@ -19,6 +19,7 @@ cbuffer Ambient : register(b0, space3)
     float4 ambient_seasonExtra2 : packoffset(c46);
     float4 ambient_shadowView : packoffset(c47);
     float4 ambient_prevView : packoffset(c48);
+    float4 ambient_outdoorTint : packoffset(c49);
 };
 
 Texture2D<float4> previous : register(t0, space2);

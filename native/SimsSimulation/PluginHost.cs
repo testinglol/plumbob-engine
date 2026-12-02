@@ -676,21 +676,32 @@ internal sealed class PluginHost : IDisposable
         return views;
     }
 
-    public void CommitNeighborhood()
+    internal IReadOnlyList<AtomicSaveCommitter.StagedWrite> StageNeighborhoodWrites()
     {
+        var writes = new List<AtomicSaveCommitter.StagedWrite>();
         foreach (var plugin in loaded.Where(plugin => plugin.Descriptor.ApiVersion >= 3))
         {
             if (plugin.Failed) throw new InvalidOperationException($"Plugin {plugin.Descriptor.PackId} failed; neighborhood state cannot be saved");
             var path = NeighborhoodPath(plugin.Descriptor.PackId);
             if (path == null) continue;
             ValidateValues(plugin.Context.NeighborhoodStore);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var record = new NeighborhoodRecord(plugin.Descriptor.Version, plugin.Descriptor.StateVersion, new(plugin.Context.NeighborhoodStore));
             var json = JsonSerializer.Serialize(record, Json);
             if (File.Exists(path) && File.ReadAllText(path) == json) continue;
-            File.WriteAllText(path + ".tmp", json);
-            File.Move(path + ".tmp", path, true);
+            writes.Add(new AtomicSaveCommitter.StagedWrite(path, System.Text.Encoding.UTF8.GetBytes(json)));
         }
+        return writes;
+    }
+
+    public void CommitNeighborhood()
+    {
+        var writes = StageNeighborhoodWrites();
+        if (writes.Count == 0)
+            return;
+        var root = !string.IsNullOrWhiteSpace(neighborhoodRoot)
+            ? neighborhoodRoot
+            : Path.GetDirectoryName(writes[0].TargetPath)!;
+        AtomicSaveCommitter.Commit(root, writes);
     }
 
     public void ReloadNeighborhood(string? userData)

@@ -85,7 +85,41 @@ public static class TreeRunner
 
         stack.StepLimit = Math.Max(stack.StepLimit, world.TreeStepLimit);
         stack.DefaultParameters = owner.Temporaries;
-        var stopped = stack.Run();
+        var stageDialogSounds = world.Host is null && world.PlaySoundEvent is not null && world.HasVisibleBlockingDialog;
+        if (stageDialogSounds)
+        {
+            world.DeferringDialogSoundOwner = owner;
+            world.BlockedOnVisibleDialogThisSlice = false;
+            world.TransientSliceSounds.Clear();
+        }
+        bool stopped;
+        try
+        {
+            stopped = stack.Run();
+        }
+        finally
+        {
+            if (stageDialogSounds)
+            {
+                world.DeferringDialogSoundOwner = null;
+                if (world.TransientSliceSounds.Count > 0)
+                {
+                    if (world.BlockedOnVisibleDialogThisSlice)
+                    {
+                        if (!world.DeferredDialogSounds.TryGetValue(owner.Id, out var list))
+                            world.DeferredDialogSounds[owner.Id] = list = [];
+                        list.AddRange(world.TransientSliceSounds);
+                    }
+                    else if (world.PlaySoundEvent is { } play)
+                    {
+                        foreach (var cue in world.TransientSliceSounds)
+                            play(cue.Name, cue.OwnerId, cue.Pan, cue.Zoom);
+                    }
+                    world.TransientSliceSounds.Clear();
+                }
+                world.BlockedOnVisibleDialogThisSlice = false;
+            }
+        }
         SaveFrames(owner, stack);
         if (stack.Frames.Count == 0) world.SavedExecutionStacks.Remove(owner.Id);
         return stopped;

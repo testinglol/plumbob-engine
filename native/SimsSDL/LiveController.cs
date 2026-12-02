@@ -13,6 +13,7 @@ internal sealed partial class LiveController
     public LiveUI Ui { get; private set; }
     internal Options Options { get; }
     private ClientPluginHost? _clientPlugins;
+    private LotThumbnailGenerator? _lotThumbnails;
     private string? _safeModeBootError;
     private OriginalUIStrings Strings => Ui.Strings;
     public bool HasBlockingDialog => Ui.GameDialog?.Dialog.Blocking == true && Ui.GameDialog?.Submitting == false;
@@ -186,6 +187,7 @@ internal sealed partial class LiveController
     private (string Key, int X, int Y, int Zoom, bool WallpaperTool, double Time)? _desiredCutaway;
     public Action<bool>? FullscreenChangeRequested { get; set; }
     public Action<float?>? UIScaleChangeRequested { get; set; }
+    public Action<Action<string?>>? FolderPickerRequested { get; set; }
     public CGRect? PendingPhoto { get; private set; }
     private string? _pendingPhotoCaption;
     private bool _pendingPhotoIsAutomatic;
@@ -209,6 +211,7 @@ internal sealed partial class LiveController
     private bool _dialogButtonTracking;
     private bool _chooserOKTracking;
     private bool _modsOverlayGesture;
+    private bool _savesOverlayGesture;
     private int? _pendingPipCenterObjectID;
     private bool _pendingPipCenterChangesLevel;
     private long? _lastPictureInPictureSequence;
@@ -465,6 +468,10 @@ internal sealed partial class LiveController
             AppLog.Warn($"Mod Safe Mode triggered on startup: {_safeModeBootError}");
         }
         Workspace = workspace;
+        if (!resolvedOptions.ExplicitNeighborhood && resolvedOptions.Script is null && house is null)
+        {
+            resolvedOptions.Neighborhood = SaveManager.ResolveStoredNeighborhood(dataRoot, resolvedOptions.Profile, resolvedOptions.Neighborhood, game);
+        }
         Options = resolvedOptions;
         Renderer = renderer;
         _currentNeighborhood = resolvedOptions.Neighborhood;
@@ -1109,6 +1116,8 @@ internal sealed partial class LiveController
         Renderer.SetClientPlugins(null);
         _clientPlugins?.Dispose();
         _clientPlugins = null;
+        _lotThumbnails?.Dispose();
+        _lotThumbnails = null;
         _audio?.Close();
         _audio = null;
         _lastAudioSceneRevision = -1;
@@ -2381,9 +2390,35 @@ internal sealed partial class LiveController
             if (File.Exists(PlayOptionsURL))
             {
                 byte[] data = File.ReadAllBytes(PlayOptionsURL);
+                bool hadSchemaVersion = false;
+                bool migrated = false;
+                using (var doc = JsonDocument.Parse(data))
+                {
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                        doc.RootElement.TryGetProperty("schemaVersion", out var sv) &&
+                        sv.TryGetInt32(out int svNum))
+                    {
+                        hadSchemaVersion = true;
+                        migrated = svNum < OriginalOptionsPanelOverlay.PlayOptionsState.CurrentSchemaVersion;
+                    }
+                    else
+                    {
+                        migrated = true;
+                    }
+                }
                 if (JsonSerializer.Deserialize<OriginalOptionsPanelOverlay.PlayOptionsState?>(data) is { } parsed)
                 {
-                    loadedOptions = parsed;
+                    loadedOptions = OriginalOptionsPanelOverlay.PlayOptionsState.NormalizeLoaded(parsed, hadSchemaVersion);
+                    if (migrated)
+                    {
+                        try
+                        {
+                            File.WriteAllBytes(PlayOptionsURL, JsonSerializer.SerializeToUtf8Bytes(loadedOptions));
+                        }
+                        catch
+                        {
+                        }
+                    }
                 }
             }
         }
@@ -2508,6 +2543,7 @@ internal sealed partial class LiveController
         {
             string directory = Path.GetDirectoryName(PlayOptionsURL)!;
             Directory.CreateDirectory(directory);
+            updated.SchemaVersion = OriginalOptionsPanelOverlay.PlayOptionsState.CurrentSchemaVersion;
             byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(updated);
             string temp = Path.Combine(directory, $".options.{Guid.NewGuid():N}.tmp");
             try
@@ -2705,6 +2741,44 @@ internal sealed partial class LiveController
             Ui.GameDialog = new OriginalDialogOverlay(dialog, Ui.Font, Ui.Device, Ui.Content);
             _localDialogToken = token;
             _localDialogResponse = response;
+        }
+        catch (Exception error)
+        {
+            Log($"Dialog: {error}");
+        }
+    }
+
+    private void PresentLocalInput(
+        string title,
+        string message,
+        string initialText,
+        Action<string>? onSubmitted)
+    {
+        if (Ui.GameDialog is not null)
+        {
+            return;
+        }
+
+        string token = "native-input-" + Guid.NewGuid().ToString("D").ToUpperInvariant();
+        try
+        {
+            var dialog = GameDialog.LocalPrompt(
+                token,
+                title,
+                message,
+                kind: 3,
+                yes: Strings.OkButton(),
+                no: Strings.CancelButton(),
+                cancel: null);
+            var overlay = new OriginalDialogOverlay(dialog, Ui.Font, Ui.Device, Ui.Content);
+            overlay.UpdateText(initialText);
+            Ui.GameDialog = overlay;
+            _localDialogToken = token;
+            _localDialogResponse = code =>
+            {
+                if (code == 0)
+                    onSubmitted?.Invoke(overlay.Text);
+            };
         }
         catch (Exception error)
         {

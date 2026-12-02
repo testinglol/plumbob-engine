@@ -900,12 +900,12 @@ public sealed class Wave17UserFeedbackRegressionTests
 
         var modsBtn = SimsSDL.UI.VectorBannerRenderer.RenderButtonStrip(
             "mods",
-            SimsSDL.UI.VectorBannerRenderer.ButtonKind.InsetRing39,
-            19.25f,
+            SimsSDL.UI.BannerAction.Mods.VectorButtonKind(),
+            SimsSDL.UI.BannerAction.Mods.RingCenterX1x(),
             scale: 4);
-        Assert.Equal(39 * 4 * 4, modsBtn.PixelWidth);
+        Assert.Equal(53 * 4 * 4, modsBtn.PixelWidth);
         Assert.Equal(52 * 4, modsBtn.PixelHeight);
-        Assert.Equal(156, modsBtn.LogicalSize.Width);
+        Assert.Equal(53 * 4, modsBtn.LogicalSize.Width);
         Assert.Equal(52, modsBtn.LogicalSize.Height);
 
         var rezoneBtn = SimsSDL.UI.VectorBannerRenderer.RenderButtonStrip(
@@ -916,7 +916,7 @@ public sealed class Wave17UserFeedbackRegressionTests
         Assert.Equal(53 * 4 * 4, rezoneBtn.PixelWidth);
         Assert.Equal(52 * 4, rezoneBtn.PixelHeight);
 
-        var banner = SimsSDL.UI.VectorBannerRenderer.RenderBannerBar([225f, 275f, 325f, 375f, 425f, 475f, 525f, 575f, 625f], scale: 4);
+        var banner = SimsSDL.UI.VectorBannerRenderer.RenderBannerBar([175f, 225f, 275f, 325f, 375f, 425f, 475f, 525f, 575f, 625f, 675f], scale: 4);
         Assert.Equal(3200, banner.PixelWidth);
         Assert.Equal(208, banner.PixelHeight);
         Assert.Equal(800, banner.LogicalSize.Width);
@@ -924,8 +924,11 @@ public sealed class Wave17UserFeedbackRegressionTests
 
         Assert.Contains(SimsSDL.UI.BannerAction.Mods, SimsSDL.UI.BannerActionExtensions.ActionsForMapMode(1));
         Assert.Contains(SimsSDL.UI.BannerAction.Mods, SimsSDL.UI.BannerActionExtensions.ActionsForMapMode(2));
-        Assert.Equal(724, SimsSDL.UI.BannerAction.Mods.Position(1).X);
-        Assert.Equal(762, SimsSDL.UI.BannerAction.Internet.Position(1).X);
+        Assert.True(SimsSDL.UI.BannerAction.Mods.HasLowerCollarBulge());
+        Assert.Equal(650, SimsSDL.UI.BannerAction.Mods.Position(1).X);
+        Assert.Equal(472, SimsSDL.UI.BannerAction.Mods.Position(2).X);
+        Assert.Equal(758, SimsSDL.UI.BannerAction.Internet.Position(1).X);
+        Assert.Equal(0, SimsSDL.UI.BannerAction.Internet.Position(1).Y);
     }
 
     [Fact]
@@ -1014,7 +1017,7 @@ public sealed class Wave17UserFeedbackRegressionTests
     }
 
     [Fact]
-    public void ExtendedCoastalNeighborhood4K_CoversWidescreenAndUltrawideWithoutBlueBorders()
+    public void UpscaledNeighborhood4K_FitsFourByThreeWithClassicBlueSurroundAndAnimatedWater()
     {
         var gameDir = LocateGameDirectory();
         if (gameDir is null
@@ -1066,16 +1069,27 @@ public sealed class Wave17UserFeedbackRegressionTests
                     var items = overlay.DrawItems(vp, uiScale: 2f, time: 0.0);
                     Assert.NotEmpty(items);
 
-                    var backdrop = items[0];
-                    Assert.Equal(3840, backdrop.Image.Texture.Width);
-                    Assert.Equal(2160, backdrop.Image.Texture.Height);
-                    Assert.True(backdrop.Rect.MinX <= 0.01, $"Mode {mode} MinX={backdrop.Rect.MinX} on {vp.Width}x{vp.Height}");
-                    Assert.True(backdrop.Rect.MinY <= 0.01, $"Mode {mode} MinY={backdrop.Rect.MinY} on {vp.Width}x{vp.Height}");
-                    Assert.True(backdrop.Rect.MaxX >= vp.Width - 0.01, $"Mode {mode} MaxX={backdrop.Rect.MaxX} on {vp.Width}x{vp.Height}");
-                    Assert.True(backdrop.Rect.MaxY >= vp.Height - 0.01, $"Mode {mode} MaxY={backdrop.Rect.MaxY} on {vp.Width}x{vp.Height}");
+                    int backdropIdx = -1;
+                    for (int k = 0; k < items.Count; k++)
+                    {
+                        if (items[k].Image.Texture.Width == 3200 && items[k].Image.Texture.Height == 2400)
+                        {
+                            backdropIdx = k;
+                            break;
+                        }
+                    }
+                    Assert.True(backdropIdx > 0, $"Expected blue surround items before 3200x2400 backdrop in mode {mode} on {vp.Width}x{vp.Height}");
+                    Assert.Contains(items.Take(backdropIdx), static i => i.Image.Texture.Width == 64 && i.Image.Texture.Height >= 64);
 
-                    Assert.DoesNotContain(items, static i => i.Image.Texture.Width == 64 && i.Image.Texture.Height == 64);
-                    Assert.DoesNotContain(items, static i => i.Image.Texture.Width == 1 && i.Image.Texture.Height == 1);
+                    var backdrop = items[backdropIdx];
+                    double fit = Math.Min(vp.Width / 800.0, vp.Height / 600.0);
+                    double expectedLeft = (vp.Width - 800.0 * fit) / 2.0;
+                    double expectedTop = (vp.Height - 600.0 * fit) / 2.0;
+                    Assert.Equal(expectedLeft, backdrop.Rect.MinX, precision: 2);
+                    Assert.Equal(expectedTop, backdrop.Rect.MinY, precision: 2);
+                    Assert.Equal(800.0 * fit, backdrop.Rect.Width, precision: 2);
+                    Assert.Equal(600.0 * fit, backdrop.Rect.Height, precision: 2);
+                    Assert.DoesNotContain(items, static i => i.Image.Texture.Width == 800 && i.Image.Texture.Height == 600);
 
                     if (mode == 1)
                     {
@@ -1087,11 +1101,10 @@ public sealed class Wave17UserFeedbackRegressionTests
                         var controls = overlay.Controls(vp, uiScale: 2f);
                         Assert.NotEmpty(controls);
 
-                        // Maxis Downtown House 26 (497, 221) is closer to the camera than House 27 (649, 145).
                         var house26 = controls.Single(static c => c.Label.EndsWith(" 26", StringComparison.Ordinal));
                         var house27 = controls.Single(static c => c.Label.EndsWith(" 27", StringComparison.Ordinal));
                         int idx26 = -1, idx27 = -1;
-                        for (int k = 0; k < items.Count; k++)
+                        for (int k = backdropIdx + 1; k < items.Count; k++)
                         {
                             if (Math.Abs(items[k].Rect.MidX - house26.Rect.MidX) < 48 && Math.Abs(items[k].Rect.MaxY - house26.Rect.MaxY) < 48)
                                 idx26 = k;
@@ -1108,20 +1121,20 @@ public sealed class Wave17UserFeedbackRegressionTests
 
                 var itemsT0 = overlay.DrawItems(viewports[0], uiScale: 2f, time: 0.0);
                 var itemsT1 = overlay.DrawItems(viewports[0], uiScale: 2f, time: 0.55);
+                int bgIdx0 = itemsT0.ToList().FindIndex(static i => i.Image.Texture.Width == 3200 && i.Image.Texture.Height == 2400);
+                int bgIdx1 = itemsT1.ToList().FindIndex(static i => i.Image.Texture.Width == 3200 && i.Image.Texture.Height == 2400);
+                Assert.True(bgIdx0 > 0 && bgIdx1 == bgIdx0);
                 if (mode is 1 or 2 or 3 or 7)
                 {
-                    Assert.True(itemsT0.Count >= 2 && itemsT1.Count >= 2);
-                    Assert.Equal(itemsT0[0].Rect, itemsT0[1].Rect);
-                    Assert.Equal(itemsT1[0].Rect, itemsT1[1].Rect);
-                    Assert.Equal(2816, itemsT1[1].Image.Texture.Width);
-                    Assert.Equal(1584, itemsT1[1].Image.Texture.Height);
-                    Assert.NotSame(itemsT0[1].Image.Texture, itemsT1[1].Image.Texture);
-                    if (itemsT1.Count > 2)
-                        Assert.NotEqual(800, itemsT1[2].Image.Texture.Width);
+                    Assert.Equal(itemsT0[bgIdx0].Rect, itemsT0[bgIdx0 + 1].Rect);
+                    Assert.Equal(itemsT1[bgIdx1].Rect, itemsT1[bgIdx1 + 1].Rect);
+                    Assert.Equal(1600, itemsT1[bgIdx1 + 1].Image.Texture.Width);
+                    Assert.Equal(1200, itemsT1[bgIdx1 + 1].Image.Texture.Height);
+                    Assert.NotSame(itemsT0[bgIdx0 + 1].Image.Texture, itemsT1[bgIdx1 + 1].Image.Texture);
                 }
                 else if (mode == 5)
                 {
-                    Assert.DoesNotContain(itemsT1, static i => i.Image.Texture.Width == 2816 && i.Image.Texture.Height == 1584);
+                    Assert.DoesNotContain(itemsT1, static i => i.Image.Texture.Width == 1600 && i.Image.Texture.Height == 1200);
                 }
             }
         }

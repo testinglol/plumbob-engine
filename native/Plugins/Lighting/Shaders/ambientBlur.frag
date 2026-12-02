@@ -33,10 +33,33 @@ SurfaceSample surfaceSampleAt(ivec2 pixel, bool hasLift, bool hasSimMask) {
 
     float depth = texelFetch(depthMap, pixel, 0).r;
     bool terrain = depth >= 1.0;
+    float scale = max(ambient.view.z, 0.25);
+    if (terrain) {
+        ivec2 lim = max(ivec2(ambient.extent.xy) - 1, ivec2(0));
+        int s1 = max(1, int(round(scale * 0.55)));
+        int s2 = max(2, int(round(scale * 1.15)));
+        float dL = min(
+            texelFetch(depthMap, clamp(pixel - ivec2(s1, 0), ivec2(0), lim), 0).r,
+            texelFetch(depthMap, clamp(pixel - ivec2(s2, 0), ivec2(0), lim), 0).r);
+        if (dL < 1.0) {
+            float dR = min(
+                texelFetch(depthMap, clamp(pixel + ivec2(s1, 0), ivec2(0), lim), 0).r,
+                texelFetch(depthMap, clamp(pixel + ivec2(s2, 0), ivec2(0), lim), 0).r);
+            float dU = min(
+                texelFetch(depthMap, clamp(pixel - ivec2(0, s1), ivec2(0), lim), 0).r,
+                texelFetch(depthMap, clamp(pixel - ivec2(0, s2), ivec2(0), lim), 0).r);
+            float dD = min(
+                texelFetch(depthMap, clamp(pixel + ivec2(0, s1), ivec2(0), lim), 0).r,
+                texelFetch(depthMap, clamp(pixel + ivec2(0, s2), ivec2(0), lim), 0).r);
+            if (max(dR, max(dU, dD)) < 1.0 && abs(dL - dR) < 0.0018 && abs(dU - dD) < 0.0018) {
+                depth = 0.25 * (dL + dR + dU + dD);
+                terrain = false;
+            }
+        }
+    }
     if (terrain) depth = texelFetch(groundMap, pixel, 0).r;
     if (depth >= 1.0) return s;
 
-    float scale = max(ambient.view.z, 0.25);
     vec2 scene = (vec2(pixel) + 0.5 - ambient.view.xy) / scale;
     float key = (0.62 - depth) / 0.003 + (terrain ? ambient.view.w : 0.0);
     vec3 surface = lotPoint(scene, key, terrain, ambient.frame.xy);
@@ -65,9 +88,9 @@ SurfaceSample surfaceSampleAt(ivec2 pixel, bool hasLift, bool hasSimMask) {
     return s;
 }
 
-bool reconstructPlane(SurfaceSample c, SurfaceSample l, SurfaceSample r, SurfaceSample u, SurfaceSample d, float scale, out vec3 outN) {
+bool reconstructPlane(SurfaceSample c, SurfaceSample l, SurfaceSample r, SurfaceSample u, SurfaceSample d, float scale, float pStep, out vec3 outN) {
     outN = vec3(0.0, 0.0, 1.0);
-    float maxStep = 0.28 / max(scale, 0.35) + 0.08;
+    float maxStep = 0.30 * pStep / max(scale, 0.35) + 0.12;
     bool lOk = l.cls == c.cls && length(c.lot - l.lot) < maxStep;
     bool rOk = r.cls == c.cls && length(r.lot - c.lot) < maxStep;
     bool uOk = u.cls == c.cls && length(c.lot - u.lot) < maxStep;
@@ -76,7 +99,7 @@ bool reconstructPlane(SurfaceSample c, SurfaceSample l, SurfaceSample r, Surface
 
     float curvX = length((r.lot - c.lot) - (c.lot - l.lot));
     float curvY = length((d.lot - c.lot) - (c.lot - u.lot));
-    if (max(curvX, curvY) > 0.055) return false;
+    if (max(curvX, curvY) > 0.075 * max(1.0, pStep / max(scale, 1.0))) return false;
 
     vec3 cr = cross(r.lot - l.lot, d.lot - u.lot);
     float crLen = length(cr);
@@ -102,6 +125,7 @@ float effectiveDepthDelta(SurfaceSample here, SurfaceSample tap, bool isPlanar, 
 }
 
 vec3 ditherOut(vec3 c, ivec2 pixel, int cls) {
+    c = clamp(c, 0.0, 1.0);
     if (cls == 2) return c;
     vec2 cell = vec2(pixel);
     float tri = ignBlur(cell + vec2(5.0, 13.0)) + ignBlur(cell + vec2(29.0, 47.0)) - 1.0;
@@ -115,9 +139,6 @@ void main() {
     if (any(greaterThan(pixel, limit))) { color = vec4(0.5); return; }
     bool hasLift = textureSize(liftMap, 0).x > 1;
     bool hasSimMask = textureSize(simMaskMap, 0).x > 1;
-    SurfaceSample here = surfaceSampleAt(pixel, hasLift, hasSimMask);
-    if (here.cls < 0) { color = vec4(0.5, 0.5, 0.5, 1.0); return; }
-
     float scale = max(ambient.view.z, 0.25);
     float tolerance = mix(3.2, 8.5, clamp((1.5 - ambient.view.z) / 1.0, 0.0, 1.0));
     float ambScale = ambient.extent.w > 0.5 ? ambient.extent.w : 1.0;
@@ -129,50 +150,108 @@ void main() {
         vec2 pCenter = vec2(pixel) + 0.5;
         vec2 ambCoord = (pCenter - (floor(0.5 * ambScale) + 0.5)) / ambScale;
         ivec2 baseAmb = ivec2(floor(ambCoord)) - 1;
-        vec3 cTap[16];
+        float rMax = 1.96 * ambScale;
         vec3 minC = vec3(2.0);
         vec3 maxC = vec3(-1.0);
-        int idx = 0;
+        vec3 c00 = vec3(0.5), c10 = vec3(0.5), c01 = vec3(0.5), c11 = vec3(0.5);
+        vec3 radTotal = vec3(0.0);
+        float radWeight = 0.0;
         for (int y = 0; y < 4; y++) {
             for (int x = 0; x < 4; x++) {
                 ivec2 ambTap = clamp(baseAmb + ivec2(x, y), ivec2(0), ambLimit);
                 vec3 v = texelFetch(ambientMap, ambTap, 0).rgb;
-                cTap[idx++] = v;
                 minC = min(minC, v);
                 maxC = max(maxC, v);
+                if (y == 1 && x == 1) c00 = v;
+                else if (y == 1 && x == 2) c10 = v;
+                else if (y == 2 && x == 1) c01 = v;
+                else if (y == 2 && x == 2) c11 = v;
+                ivec2 fullTap = clamp(ivec2(floor((vec2(ambTap) + 0.5) * ambScale)), ivec2(0), limit);
+                float uDist = clamp(1.0 - length(vec2(fullTap) + 0.5 - pCenter) / rMax, 0.0, 1.0);
+                float sw = uDist * uDist * (3.0 - 2.0 * uDist);
+                radTotal += v * sw;
+                radWeight += sw;
             }
         }
+        vec2 biFrac = clamp(ambCoord - vec2(baseAmb + 1), 0.0, 1.0);
+        vec3 biCol = mix(mix(c00, c10, biFrac.x), mix(c01, c11, biFrac.x), biFrac.y);
         vec3 span = maxC - minC;
-        if (max(span.r, max(span.g, span.b)) <= 0.0005) {
-            color = vec4(ditherOut(cTap[5], pixel, here.cls), 1.0);
+        float maxSpan = max(span.r, max(span.g, span.b));
+        if (maxSpan <= 0.0025) {
+            color = vec4(ditherOut(biCol, pixel, 0), 1.0);
             return;
         }
 
-        SurfaceSample sL = surfaceSampleAt(clamp(pixel + ivec2(-1, 0), ivec2(0), limit), hasLift, hasSimMask);
-        SurfaceSample sR = surfaceSampleAt(clamp(pixel + ivec2( 1, 0), ivec2(0), limit), hasLift, hasSimMask);
-        SurfaceSample sU = surfaceSampleAt(clamp(pixel + ivec2(0, -1), ivec2(0), limit), hasLift, hasSimMask);
-        SurfaceSample sD = surfaceSampleAt(clamp(pixel + ivec2(0,  1), ivec2(0), limit), hasLift, hasSimMask);
-        vec3 nLot;
-        bool isPlanar = reconstructPlane(here, sL, sR, sU, sD, scale, nLot);
+        float dC = texelFetch(depthMap, pixel, 0).r;
+        ivec2 pTL = clamp(pixel + ivec2(-3, -3), ivec2(0), limit);
+        ivec2 pTR = clamp(pixel + ivec2( 3, -3), ivec2(0), limit);
+        ivec2 pBL = clamp(pixel + ivec2(-3,  3), ivec2(0), limit);
+        ivec2 pBR = clamp(pixel + ivec2( 3,  3), ivec2(0), limit);
+        float dTL = texelFetch(depthMap, pTL, 0).r;
+        float dTR = texelFetch(depthMap, pTR, 0).r;
+        float dBL = texelFetch(depthMap, pBL, 0).r;
+        float dBR = texelFetch(depthMap, pBR, 0).r;
+        if (min(dC, min(min(dTL, dTR), min(dBL, dBR))) >= 1.0) {
+            float gC = texelFetch(groundMap, pixel, 0).r;
+            if (gC >= 1.0) { color = vec4(0.5, 0.5, 0.5, 1.0); return; }
+            float gTL = texelFetch(groundMap, pTL, 0).r;
+            float gBR = texelFetch(groundMap, pBR, 0).r;
+            if (max(abs(gTL - gC), abs(gBR - gC)) < 0.0012 && radWeight > 1e-4) {
+                color = vec4(ditherOut(radTotal / radWeight, pixel, hasLift ? 2 : 1), 1.0);
+                return;
+            }
+        } else if (maxSpan <= 0.008
+            && max(dC, max(max(dTL, dTR), max(dBL, dBR))) < 1.0
+            && abs(0.5 * (dTL + dBR) - dC) < 0.00012
+            && abs(0.5 * (dTR + dBL) - dC) < 0.00012
+            && max(abs(dBR - dTL), abs(dBL - dTR)) < 0.0020
+            && (!hasSimMask || texelFetch(simMaskMap, pixel, 0).r <= 0.001)
+            && radWeight > 1e-4) {
+            if (!hasLift) {
+                color = vec4(ditherOut(radTotal / radWeight, pixel, 0), 1.0);
+                return;
+            }
+            vec4 lC = texelFetch(liftMap, pixel, 0);
+            vec4 lTL = texelFetch(liftMap, pTL, 0);
+            vec4 lBR = texelFetch(liftMap, pBR, 0);
+            if (lC.z <= 0.5 && lTL.z <= 0.5 && lBR.z <= 0.5) {
+                color = vec4(ditherOut(radTotal / radWeight, pixel, 0), 1.0);
+                return;
+            }
+            if (lC.z > 0.5 && lTL.z > 0.5 && lBR.z > 0.5
+                && max(abs(lTL.y - lC.y), abs(lBR.y - lC.y)) < 0.06) {
+                color = vec4(ditherOut(radTotal / radWeight, pixel, 2), 1.0);
+                return;
+            }
+        }
 
-        float rMax = 1.96 * ambScale;
+        SurfaceSample here = surfaceSampleAt(pixel, hasLift, hasSimMask);
+        if (here.cls < 0) { color = vec4(0.5, 0.5, 0.5, 1.0); return; }
+
+        int pStep = here.cls == 0 ? max(1, int(ceil(scale * 1.15))) : 1;
+        SurfaceSample sL = surfaceSampleAt(clamp(pixel + ivec2(-pStep, 0), ivec2(0), limit), hasLift, hasSimMask);
+        SurfaceSample sR = surfaceSampleAt(clamp(pixel + ivec2( pStep, 0), ivec2(0), limit), hasLift, hasSimMask);
+        SurfaceSample sU = surfaceSampleAt(clamp(pixel + ivec2(0, -pStep), ivec2(0), limit), hasLift, hasSimMask);
+        SurfaceSample sD = surfaceSampleAt(clamp(pixel + ivec2(0,  pStep), ivec2(0), limit), hasLift, hasSimMask);
+        vec3 nLot;
+        bool isPlanar = reconstructPlane(here, sL, sR, sU, sD, scale, float(pStep), nLot);
+
         float bestDz = 1.0e9;
         float maxTapZ = -1.0e9;
         float bestLuma = -1.0;
         vec3 bestColor = vec3(0.5);
-        vec3 brightColor = cTap[5];
-        idx = 0;
+        vec3 brightColor = c00;
         for (int y = 0; y < 4; y++) {
             for (int x = 0; x < 4; x++) {
                 ivec2 ambTap = clamp(baseAmb + ivec2(x, y), ivec2(0), ambLimit);
                 ivec2 fullTap = clamp(ivec2(floor((vec2(ambTap) + 0.5) * ambScale)), ivec2(0), limit);
                 vec2 fullCenter = vec2(fullTap) + 0.5;
                 vec2 delta = fullCenter - pCenter;
-                vec3 tapCol = cTap[idx++];
                 float uDist = clamp(1.0 - length(delta) / rMax, 0.0, 1.0);
                 if (uDist <= 0.0) continue;
                 SurfaceSample tap = surfaceSampleAt(fullTap, hasLift, hasSimMask);
                 if (tap.cls < 0) continue;
+                vec3 tapCol = texelFetch(ambientMap, ambTap, 0).rgb;
                 float localTol = tolerance + 22.0 * smoothstep(0.10, 0.65, min(here.soft, tap.soft));
                 float dz = effectiveDepthDelta(here, tap, isPlanar, nLot, delta, scale, localTol);
                 maxTapZ = max(maxTapZ, tap.z);
@@ -186,7 +265,10 @@ void main() {
                     bestColor = tapCol;
                 }
                 float spatialW = uDist * uDist * (3.0 - 2.0 * uDist);
-                float w = exp(-dz / localTol) * spatialW;
+                float creaseAA = (here.cls == 0 && tap.cls == 0)
+                    ? 0.28 * smoothstep(0.60, 0.90, uDist) * (1.0 - smoothstep(5.0, 18.0, dz))
+                    : 0.0;
+                float w = max(exp(-dz / localTol), creaseAA) * spatialW;
                 total += tapCol * w;
                 weight += w;
             }
@@ -224,6 +306,9 @@ void main() {
         return;
     }
 
+    SurfaceSample here = surfaceSampleAt(pixel, hasLift, hasSimMask);
+    if (here.cls < 0) { color = vec4(0.5, 0.5, 0.5, 1.0); return; }
+
     SurfaceSample grid[9];
     int gIdx = 0;
     for (int y = -1; y <= 1; y++) {
@@ -234,15 +319,27 @@ void main() {
         }
     }
     vec3 nLot;
-    bool isPlanar = reconstructPlane(here, grid[3], grid[5], grid[1], grid[7], scale, nLot);
+    int pStep1 = here.cls == 0 ? max(1, int(ceil(scale * 1.15))) : 1;
+    bool isPlanar = pStep1 == 1
+        ? reconstructPlane(here, grid[3], grid[5], grid[1], grid[7], scale, 1.0, nLot)
+        : reconstructPlane(
+            here,
+            surfaceSampleAt(clamp(pixel + ivec2(-pStep1, 0), ivec2(0), limit), hasLift, hasSimMask),
+            surfaceSampleAt(clamp(pixel + ivec2( pStep1, 0), ivec2(0), limit), hasLift, hasSimMask),
+            surfaceSampleAt(clamp(pixel + ivec2(0, -pStep1), ivec2(0), limit), hasLift, hasSimMask),
+            surfaceSampleAt(clamp(pixel + ivec2(0,  pStep1), ivec2(0), limit), hasLift, hasSimMask),
+            scale,
+            float(pStep1),
+            nLot);
 
+    float baseTol1 = here.cls == 0 ? max(tolerance * 2.1, 9.5) : tolerance;
     gIdx = 0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             ivec2 tapPx = clamp(pixel + ivec2(x, y), ivec2(0), limit);
             SurfaceSample tap = grid[gIdx++];
             if (tap.cls < 0) continue;
-            float localTol = tolerance + 22.0 * smoothstep(0.10, 0.65, min(here.soft, tap.soft));
+            float localTol = baseTol1 + 22.0 * smoothstep(0.10, 0.65, min(here.soft, tap.soft));
             float dz = effectiveDepthDelta(here, tap, isPlanar, nLot, vec2(float(x), float(y)), scale, localTol);
             float w = exp(-dz / localTol) * exp(-float(x * x + y * y) / 2.6);
             total += texelFetch(ambientMap, tapPx, 0).rgb * w;
@@ -260,7 +357,7 @@ void main() {
             ivec2 tapPx = clamp(pixel + OUTER[i], ivec2(0), limit);
             SurfaceSample tap = surfaceSampleAt(tapPx, hasLift, hasSimMask);
             if (tap.cls < 0) continue;
-            float localTol = tolerance + 22.0 * smoothstep(0.10, 0.65, min(here.soft, tap.soft));
+            float localTol = baseTol1 + 22.0 * smoothstep(0.10, 0.65, min(here.soft, tap.soft));
             float dz = effectiveDepthDelta(here, tap, isPlanar, nLot, vec2(OUTER[i]), scale, localTol);
             float w = exp(-dz / localTol) * outerSpatial;
             total += texelFetch(ambientMap, tapPx, 0).rgb * w;

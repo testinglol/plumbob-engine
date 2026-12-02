@@ -142,7 +142,7 @@ public sealed record GameDialog
     [JsonIgnore]
     public IReadOnlyList<Button> Buttons => HasProgressBar ? [] : Kind switch
     {
-        3 => [new Button(Yes ?? "OK", 0)],
+        3 => No is not null ? [new Button(Yes ?? "OK", 0), new Button(No, 1)] : [new Button(Yes ?? "OK", 0)],
         0 or 4 => Blocking ? [new Button(Yes ?? "OK", 0)] : [],
         1 => [new Button(Yes ?? "Yes", 0), new Button(No ?? "No", 1)],
         2 => [new Button(Yes ?? "Yes", 0), new Button(No ?? "No", 1), new Button(Cancel ?? "Cancel", 2)],

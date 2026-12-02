@@ -410,8 +410,12 @@ internal sealed partial class SimulationServer
         }
     }
 
-    private void DeleteUnhousedCharacters(string userData)
+    private void StageUnhousedCharacterDeletes(
+        string userData,
+        List<string> stagedDeletes,
+        out HashSet<uint> removedGuids)
     {
+        removedGuids = [];
         if (world is null) return;
         var families = neighborhood?.OfType(ResourceType.Parse("FAMI"))
             .Select(chunk => SimsEngine.Formats.Family.Read(neighborhood, chunk)).ToArray() ?? [];
@@ -419,10 +423,12 @@ internal sealed partial class SimulationServer
         var guids = world.Neighbors.ToDictionary(pair => pair.Key, pair => unchecked((uint)pair.Value.TypeRecordKey));
         foreach (var id in world.DeleteUnhousedCharacters(guid => families.Any(family => family.Members.Contains(unchecked((uint)guid)))))
         {
-            if (registry?.Find(guids[id]) is not { Scan: ObjectScan.People } entry) continue;
+            if (!guids.TryGetValue(id, out var guid)) continue;
+            removedGuids.Add(guid);
+            if (registry?.Find(guid) is not { Scan: ObjectScan.People } entry) continue;
             var file = Path.GetFullPath(entry.Source);
-            if (file.StartsWith(characters, StringComparison.OrdinalIgnoreCase) && File.Exists(file)) File.Delete(file);
-            registry?.Remove(guids[id]);
+            if (file.StartsWith(characters, StringComparison.OrdinalIgnoreCase))
+                stagedDeletes.Add(file);
         }
     }
 
@@ -586,6 +592,8 @@ internal sealed partial class SimulationServer
         }
 
         var charNumber = 1;
+        var stagedHouseholdWrites = new List<AtomicSaveCommitter.StagedWrite>(members.Length + 1);
+        var pendingRegisteredChars = new List<(IffFile File, string Path)>(members.Length);
         var existingGuids = new HashSet<uint>(neighborEntries.Select(e => e.Guid));
         if (world != null)
         {
@@ -678,8 +686,8 @@ internal sealed partial class SimulationServer
                 }
             }
 
-            WriteReplace(charPath, newCharIff.Bytes);
-            registry?.RegisterFile(newCharIff, charPath);
+            stagedHouseholdWrites.Add(new AtomicSaveCommitter.StagedWrite(charPath, newCharIff.Bytes));
+            pendingRegisteredChars.Add((newCharIff, charPath));
 
             var nextSlot = 0;
             while (usedSlots.Contains(nextSlot) || usedNeighborIds.Contains((short)(nextSlot + 1)))
@@ -752,8 +760,15 @@ internal sealed partial class SimulationServer
 
             if (neighborhoodPath is not null)
             {
-                WriteReplace(neighborhoodPath, neighborhood.Bytes);
+                stagedHouseholdWrites.Add(new AtomicSaveCommitter.StagedWrite(neighborhoodPath, neighborhood.Bytes));
             }
+        }
+
+        AtomicSaveCommitter.Commit(profile, stagedHouseholdWrites);
+        if (registry is not null)
+        {
+            foreach (var (charFile, charPath) in pendingRegisteredChars)
+                registry.RegisterFile(charFile, charPath);
         }
 
         if (moveIn)
@@ -815,7 +830,7 @@ internal sealed partial class SimulationServer
         var updatedFamily = family.WithHouseNumber(house).WithBudget(family.Budget - lotPrice).WithValue(lotPrice);
         neighborhood = neighborhood.WithAddedOrReplacedChunk(ResourceType.Parse("FAMI"), requestedFamilyId,
             updatedFamily.Write(requestedFamilyId), famiChunk.Flags, famiChunk.Label);
-        WriteReplace(nghPath, neighborhood.Bytes);
+        AtomicSaveCommitter.Commit(profile, [new AtomicSaveCommitter.StagedWrite(nghPath, neighborhood.Bytes)]);
         var memberInstantiation = ReloadAfterHouseholdCreation(requestedFamilyId, centerX, centerY);
         return (requestedFamilyId, house, updatedFamily.Budget, updatedFamily.Members.Count, memberInstantiation);
     }
@@ -1514,7 +1529,7 @@ internal sealed partial class SimulationServer
         {
             if (person[PersonData.NeighborId] > 0) sourceWorld.SavePersonRecord(person);
         }
-        PersistNeighborhoodStateImmediately();
+        SyncNeighborhoodStateInMemory(commitVacationField: false);
 
         int? pendingVacationField = null;
         if (travellingFamilyChunkId is not null)
@@ -1534,12 +1549,27 @@ internal sealed partial class SimulationServer
             var homeRuntime = CaptureRuntimeMetadata(sourceWorld, savedHomeLot.Bytes.Span, sourceSpeed);
             suspendedHomeLot = new SuspendedHomeLot(house, activeFamilyChunkId, savedHomeLot.Bytes.ToArray(),
                 homeRuntime, sourceSpeed);
+
+            var departureWrites = new List<AtomicSaveCommitter.StagedWrite>(6);
             if (house is (> 0 and < 20) or (>= 90 and <= 92) && !Neighborhoods.IsCommunityLot(userData, house))
             {
                 var homeHousePath = Path.Combine(userData, "Houses", $"House{house:D2}.iff");
-                Directory.CreateDirectory(Path.GetDirectoryName(homeHousePath)!);
-                WriteReplace(homeHousePath, savedHomeLot.Bytes);
-                WriteReplace(CanonicalRuntimePath(homeHousePath), JsonSerializer.SerializeToUtf8Bytes(homeRuntime, Json));
+                departureWrites.Add(new AtomicSaveCommitter.StagedWrite(homeHousePath, savedHomeLot.Bytes));
+                departureWrites.Add(new AtomicSaveCommitter.StagedWrite(CanonicalRuntimePath(homeHousePath), JsonSerializer.SerializeToUtf8Bytes(homeRuntime, Json)));
+            }
+            if (neighborhood is not null && neighborhoodPath is not null)
+            {
+                departureWrites.AddRange(StageDirtyCharacterWrites(Path.GetDirectoryName(neighborhoodPath)));
+                departureWrites.Add(new AtomicSaveCommitter.StagedWrite(neighborhoodPath, neighborhood.Bytes));
+            }
+            if (plugins is not null)
+            {
+                departureWrites.AddRange(plugins.StageNeighborhoodWrites());
+            }
+            if (departureWrites.Count > 0)
+            {
+                AtomicSaveCommitter.Commit(profile, departureWrites);
+                registry?.DirtyPeopleGuids.Clear();
             }
         }
 
@@ -1553,7 +1583,35 @@ internal sealed partial class SimulationServer
         audio?.Reset();
         refreshedPersonFiles.Clear();
 
-        registry = registry?.WithRefreshedPeople(Path.Combine(userData, "Characters")) ?? registry;
+        if (registry is not null)
+        {
+            var dirtySnapshots = new List<(uint Guid, IffFile File, string Source, bool ExistsOnDisk)>();
+            foreach (var entry in registry.Entries)
+            {
+                if (entry.Scan != ObjectScan.People) continue;
+                bool isDirty = registry.DirtyPeopleGuids.Contains(entry.Guid);
+                bool missingOnDisk = !string.IsNullOrEmpty(entry.Source) && !File.Exists(entry.Source);
+                if (isDirty || missingOnDisk)
+                    dirtySnapshots.Add((entry.Guid, entry.File, entry.Source, !missingOnDisk));
+            }
+
+            var refreshed = registry.WithRefreshedPeople(Path.Combine(userData, "Characters"));
+            foreach (var snap in dirtySnapshots)
+            {
+                if (refreshed.Find(snap.Guid) is not null)
+                {
+                    refreshed.ReplaceEntryFile(snap.Guid, snap.File, markDirty: true);
+                }
+                else
+                {
+                    refreshed.RegisterFile(snap.File, snap.Source, ObjectScan.People);
+                    refreshed.DirtyPeopleGuids.Add(snap.Guid);
+                }
+            }
+            registry = refreshed;
+            images?.SetRegistry(registry);
+        }
+
         var preloadedLot = returningHome is null ? null : new IffFile(returningHome.LotBytes, destPath);
         var setup = WorldBootstrap.Load(game, destPath, language, () => speed == 0, targetHouse,
             autonomyForced: sourceWorld.AutonomyForced ?? false,
@@ -1562,6 +1620,7 @@ internal sealed partial class SimulationServer
             preloadedLot: preloadedLot,
             scoreAutonomy: ScoreAutonomyChoice,
             existingRegistry: registry,
+            preloadedNeighborhood: neighborhood,
             directsAutonomy: DirectsAutonomyForPerson,
             selectAutonomy: SelectAutonomyChoice);
 
@@ -1691,7 +1750,7 @@ internal sealed partial class SimulationServer
         viewerMode = 0;
         viewLevel = 1;
         tileCursor = null;
-        saveDirty = returningHome is not null && saveDirty;
+        saveDirty = returningHome is not null || saveDirty;
         simulationError = null;
         if (viewerScale != 0) world[SimulationGlobal.ZoomLevelSML] = viewerScale;
         world[SimulationGlobal.Mode] = viewerMode;

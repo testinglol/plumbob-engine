@@ -128,6 +128,12 @@ internal sealed partial class LiveController
             return;
         }
 
+        if (!HasBlockingDialog && Ui.SavesOverlay is { } savesWheelOverlay)
+        {
+            savesWheelOverlay.ScrollWheel(notches);
+            return;
+        }
+
         if (!HasBlockingDialog && Ui.FamilyPicker is { } familyPicker)
         {
             familyPicker.Scroll(notches > 0f ? -1 : notches < 0f ? 1 : 0);
@@ -1062,6 +1068,12 @@ internal sealed partial class LiveController
             return;
         }
 
+        if (Ui.GameDialog is null && Ui.SavesOverlay is { EditingText: true } savesTextOverlay)
+        {
+            savesTextOverlay.TextInput(text);
+            return;
+        }
+
         if (Ui.GameDialog is null && Ui.HouseholdCreation is { } creation)
         {
             var weakSelf = new WeakReference<LiveController>(this);
@@ -1081,9 +1093,7 @@ internal sealed partial class LiveController
             return;
         }
 
-        if (Ui.GameDialog is not { } dialog
-            || !dialog.AcceptsTextInput
-            || string.Equals(_localDialogToken, dialog.Dialog.Token, StringComparison.Ordinal))
+        if (Ui.GameDialog is not { } dialog || !dialog.AcceptsTextInput)
         {
             return;
         }
@@ -1102,9 +1112,9 @@ internal sealed partial class LiveController
         (Ui.Album.Visible && Ui.Album.EditingCaption)
         || (Ui.GameDialog is null && Ui.CheatConsole.Visible)
         || (Ui.ModsOverlay?.EditingOrderNumber == true)
+        || (Ui.SavesOverlay?.EditingText == true)
         || Ui.HouseholdCreation is not null
-        || (Ui.GameDialog?.AcceptsTextInput == true
-            && !string.Equals(_localDialogToken, Ui.GameDialog?.Dialog.Token, StringComparison.Ordinal));
+        || Ui.GameDialog?.AcceptsTextInput == true;
 
     private void ResolvePluginTrust(string dataRoot, bool allowInteractivePrompt)
     {

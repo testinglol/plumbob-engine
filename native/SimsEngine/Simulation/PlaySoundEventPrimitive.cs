@@ -39,7 +39,10 @@ public static class PlaySoundEventPrimitive
                 var name = reader.CString();
                 var pan = flags == AnyOwnerFlags || (flags & 8) == 0;
                 var zoom = flags == AnyOwnerFlags || (flags & 4) == 0;
-                play(name, ownerId, pan, zoom);
+                if (ReferenceEquals(world.DeferringDialogSoundOwner, me))
+                    world.TransientSliceSounds.Add(new DeferredDialogSoundCue(name, ownerId, pan, zoom));
+                else
+                    play(name, ownerId, pan, zoom);
             }
         }
         return PrimitiveResult.True;

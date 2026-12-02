@@ -11,11 +11,13 @@ internal sealed partial class LiveController
         int mode,
         string? edit = null,
         int neighborhood = 1,
-        bool includeWebScenes = false)
+        bool includeWebScenes = false,
+        bool forceReload = false)
     {
         if (_daemonMode && _bridgeConnected && Bridge is { } bridge)
         {
             if (edit is null
+                && !forceReload
                 && SimsSDL.Client.NeighborhoodExport.LookupCached(
                     Content,
                     Workspace,
@@ -42,6 +44,10 @@ internal sealed partial class LiveController
                 ["neighborhood"] = neighborhood,
                 ["outputDirectory"] = exportSession,
             };
+            if (forceReload)
+            {
+                parameters["forceReload"] = true;
+            }
             if (!string.IsNullOrEmpty(edit))
             {
                 parameters["edit"] = edit;
@@ -125,14 +131,25 @@ internal sealed partial class LiveController
             }
         }
 
-        _ = LoadBaseNeighborhoodCoreAsync(mode, reopenFamilyPicker, requestGen, targetNeighborhood);
+        LotThumbnailGenerator? lotThumbnails = EnsureLotThumbnailGenerator();
+        _ = LoadBaseNeighborhoodCoreAsync(mode, reopenFamilyPicker, requestGen, targetNeighborhood, lotThumbnails);
+    }
+
+    private LotThumbnailGenerator? EnsureLotThumbnailGenerator()
+    {
+        if (string.Equals(Environment.GetEnvironmentVariable("SIMS_CLASSIC_LOT_THUMBNAILS"), "1", StringComparison.Ordinal))
+            return null;
+
+        _lotThumbnails ??= new LotThumbnailGenerator(Renderer.GPU);
+        return _lotThumbnails;
     }
 
     private async Task LoadBaseNeighborhoodCoreAsync(
         int mode,
         bool reopenFamilyPicker,
         ulong requestGen,
-        int targetNeighborhood)
+        int targetNeighborhood,
+        LotThumbnailGenerator? lotThumbnails)
     {
         var weakSelf = new WeakReference<LiveController>(this);
         try
@@ -142,6 +159,18 @@ internal sealed partial class LiveController
                 mode: mode,
                 edit: null,
                 neighborhood: targetNeighborhood).ConfigureAwait(false);
+            if (lotThumbnails is not null)
+            {
+                await lotThumbnails.PrepareManifestAsync(
+                    exported.Manifest,
+                    Content,
+                    Workspace,
+                    Options.DataRoot,
+                    Options.Profile,
+                    targetNeighborhood,
+                    UsesNativeEngine,
+                    isCancelled: () => !weakSelf.TryGetTarget(out var current) || current._neighborhoodLoadGeneration != requestGen).ConfigureAwait(false);
+            }
             MainThreadDispatcher.Post(() =>
             {
                 if (!weakSelf.TryGetTarget(out var self))
@@ -461,7 +490,7 @@ internal sealed partial class LiveController
 
     private void SelectNeighborhoodHouse(int house)
     {
-        if (Ui.Neighborhood is not { } neighborhood || Ui.FamilyPicker is not null || Ui.ModsOverlay is not null || Ui.Credits is not null)
+        if (Ui.Neighborhood is not { } neighborhood || Ui.FamilyPicker is not null || Ui.ModsOverlay is not null || Ui.SavesOverlay is not null || Ui.Credits is not null)
         {
             return;
         }
@@ -784,9 +813,8 @@ internal sealed partial class LiveController
                 OfferImport(0);
                 break;
 
-            case BannerAction.Previous:
-            case BannerAction.Next:
-                SwitchNeighborhood(forward: action == BannerAction.Next);
+            case BannerAction.Neighborhoods:
+                OpenSavesOverlay();
                 break;
 
             case BannerAction.Mods:
@@ -867,19 +895,10 @@ internal sealed partial class LiveController
             });
     }
 
-    private void SwitchNeighborhood(bool forward)
+    private void SwitchToNeighborhood(int target)
     {
-        if (Ui.Neighborhood is not { } neighborhood || neighborhood.Mode != 1)
+        if (target is < 1 or > SimsSimulation.Neighborhoods.Maximum || target == _currentNeighborhood)
         {
-            PlayUISound("ui_nhood_error");
-            return;
-        }
-
-        int @base = _pendingNeighborhoodTarget ?? _currentNeighborhood;
-        if (OriginalNeighborhoodOverlay.NeighborhoodAfter(@base, neighborhood.Neighborhoods, forward) is not int target
-            || target == @base)
-        {
-            PlayUISound("ui_nhood_error");
             return;
         }
 
@@ -925,7 +944,8 @@ internal sealed partial class LiveController
         int? targetNeighborhood = null,
         (string Title, string Message)? errorMessage = null,
         Action? completion = null,
-        Action? failure = null)
+        Action? failure = null,
+        bool forceReload = false)
     {
         if (edit is not null)
         {
@@ -954,6 +974,7 @@ internal sealed partial class LiveController
         ulong requestGen = _neighborhoodLoadGeneration;
         int requestedNeighborhood = targetNeighborhood ?? _currentNeighborhood;
         _loadingNeighborhood = true;
+        LotThumbnailGenerator? lotThumbnails = EnsureLotThumbnailGenerator();
         _ = ReloadNeighborhoodCoreAsync(
             edit,
             mode,
@@ -961,7 +982,9 @@ internal sealed partial class LiveController
             requestedNeighborhood,
             errorMessage,
             completion,
-            failure);
+            failure,
+            forceReload,
+            lotThumbnails);
     }
 
     private async Task ReloadNeighborhoodCoreAsync(
@@ -971,7 +994,9 @@ internal sealed partial class LiveController
         int requestedNeighborhood,
         (string Title, string Message)? errorMessage,
         Action? completion,
-        Action? failure)
+        Action? failure,
+        bool forceReload = false,
+        LotThumbnailGenerator? lotThumbnails = null)
     {
         var weakSelf = new WeakReference<LiveController>(this);
         try
@@ -979,7 +1004,20 @@ internal sealed partial class LiveController
             var exported = await FetchNeighborhoodManifest(
                 mode: mode,
                 edit: edit,
-                neighborhood: requestedNeighborhood).ConfigureAwait(false);
+                neighborhood: requestedNeighborhood,
+                forceReload: forceReload).ConfigureAwait(false);
+            if (lotThumbnails is not null)
+            {
+                await lotThumbnails.PrepareManifestAsync(
+                    exported.Manifest,
+                    Content,
+                    Workspace,
+                    Options.DataRoot,
+                    Options.Profile,
+                    requestedNeighborhood,
+                    UsesNativeEngine,
+                    isCancelled: () => !weakSelf.TryGetTarget(out var current) || current._neighborhoodLoadGeneration != requestGen).ConfigureAwait(false);
+            }
             MainThreadDispatcher.Post(() =>
             {
                 if (!weakSelf.TryGetTarget(out var self))
@@ -1128,6 +1166,7 @@ internal sealed partial class LiveController
                 edit: null,
                 neighborhood: requestedNeighborhood,
                 includeWebScenes: true).ConfigureAwait(false);
+            var parsedWeb = OriginalNeighborhoodOverlay.ReadWebExportManifest(exported.Manifest, exported.Session);
             MainThreadDispatcher.Post(() =>
             {
                 if (!weakSelf.TryGetTarget(out var self))
@@ -1137,14 +1176,10 @@ internal sealed partial class LiveController
 
                 try
                 {
-                    var webOverlay = new OriginalNeighborhoodOverlay(
-                        self.Content,
-                        self.Ui.Device,
-                        exported.Manifest,
-                        exported.Session,
-                        self.Ui.Font,
-                        self._clientPlugins);
-                    self.WriteNeighborhoodWebPages(webOverlay, open);
+                    self.WriteNeighborhoodWebPages(
+                        parsedWeb.WebHouseRenderRequests,
+                        parsedWeb.WebFamilies,
+                        open);
                 }
                 catch (Exception error)
                 {
@@ -1186,7 +1221,13 @@ internal sealed partial class LiveController
             $"The web pages could not be written: {error.Message}");
     }
 
-    private void WriteNeighborhoodWebPages(OriginalNeighborhoodOverlay neighborhood, bool open)
+    private void WriteNeighborhoodWebPages(OriginalNeighborhoodOverlay neighborhood, bool open) =>
+        WriteNeighborhoodWebPages(neighborhood.WebHouseRenderRequests, neighborhood.WebFamilies, open);
+
+    private void WriteNeighborhoodWebPages(
+        IReadOnlyList<(int House, string Thumbnail, string Exterior, string Floor1, string? Floor2)> renderRequests,
+        Func<IReadOnlyDictionary<int, NeighborhoodWebExport.HouseViews>?, IReadOnlyList<NeighborhoodWebExport.Family>> buildFamilies,
+        bool open)
     {
         string destination = Path.Combine(
             Options.DataRoot ?? Workspace,
@@ -1196,10 +1237,10 @@ internal sealed partial class LiveController
             "Web Pages");
         try
         {
-            var houseViews = RenderWebHouseViews(neighborhood.WebHouseRenderRequests);
+            var houseViews = RenderWebHouseViews(renderRequests);
             string page = WebExport.Export(
                 Content.Root,
-                neighborhood.WebFamilies(houseViews),
+                buildFamilies(houseViews),
                 destination,
                 Content.Language);
             Log($"Web pages written to {destination}");
@@ -1224,9 +1265,12 @@ internal sealed partial class LiveController
             return new Dictionary<int, NeighborhoodWebExport.HouseViews>();
         }
 
+        using var snapshot = new LotRenderer(Renderer.GPU);
+        using var targets = new RenderTargets(Renderer.GPU, 432, 288);
+        var writer = new ImageWriter();
+
         byte[] Jpeg(string scenePath, int house)
         {
-            var snapshot = new LotRenderer(Renderer.GPU);
             snapshot.LoadScene(scenePath);
             snapshot.Zoom = LotZoom.Far;
             if (snapshot.Scene is { } scene)
@@ -1235,7 +1279,6 @@ internal sealed partial class LiveController
                 snapshot.UIScale = fit / snapshot.Zoom.Factor();
             }
 
-            using var targets = new RenderTargets(Renderer.GPU, 432, 288);
             nint command = SDL_AcquireGPUCommandBuffer(Renderer.GPU.Device);
             if (command == nint.Zero)
             {
@@ -1250,7 +1293,6 @@ internal sealed partial class LiveController
 
             byte[] rgba = Renderer.GPU.ReadPixels(targets.Color);
             using var stream = new MemoryStream();
-            var writer = new ImageWriter();
             writer.WriteJpg(rgba, 432, 288, ColorComponents.RedGreenBlueAlpha, stream, 90);
             byte[] output = stream.ToArray();
             if (output.Length == 0)
@@ -1398,7 +1440,260 @@ internal sealed partial class LiveController
         {
             Ui.ModsOverlay.HandleDroppedFile(path);
             PlayUISound("ui_click");
+            return;
         }
+
+        if (Ui.ModsOverlay is not null)
+        {
+            return;
+        }
+    }
+
+    private void OpenSavesOverlay()
+    {
+        try
+        {
+            FamilyPlacement = null;
+            _rezoneMode = false;
+            _evictMode = false;
+            Ui.Neighborhood?.SetRezoneMode(false);
+            Ui.Neighborhood?.SetEvictMode(false);
+            Ui.Neighborhood?.UpdateBannerHover(new CGPoint(-1000, -1000), _canvas, quickTips: false, uiScale: Renderer.UIScale);
+
+            string dataRoot = Options.DataRoot ?? Workspace;
+            string gameRoot = Options.Game ?? Content.Root;
+            Ui.SavesOverlay = new OriginalSavesOverlay(
+                content: Content,
+                device: Ui.Device,
+                gameRoot: gameRoot,
+                dataRoot: dataRoot,
+                activeProfileId: Options.Profile,
+                currentNeighborhood: _currentNeighborhood,
+                quickTips: Ui.OptionsPanel.PlayOptions.QuickTips);
+        }
+        catch (Exception error)
+        {
+            ShowNeighborhoodError(error);
+        }
+    }
+
+    private void HandleSavesOverlay(OriginalSavesOverlay.Action action)
+    {
+        PlayUISound("ui_click");
+        string dataRoot = Options.DataRoot ?? Workspace;
+        string gameRoot = Options.Game ?? Content.Root;
+        byte language = (byte)Content.Language.Code;
+
+        switch (action)
+        {
+            case OriginalSavesOverlay.Action.Close:
+                Ui.SavesOverlay = null;
+                break;
+
+            case OriginalSavesOverlay.Action.PlayNeighborhood(var number):
+                Ui.SavesOverlay = null;
+                SwitchToNeighborhood(number);
+                break;
+
+            case OriginalSavesOverlay.Action.RequestCreateNeighborhood:
+            {
+                PresentLocalConfirmation(
+                    "New Neighborhood",
+                    "How would you like your new neighborhood to start?",
+                    "With Sims",
+                    "Empty",
+                    Strings.CancelButton(),
+                    response: code =>
+                    {
+                        if (code is not (0 or 1))
+                            return;
+
+                        try
+                        {
+                            var created = SaveManager.CreateNeighborhood(
+                                gameRoot,
+                                dataRoot,
+                                Options.Profile,
+                                _currentNeighborhood,
+                                includeStartingFamilies: code == 0,
+                                language: language);
+                            Ui.SavesOverlay?.Refresh(Options.Profile, _currentNeighborhood, focusNeighborhood: created.Number);
+                        }
+                        catch (Exception error)
+                        {
+                            ShowNeighborhoodError(error);
+                        }
+                    });
+                break;
+            }
+
+            case OriginalSavesOverlay.Action.DuplicateNeighborhood(var sourceNeighborhood):
+            {
+                try
+                {
+                    var copy = SaveManager.DuplicateNeighborhood(
+                        gameRoot,
+                        dataRoot,
+                        Options.Profile,
+                        sourceNeighborhood,
+                        _currentNeighborhood,
+                        language: language);
+                    Ui.SavesOverlay?.Refresh(Options.Profile, _currentNeighborhood, focusNeighborhood: copy.Number);
+                }
+                catch (Exception error)
+                {
+                    ShowNeighborhoodError(error);
+                }
+                break;
+            }
+
+            case OriginalSavesOverlay.Action.RequestRenameNeighborhood(var neighborhood, var currentName):
+            {
+                PresentLocalInput(
+                    "Rename Neighborhood",
+                    "Enter a name for this neighborhood:",
+                    currentName,
+                    onSubmitted: submitted =>
+                    {
+                        try
+                        {
+                            string cleaned = SaveManager.RenameNeighborhood(gameRoot, dataRoot, Options.Profile, neighborhood, submitted);
+                            Ui.Neighborhood?.SetTownName(neighborhood, cleaned);
+                            Ui.SavesOverlay?.Refresh(Options.Profile, _currentNeighborhood, focusNeighborhood: neighborhood);
+                        }
+                        catch (Exception error)
+                        {
+                            ShowNeighborhoodError(error);
+                        }
+                    });
+                break;
+            }
+
+            case OriginalSavesOverlay.Action.RequestResetNeighborhood(var neighborhood, var name):
+            {
+                PresentLocalConfirmation(
+                    "Reset Neighborhood",
+                    $"How would you like to reset \"{name}\"?",
+                    "With Sims",
+                    "Empty",
+                    Strings.CancelButton(),
+                    response: code =>
+                    {
+                        if (code is not (0 or 1))
+                            return;
+
+                        bool includeFamilies = code == 0;
+                        if (neighborhood == _currentNeighborhood)
+                        {
+                            ReloadAfterNeighborhoodDiskMutation(
+                                targetNeighborhood: neighborhood,
+                                mutation: () =>
+                                {
+                                    SaveManager.ResetNeighborhood(gameRoot, dataRoot, Options.Profile, neighborhood, includeFamilies, language);
+                                    return neighborhood;
+                                });
+                        }
+                        else
+                        {
+                            try
+                            {
+                                SaveManager.ResetNeighborhood(gameRoot, dataRoot, Options.Profile, neighborhood, includeFamilies, language);
+                                Ui.SavesOverlay?.Refresh(Options.Profile, _currentNeighborhood, focusNeighborhood: neighborhood);
+                            }
+                            catch (Exception error)
+                            {
+                                ShowNeighborhoodError(error);
+                            }
+                        }
+                    });
+                break;
+            }
+
+            case OriginalSavesOverlay.Action.RequestDeleteNeighborhood(var neighborhood, var name):
+            {
+                PresentLocalConfirmation(
+                    "Delete Neighborhood",
+                    $"Delete \"{name}\"?",
+                    Strings.YesButton(),
+                    Strings.NoButton(),
+                    response: code =>
+                    {
+                        if (code != 0)
+                            return;
+
+                        if (neighborhood == _currentNeighborhood)
+                        {
+                            ReloadAfterNeighborhoodDiskMutation(
+                                targetNeighborhood: _currentNeighborhood,
+                                mutation: () => SaveManager.DeleteNeighborhood(gameRoot, dataRoot, Options.Profile, neighborhood, _currentNeighborhood));
+                        }
+                        else
+                        {
+                            try
+                            {
+                                int nextActive = SaveManager.DeleteNeighborhood(gameRoot, dataRoot, Options.Profile, neighborhood, _currentNeighborhood);
+                                Ui.SavesOverlay?.Refresh(Options.Profile, nextActive, focusNeighborhood: nextActive);
+                            }
+                            catch (Exception error)
+                            {
+                                ShowNeighborhoodError(error);
+                            }
+                        }
+                    });
+                break;
+            }
+        }
+    }
+
+    private void ReloadAfterNeighborhoodDiskMutation(int targetNeighborhood, Func<int>? mutation)
+    {
+        Ui.SavesOverlay = null;
+        FamilyPlacement = null;
+        _rezoneMode = false;
+        _evictMode = false;
+        _pluginPanelValues.Clear();
+
+        int resolvedNeighborhood = targetNeighborhood;
+        try
+        {
+            if (mutation is not null)
+                resolvedNeighborhood = mutation();
+        }
+        catch (Exception error)
+        {
+            ShowNeighborhoodError(error);
+            return;
+        }
+
+        int clamped = Math.Clamp(resolvedNeighborhood, 1, SimsSimulation.Neighborhoods.Maximum);
+        _currentNeighborhood = clamped;
+        Options.Neighborhood = clamped;
+        StoreNeighborhood(clamped);
+        NeighborhoodExport.InvalidateCache();
+
+        if (_daemonMode && _bridgeConnected && Bridge is not null)
+        {
+            _pendingNeighborhoodTarget = clamped;
+            var weakSelf = new WeakReference<LiveController>(this);
+            ReloadNeighborhood(
+                edit: null,
+                mode: 1,
+                targetNeighborhood: clamped,
+                forceReload: true,
+                completion: () =>
+                {
+                    if (weakSelf.TryGetTarget(out var self) && self._pendingNeighborhoodTarget == clamped)
+                        self._pendingNeighborhoodTarget = null;
+                },
+                failure: () =>
+                {
+                    if (weakSelf.TryGetTarget(out var self) && self._pendingNeighborhoodTarget == clamped)
+                        self._pendingNeighborhoodTarget = null;
+                });
+            return;
+        }
+
+        LoadBaseNeighborhood(mode: 1);
     }
 
     private void HandleModsOverlay(OriginalModsOverlay.Action action)
@@ -1577,6 +1872,7 @@ internal sealed partial class LiveController
             Ui.FamilyPicker is not null ||
             Ui.HouseholdCreation is not null ||
             Ui.ModsOverlay is not null ||
+            Ui.SavesOverlay is not null ||
             Ui.Credits is not null ||
             Ui.HelpVisible ||
             FamilyPlacement is not null ||

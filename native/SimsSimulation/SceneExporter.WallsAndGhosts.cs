@@ -1329,7 +1329,7 @@ internal static partial class SceneExporter
         [property: JsonPropertyName("textures")] Texture[] Textures,
         [property: JsonPropertyName("sprites")] SceneSprite[] Sprites,
         [property: JsonPropertyName("soundSources")] SoundSourceJson[] SoundSources,
-        [property: JsonPropertyName("placementVertices")] TerrainVertex[] PlacementVertices,
+        [property: JsonPropertyName("placementVertices"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TerrainVertex[]? PlacementVertices,
         [property: JsonPropertyName("terrainVertices")] TerrainVertex[] TerrainVertices,
         [property: JsonPropertyName("meshes")] Mesh[] Meshes,
         [property: JsonPropertyName("censorRects")] CensorRect[] CensorRects,
@@ -1341,5 +1341,9 @@ internal static partial class SceneExporter
         [property: JsonPropertyName("voxelMap"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OverheadMapRecord? VoxelMap = null,
         [property: JsonPropertyName("scenery"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SceneSprite[][]? Scenery = null,
         [property: JsonPropertyName("nonInteractiveObjectIds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? NonInteractiveObjectIds = null,
-        [property: JsonPropertyName("sceneryTypes"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SceneryType[]? SceneryTypes = null);
+        [property: JsonPropertyName("sceneryTypes"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SceneryType[]? SceneryTypes = null,
+        [property: JsonPropertyName("lotThumbnail"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LotThumbnail = false,
+        [property: JsonPropertyName("thumbnailFootprintMinX"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThumbnailFootprintMinX = null,
+        [property: JsonPropertyName("thumbnailFootprintMaxX"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThumbnailFootprintMaxX = null,
+        [property: JsonPropertyName("thumbnailFootprintMaxY"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThumbnailFootprintMaxY = null);
 }

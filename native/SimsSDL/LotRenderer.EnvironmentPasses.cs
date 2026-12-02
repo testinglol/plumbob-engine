@@ -11,12 +11,16 @@ public sealed partial class LotRenderer
     private byte[]? _boundsOverheadPixels;
     private Vector4 _cachedRoofSrcBounds = new(1e6f, 1e6f, -1e6f, -1e6f);
     private Vector2 _cachedRoofZBounds = new(1e6f, -1e6f);
+    private (int House, long Rev, long AnimSeq, int CharDetail, LotZoom Zoom, int W, int H, Vector2 Origin, float Scale, Vector2 Canvas) _simMaskCacheKey;
+    private (int House, long Rev, long SpriteSeq, int Orient, int Level, bool Roofs, int SurMargin, bool Aa, bool Interp, bool SuppressRoom, ulong RoomHash, int W, int H, Vector2 Origin, float Scale, Vector2 Canvas) _depthSpriteColorCacheKey;
 
     public void InvalidateShaderCaches()
     {
         _worldShadowKey = string.Empty;
         _worldShadowStaticKey = string.Empty;
         _groundDepthCacheKey = default;
+        _simMaskCacheKey = default;
+        _depthSpriteColorCacheKey = default;
         ClearPluginGpuResources();
     }
 
@@ -256,6 +260,7 @@ public sealed partial class LotRenderer
 
             if (mesh.Room is not int room || room < 0 || room >= lighting.Rooms.Count || lighting.Rooms[room].Outside)
             {
+                mask[at.Index + catHalves] |= 0x10;
                 if (floor.Pattern == 12)
                     mask[at.Index + catHalves] |= 0x80;
                 if (floor.Pattern is >= 9 and <= 11)
@@ -385,24 +390,51 @@ public sealed partial class LotRenderer
         return new Vector2(first.X - 32f * (corner.X - corner.Y), first.Y - 16f * (corner.X + corner.Y));
     }
 
-    private static ulong ComputeDynamicSpriteHash(IReadOnlyList<LotScene.Sprite> sprites)
+    private static ulong ComputeDynamicSpriteHash(
+        IReadOnlyList<LotScene.Sprite> sprites,
+        IReadOnlyList<LotScene.Texture> textures,
+        bool staticShadowOnly)
     {
-        ulong hash = 14695981039346656037UL;
+        ulong sum = 0UL;
+        ulong xor = 14695981039346656037UL;
         const ulong prime = 1099511628211UL;
         for (int i = 0; i < sprites.Count; i++)
         {
             LotScene.Sprite s = sprites[i];
-            if (s.DepthTexture is null || s.DynamicShadow == true)
+            if (staticShadowOnly)
+            {
+                if (s.DepthTexture is null || s.DynamicShadow == true)
+                    continue;
+            }
+            else if (IsPostAmbientOverlaySprite(s))
+            {
                 continue;
-            hash = (hash ^ (ulong)(uint)s.Texture) * prime;
-            hash = (hash ^ (ulong)(uint)s.DepthTexture.Value) * prime;
-            hash = (hash ^ (ulong)(uint)BitConverter.SingleToInt32Bits(s.X)) * prime;
-            hash = (hash ^ (ulong)(uint)BitConverter.SingleToInt32Bits(s.Y)) * prime;
-            hash = (hash ^ (ulong)(uint)BitConverter.SingleToInt32Bits(s.Width)) * prime;
-            hash = (hash ^ (ulong)(uint)BitConverter.SingleToInt32Bits(s.Height)) * prime;
-            hash = (hash ^ (s.Flip ? 1UL : 0UL)) * prime;
+            }
+
+            ulong h = 14695981039346656037UL;
+            string texFile = (uint)s.Texture < (uint)textures.Count ? textures[s.Texture].File : string.Empty;
+            string depthFile = s.DepthTexture is int dt && (uint)dt < (uint)textures.Count ? textures[dt].File : string.Empty;
+            h = (h ^ (ulong)(uint)StringComparer.Ordinal.GetHashCode(texFile)) * prime;
+            h = (h ^ (ulong)(uint)StringComparer.Ordinal.GetHashCode(depthFile)) * prime;
+            h = (h ^ (ulong)(uint)(s.ObjectID ?? 0)) * prime;
+            h = (h ^ (ulong)(uint)BitConverter.SingleToInt32Bits(s.X)) * prime;
+            h = (h ^ (ulong)(uint)BitConverter.SingleToInt32Bits(s.Y)) * prime;
+            h = (h ^ (ulong)(uint)BitConverter.SingleToInt32Bits(s.Width)) * prime;
+            h = (h ^ (ulong)(uint)BitConverter.SingleToInt32Bits(s.Height)) * prime;
+            h = (h ^ (s.Flip ? 1UL : 0UL)) * prime;
+            if (!staticShadowOnly)
+            {
+                h = (h ^ (ulong)(uint)(s.Level ?? 1)) * prime;
+                h = (h ^ (ulong)(uint)(s.Layer ?? 0)) * prime;
+                h = (h ^ (ulong)(uint)BitConverter.SingleToInt32Bits(s.Depth ?? 0f)) * prime;
+            }
+            h ^= h >> 33;
+            h *= 0xff51afd7ed558ccdUL;
+            h ^= h >> 33;
+            sum += h;
+            xor ^= h;
         }
-        return hash;
+        return (sum * prime) ^ xor;
     }
 
     private (SimsSDL.Core.SceneViewport Viewport, Vector2 Canvas, LotZoom Zoom)? ComputeWorldShadowProjection(LotScene scene)
@@ -448,13 +480,12 @@ public sealed partial class LotRenderer
 
         int shadowW = (int)shadowCanvas.X;
         int shadowH = (int)shadowCanvas.Y;
-        string staticKey = $"{scene.House}:{_sceneRevision}:{scene.CameraOrientation}:{ViewLevel}:{RoofsVisible}:{_worldShadowSpriteSeq}:{HeightTexelsPerTile:0.##}:{shadowW}x{shadowH}";
+        string staticKey = $"{scene.House}:{_sceneRevision}:{scene.CameraOrientation}:{ViewLevel}:{RoofsVisible}:{_worldStaticShadowSpriteSeq}:{HeightTexelsPerTile:0.##}:{shadowW}x{shadowH}";
         string key = $"{staticKey}:{_worldShadowAnimSeq}";
         if (_worldShadowDepth is not null
             && _worldShadowBackDepth is not null
             && _heightMapTexture is not null
             && _footMapTexture is not null
-            && ReferenceEquals(_worldShadowScene, scene)
             && string.Equals(_worldShadowKey, key, StringComparison.Ordinal))
         {
             return ((_heightMapTexture, _worldHeightFrame), (_footMapTexture, _worldFootFrame), _worldShadowDepth, _worldShadowBackDepth, _worldShadowViewport);
@@ -612,18 +643,7 @@ public sealed partial class LotRenderer
             {
                 if (hasDynamicItems)
                 {
-                    EncodeLot(
-                        pass,
-                        command,
-                        shadowCanvas,
-                        SDL_GPU_SAMPLECOUNT_1,
-                        deferTranslucentAvatars: true,
-                        zoomOverride: shadowZoom,
-                        skipTerrainAndRoads: true,
-                        viewportOverride: shadowViewport,
-                        shadowDepthOnly: true,
-                        shadowBackLayer: false,
-                        shadowFilter: ShadowItemFilter.DynamicOnly);
+                    EncodeDynamicShadowCasters(pass, command, scene, shadowCanvas, shadowViewport, shadowZoom, backLayer: false);
                 }
             }
             finally
@@ -647,18 +667,7 @@ public sealed partial class LotRenderer
             {
                 if (hasDynamicItems)
                 {
-                    EncodeLot(
-                        backPass,
-                        command,
-                        shadowCanvas,
-                        SDL_GPU_SAMPLECOUNT_1,
-                        deferTranslucentAvatars: true,
-                        zoomOverride: shadowZoom,
-                        skipTerrainAndRoads: true,
-                        viewportOverride: shadowViewport,
-                        shadowDepthOnly: true,
-                        shadowBackLayer: true,
-                        shadowFilter: ShadowItemFilter.DynamicOnly);
+                    EncodeDynamicShadowCasters(backPass, command, scene, shadowCanvas, shadowViewport, shadowZoom, backLayer: true);
                 }
             }
             finally
@@ -667,10 +676,461 @@ public sealed partial class LotRenderer
             }
         }
 
-        _worldShadowScene = scene;
         _worldShadowKey = key;
         _worldShadowViewport = shadowViewport;
         return ((_heightMapTexture!, _worldHeightFrame), (_footMapTexture!, _worldFootFrame), _worldShadowDepth, _worldShadowBackDepth, shadowViewport);
+    }
+
+    private unsafe void EncodeDynamicShadowCasters(
+        nint pass,
+        nint command,
+        LotScene scene,
+        Vector2 canvas,
+        SimsSDL.Core.SceneViewport viewport,
+        LotZoom zoom,
+        bool backLayer)
+    {
+        var scissor = new SDL_Rect { x = 0, y = 0, w = (int)canvas.X, h = (int)canvas.Y };
+        if (scissor.w <= 0 || scissor.h <= 0)
+            return;
+        SDL_SetGPUScissor(pass, in scissor);
+
+        float scale = viewport.Scale;
+        Vector2 origin = viewport.Origin;
+        GPUContext.DepthMode depthMode = backLayer ? GPUContext.DepthMode.MeshDepthBack : GPUContext.DepthMode.MeshDepthPrepass;
+
+        if (scene.Meshes is { Count: > 0 } meshes)
+        {
+            nint meshPipeline = 0;
+            nint boundBuf = 0;
+            nint boundTex = 0;
+            uint runFirst = 0;
+            uint runCount = 0;
+
+            void FlushMeshRun()
+            {
+                if (runCount == 0)
+                    return;
+                var transform = new Quad(new Vector4(origin.X, origin.Y, scale, scale), canvas)
+                {
+                    DepthInterval = new Vector4(BitConverter.UInt32BitsToSingle(runFirst), 0f, 0f, 0f),
+                };
+                SDL_PushGPUVertexUniformData(command, 0, (nint)(&transform), (uint)sizeof(Quad));
+                SDL_DrawGPUPrimitives(pass, runCount, 1, 0, 0);
+                runCount = 0;
+            }
+
+            int maxMesh = Math.Min(meshes.Count, _meshSlices.Count);
+            for (int index = 0; index < maxMesh; index++)
+            {
+                LotScene.Mesh mesh = meshes[index];
+                if (mesh.Floor is not null || mesh.Roof is not null || mesh.Indicator == true || mesh.Unlit == true || IsTranslucentAvatarMesh(mesh))
+                    continue;
+                if (_meshSlices[index] is not { } slice || slice.Buffer.Handle == nint.Zero)
+                    continue;
+                if ((uint)index < (uint)_meshBounds.Length)
+                {
+                    Vector4 b = _meshBounds[index];
+                    if (origin.X + b.Z * scale < 0f || origin.Y + b.W * scale < 0f ||
+                        origin.X + b.X * scale >= canvas.X || origin.Y + b.Y * scale >= canvas.Y)
+                        continue;
+                }
+
+                int meshTexIdx = mesh.TextureFor(zoom);
+                if ((uint)meshTexIdx >= (uint)_sceneTextures.Count)
+                    continue;
+                GPUTexture tex = _sceneTextures[meshTexIdx];
+                if (tex.Handle == nint.Zero || tex.Format == SDL_GPU_TEXTUREFORMAT_R8_UNORM)
+                    continue;
+
+                if (meshPipeline == 0)
+                {
+                    meshPipeline = GPU.Pipeline(GPUContext.Program.Avatar, depthMode);
+                    SDL_BindGPUGraphicsPipeline(pass, meshPipeline);
+                }
+
+                if (boundBuf == slice.Buffer.Handle && boundTex == tex.Handle && runCount > 0 && runFirst + runCount == slice.FirstVertex)
+                {
+                    runCount += slice.VertexCount;
+                    continue;
+                }
+
+                FlushMeshRun();
+                if (boundTex != tex.Handle)
+                {
+                    boundTex = tex.Handle;
+                    var binding = new SDL_GPUTextureSamplerBinding { texture = boundTex, sampler = GPU.AnisoSampler };
+                    SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+                }
+                if (boundBuf != slice.Buffer.Handle)
+                {
+                    boundBuf = slice.Buffer.Handle;
+                    nint h = boundBuf;
+                    SDL_BindGPUVertexStorageBuffers(pass, 0, &h, 1);
+                }
+                runFirst = slice.FirstVertex;
+                runCount = slice.VertexCount;
+            }
+            FlushMeshRun();
+        }
+
+        if (_dynamicShadowSpriteIndices.Count > 0)
+        {
+            float artTexelScale = scale / zoom.Factor();
+            bool settledIntegerUi = MathF.Abs(artTexelScale - MathF.Round(artTexelScale, MidpointRounding.AwayFromZero)) <= 1e-4f;
+            nint artSampler = settledIntegerUi ? GPU.PixelSampler : GPU.Sampler;
+            nint spriteSampler = AntiAliasedSprites ? GPU.Sampler : artSampler;
+            nint colorSpriteSampler = AntiAliasedSprites && artTexelScale < 0.99f ? GPU.AnisoSampler : spriteSampler;
+            nint spritePipeline = 0;
+            (nint T0, nint T1)? lastBound = null;
+            SDL_GPUTextureSamplerBinding* bindings = stackalloc SDL_GPUTextureSamplerBinding[2];
+
+            for (int k = 0; k < _dynamicShadowSpriteIndices.Count; k++)
+            {
+                int spIdx = _dynamicShadowSpriteIndices[k];
+                if ((uint)spIdx >= (uint)scene.Sprites.Count)
+                    continue;
+                LotScene.Sprite sprite = scene.Sprites[spIdx];
+                if (sprite.HideAtFarZoom == true ||
+                    (scene.RoofsVisible == true && sprite.Junction is { Down: false, Roofed: true }) ||
+                    (HasActiveRenderPasses && IsPostAmbientOverlaySprite(sprite)))
+                    continue;
+
+                int texture = sprite.Texture;
+                int? depthTexture = sprite.DepthTexture;
+                var rect = new Vector4(sprite.X, sprite.Y, sprite.Width, sprite.Height);
+                if (sprite.Image(zoom) is { } image)
+                {
+                    texture = image.Texture;
+                    depthTexture = image.DepthTexture;
+                    rect = new Vector4(sprite.X + image.X, sprite.Y + image.Y, image.Width, image.Height);
+                }
+                if (depthTexture is not int dt || (uint)texture >= (uint)_sceneTextures.Count || (uint)dt >= (uint)_sceneTextures.Count)
+                    continue;
+
+                if (origin.X + (rect.X + rect.Z) * scale < 0f || origin.Y + (rect.Y + rect.W) * scale < 0f ||
+                    origin.X + rect.X * scale >= canvas.X || origin.Y + rect.Y * scale >= canvas.Y)
+                    continue;
+
+                if (scale < 0.22f && sprite.Wall is null && sprite.ArchitectureDepth is null && sprite.Junction is null &&
+                    MathF.Max(rect.Z, rect.W) * scale < (scale < 0.14f ? 3.5f : 2.2f))
+                    continue;
+
+                GPUTexture colorTex = _sceneTextures[texture];
+                GPUTexture depthTex = _sceneTextures[dt];
+                if (colorTex.Handle == nint.Zero || depthTex.Handle == nint.Zero || colorTex.Format == SDL_GPU_TEXTUREFORMAT_R8_UNORM)
+                    continue;
+
+                if (spritePipeline == 0)
+                {
+                    spritePipeline = GPU.Pipeline(GPUContext.Program.SpriteDepth, depthMode);
+                    SDL_BindGPUGraphicsPipeline(pass, spritePipeline);
+                }
+                if (lastBound != (colorTex.Handle, depthTex.Handle))
+                {
+                    bindings[0] = new SDL_GPUTextureSamplerBinding { texture = colorTex.Handle, sampler = colorSpriteSampler };
+                    bindings[1] = new SDL_GPUTextureSamplerBinding { texture = depthTex.Handle, sampler = GPU.PixelSampler };
+                    SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+                    lastBound = (colorTex.Handle, depthTex.Handle);
+                }
+
+                float depthNear = sprite.DepthNear ?? 0f;
+                float depthFar = sprite.DepthFar ?? 0f;
+                if (backLayer)
+                {
+                    const float spriteBackShellDepth = 0.00135f;
+                    depthNear = MathF.Min(0.999f, depthNear + spriteBackShellDepth);
+                    depthFar = MathF.Min(0.999f, depthFar + spriteBackShellDepth);
+                }
+                var quad = new Quad(
+                    new Vector4(origin.X + rect.X * scale, origin.Y + rect.Y * scale, rect.Z * scale, rect.W * scale),
+                    canvas,
+                    sprite.Flip)
+                {
+                    DepthInterval = new Vector4(depthNear, depthFar, 0.15f, 1f),
+                    Tint = Vector4.One,
+                };
+                SDL_PushGPUVertexUniformData(command, 0, (nint)(&quad), (uint)sizeof(Quad));
+                SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
+            }
+        }
+    }
+
+    private (SimsSDL.Core.SceneViewport Viewport, Vector2 Canvas, LotZoom Zoom)? GetSceneryShadowProjection(
+        LotScene scene,
+        SimsSDL.Core.SceneViewport screenViewport,
+        Vector2 screenCanvas)
+    {
+        if (_surroundingsDecorations.Count == 0)
+            return null;
+
+        int orient = scene.CameraOrientation ?? 0;
+        if (!ReferenceEquals(_sceneryProjDecorations, _surroundingsDecorations) || _sceneryProjOrientation != orient)
+        {
+            float minX = float.MaxValue;
+            float minY = float.MaxValue;
+            float maxX = -float.MaxValue;
+            float maxY = -float.MaxValue;
+            for (int i = 0; i < _surroundingsDecorations.Count; i++)
+            {
+                LotScene.Sprite sprite = _surroundingsDecorations[i];
+                if (sprite.Wall is not null || sprite.HideAtFarZoom == true)
+                    continue;
+                int? depthTex = sprite.DepthTexture;
+                float rx = sprite.X, ry = sprite.Y, rw = sprite.Width, rh = sprite.Height;
+                if (sprite.Image(LotZoom.Near) is { } img)
+                {
+                    depthTex = img.DepthTexture;
+                    rx = sprite.X + img.X;
+                    ry = sprite.Y + img.Y;
+                    rw = img.Width;
+                    rh = img.Height;
+                }
+                if (depthTex is null)
+                    continue;
+                if (rx < minX) minX = rx;
+                if (ry < minY) minY = ry;
+                if (rx + rw > maxX) maxX = rx + rw;
+                if (ry + rh > maxY) maxY = ry + rh;
+            }
+
+            _sceneryProjDecorations = _surroundingsDecorations;
+            _sceneryProjOrientation = orient;
+            _cachedSceneryFullBounds = minX <= maxX
+                ? new Vector4(minX - 24f, minY - 24f, maxX + 24f, maxY + 24f)
+                : null;
+        }
+
+        if (_cachedSceneryFullBounds is not { } fullBounds)
+            return null;
+
+        float vScale = MathF.Max(screenViewport.Scale, 0.1f);
+        float vMinX = -screenViewport.Origin.X / vScale;
+        float vMinY = -screenViewport.Origin.Y / vScale;
+        float vMaxX = (screenCanvas.X - screenViewport.Origin.X) / vScale;
+        float vMaxY = (screenCanvas.Y - screenViewport.Origin.Y) / vScale;
+        float winMinX = MathF.Max(fullBounds.X, MathF.Floor((vMinX - 1280f) / 1024f) * 1024f);
+        float winMinY = MathF.Max(fullBounds.Y, MathF.Floor((vMinY - 1280f) / 1024f) * 1024f);
+        float winMaxX = MathF.Min(fullBounds.Z, MathF.Ceiling((vMaxX + 1280f) / 1024f) * 1024f);
+        float winMaxY = MathF.Min(fullBounds.W, MathF.Ceiling((vMaxY + 1280f) / 1024f) * 1024f);
+        if (winMinX >= winMaxX || winMinY >= winMaxY)
+            return null;
+
+        const int maxSceneryW = 4096;
+        const int maxSceneryH = 2880;
+        float spanX = MathF.Max(64f, winMaxX - winMinX);
+        float spanY = MathF.Max(64f, winMaxY - winMinY);
+        float scale = MathF.Min(0.80f, MathF.Min(maxSceneryW / spanX, maxSceneryH / spanY));
+        int w = Math.Clamp((int)MathF.Ceiling(spanX * scale), 256, maxSceneryW);
+        int h = Math.Clamp((int)MathF.Ceiling(spanY * scale), 256, maxSceneryH);
+        var scCanvas = new Vector2(w, h);
+        var scViewport = new SimsSDL.Core.SceneViewport(scCanvas, scale, new Vector2(-winMinX * scale, -winMinY * scale));
+        return (scViewport, scCanvas, LotZoom.Near);
+    }
+
+    private unsafe GPUTexture EnsureEmptySceneryDepth(nint command)
+    {
+        if (_emptySceneryDepth is null)
+        {
+            _emptySceneryDepth = GPU.MakeTexture(
+                1,
+                1,
+                GPUContext.DepthFormat,
+                SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            _emptySceneryDepthCleared = false;
+        }
+        if (!_emptySceneryDepthCleared)
+        {
+            var depthTarget = new SDL_GPUDepthStencilTargetInfo
+            {
+                texture = _emptySceneryDepth.Handle,
+                clear_depth = 1f,
+                load_op = SDL_GPU_LOADOP_CLEAR,
+                store_op = SDL_GPU_STOREOP_STORE,
+                stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
+                stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
+            };
+            nint pass = SDL_BeginGPURenderPass(command, null, 0, &depthTarget);
+            if (pass == 0)
+                throw new SDLError("SDL_BeginGPURenderPass");
+            SDL_EndGPURenderPass(pass);
+            _emptySceneryDepthCleared = true;
+        }
+        return _emptySceneryDepth;
+    }
+
+    private unsafe GPUTexture EnsureSceneryShadowMap(
+        nint command,
+        SimsSDL.Core.SceneViewport screenViewport,
+        Vector2 screenCanvas)
+    {
+        if (Scene is not { } scene || GetSceneryShadowProjection(scene, screenViewport, screenCanvas) is not var (scViewport, scCanvas, scZoom))
+            return EnsureEmptySceneryDepth(command);
+
+        int scW = (int)scCanvas.X;
+        int scH = (int)scCanvas.Y;
+        string key = $"{scene.House}:{_sceneRevision}:{scene.CameraOrientation}:{_surroundingsMargin}:{_surroundingsDecorations.Count}:{scViewport.Origin.X:0.#},{scViewport.Origin.Y:0.#}:{scViewport.Scale:0.####}:{scW}x{scH}";
+        if (_sceneryShadowDepth is not null
+            && ReferenceEquals(_sceneryShadowDecorations, _surroundingsDecorations)
+            && string.Equals(_sceneryShadowKey, key, StringComparison.Ordinal))
+        {
+            return _sceneryShadowDepth;
+        }
+
+        if (_sceneryShadowColor is null || _sceneryShadowColor.Width != scW || _sceneryShadowColor.Height != scH)
+        {
+            Retire(_sceneryShadowColor);
+            _sceneryShadowColor = GPU.MakeTexture(scW, scH, GPUContext.ColorFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+        }
+        if (_sceneryShadowDepth is null || _sceneryShadowDepth.Width != scW || _sceneryShadowDepth.Height != scH)
+        {
+            Retire(_sceneryShadowDepth);
+            _sceneryShadowDepth = GPU.MakeTexture(
+                scW,
+                scH,
+                GPUContext.DepthFormat,
+                SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        }
+
+        float scale = scViewport.Scale;
+        Vector2 origin = scViewport.Origin;
+        _depthStampEntriesScratch.Clear();
+        var entries = _depthStampEntriesScratch;
+
+        for (int i = 0; i < _surroundingsDecorations.Count; i++)
+        {
+            LotScene.Sprite sprite = _surroundingsDecorations[i];
+            if (sprite.Wall is not null || sprite.HideAtFarZoom == true)
+                continue;
+
+            int texture = sprite.Texture;
+            int? depthTexture = sprite.DepthTexture;
+            var rect = new Vector4(sprite.X, sprite.Y, sprite.Width, sprite.Height);
+            if (sprite.Image(scZoom) is { } image)
+            {
+                texture = image.Texture;
+                depthTexture = image.DepthTexture;
+                rect = new Vector4(sprite.X + image.X, sprite.Y + image.Y, image.Width, image.Height);
+            }
+
+            if (depthTexture is not int dt || (uint)texture >= (uint)_sceneTextures.Count || (uint)dt >= (uint)_sceneTextures.Count)
+                continue;
+
+            float sx0 = origin.X + rect.X * scale;
+            float sy0 = origin.Y + rect.Y * scale;
+            float sw = rect.Z * scale;
+            float sh = rect.W * scale;
+            if (sx0 + sw < 0f || sy0 + sh < 0f || sx0 >= scCanvas.X || sy0 >= scCanvas.Y)
+                continue;
+
+            nint t0 = _sceneTextures[texture].Handle;
+            nint t1 = _sceneTextures[dt].Handle;
+            if (t0 == 0 || t1 == 0)
+                continue;
+
+            var vert = new SpriteBatchVertex(
+                new Vector4(sx0, sy0, sw, sh),
+                new Vector4(sprite.DepthNear ?? 0f, sprite.DepthFar ?? 0f, 0f, 0f),
+                Vector4.One,
+                sprite.Flip ? 1f : 0f,
+                -1f,
+                0.15f,
+                1f);
+            entries.Add((t0, t1, vert));
+        }
+
+        var colorTarget = new SDL_GPUColorTargetInfo
+        {
+            texture = _sceneryShadowColor.Handle,
+            load_op = SDL_GPU_LOADOP_DONT_CARE,
+            store_op = SDL_GPU_STOREOP_DONT_CARE,
+        };
+        var depthTarget = new SDL_GPUDepthStencilTargetInfo
+        {
+            texture = _sceneryShadowDepth.Handle,
+            clear_depth = 1f,
+            load_op = SDL_GPU_LOADOP_CLEAR,
+            store_op = SDL_GPU_STOREOP_STORE,
+            stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
+            stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
+        };
+
+        GPUBuffer? batchBuf = null;
+        if (entries.Count > 0)
+        {
+            CollectionsMarshal.AsSpan(entries).Sort(static (a, b) =>
+            {
+                int cmp = a.T0.CompareTo(b.T0);
+                return cmp != 0 ? cmp : a.T1.CompareTo(b.T1);
+            });
+
+            _depthStampVerticesScratch.Clear();
+            if (_depthStampVerticesScratch.Capacity < entries.Count)
+                _depthStampVerticesScratch.Capacity = entries.Count;
+            for (int i = 0; i < entries.Count; i++)
+                _depthStampVerticesScratch.Add(entries[i].Vertex);
+
+            int slot = _depthStampRingSlot;
+            _depthStampRingSlot = (slot + 1) & 3;
+            batchBuf = _depthStampBatchRing[slot];
+            if (batchBuf is null || batchBuf.Count < entries.Count)
+            {
+                Retire(batchBuf);
+                int cap = Math.Max(256, (int)BitOperations.RoundUpToPowerOf2((uint)entries.Count));
+                batchBuf = GPU.MakeStorageBufferCapacity<SpriteBatchVertex>(cap);
+                _depthStampBatchRing[slot] = batchBuf;
+            }
+
+            GPU.BatchingUploads(command, () =>
+            {
+                GPU.UploadIntoBuffer<SpriteBatchVertex>(batchBuf, CollectionsMarshal.AsSpan(_depthStampVerticesScratch));
+            });
+        }
+
+        nint pass = SDL_BeginGPURenderPass(command, &colorTarget, 1, &depthTarget);
+        if (pass == 0)
+            throw new SDLError("SDL_BeginGPURenderPass");
+        try
+        {
+            if (batchBuf is not null && entries.Count > 0)
+            {
+                var scissor = new SDL_Rect { x = 0, y = 0, w = scW, h = scH };
+                SDL_SetGPUScissor(pass, in scissor);
+                SDL_BindGPUGraphicsPipeline(pass, GPU.Pipeline(GPUContext.Program.SpriteDepthBatch, GPUContext.DepthMode.MeshDepthPrepass));
+                nint bufHandle = batchBuf.Handle;
+                SDL_BindGPUVertexStorageBuffers(pass, 0, &bufHandle, 1);
+
+                SDL_GPUTextureSamplerBinding* bindings = stackalloc SDL_GPUTextureSamplerBinding[2];
+                int runStart = 0;
+                while (runStart < entries.Count)
+                {
+                    var (t0, t1, _) = entries[runStart];
+                    int runEnd = runStart + 1;
+                    while (runEnd < entries.Count && entries[runEnd].T0 == t0 && entries[runEnd].T1 == t1)
+                        runEnd++;
+
+                    bindings[0] = new SDL_GPUTextureSamplerBinding { texture = t0, sampler = GPU.AnisoSampler };
+                    bindings[1] = new SDL_GPUTextureSamplerBinding { texture = t1, sampler = GPU.PixelSampler };
+                    SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+
+                    var quad = new Quad(Vector4.Zero, scCanvas)
+                    {
+                        DepthInterval = new Vector4(BitConverter.UInt32BitsToSingle((uint)runStart), 0f, 0f, 0f),
+                    };
+                    SDL_PushGPUVertexUniformData(command, 0, (nint)(&quad), (uint)sizeof(Quad));
+                    SDL_DrawGPUPrimitives(pass, (uint)((runEnd - runStart) * 6), 1, 0, 0);
+                    runStart = runEnd;
+                }
+            }
+        }
+        finally
+        {
+            SDL_EndGPURenderPass(pass);
+        }
+
+        _sceneryShadowDecorations = _surroundingsDecorations;
+        _sceneryShadowKey = key;
+        return _sceneryShadowDepth;
     }
 
     private unsafe (GPUTexture Texture, Vector4? Frame) EncodeHeightMap(
@@ -781,16 +1241,43 @@ public sealed partial class LotRenderer
     {
         uint usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         List<int> sims = [];
+        int minX = depth.Width;
+        int minY = depth.Height;
+        int maxX = 0;
+        int maxY = 0;
         if (Scene?.Meshes is { } meshes)
         {
             for (int i = 0; i < meshes.Count && i < _meshSlices.Count; i++)
             {
                 if (meshes[i].Unlit != true && meshes[i].Roof is null && !IsTranslucentAvatarMesh(meshes[i]) && _meshSlices[i] is not null)
+                {
+                    if (i < _meshBounds.Length)
+                    {
+                        Vector4 b = _meshBounds[i];
+                        int x0 = (int)MathF.Floor(viewport.Origin.X + b.X * viewport.Scale) - 4;
+                        int y0 = (int)MathF.Floor(viewport.Origin.Y + b.Y * viewport.Scale) - 4;
+                        int x1 = (int)MathF.Ceiling(viewport.Origin.X + b.Z * viewport.Scale) + 4;
+                        int y1 = (int)MathF.Ceiling(viewport.Origin.Y + b.W * viewport.Scale) + 4;
+                        if (x1 <= 0 || y1 <= 0 || x0 >= depth.Width || y0 >= depth.Height)
+                            continue;
+                        minX = Math.Min(minX, Math.Max(0, x0));
+                        minY = Math.Min(minY, Math.Max(0, y0));
+                        maxX = Math.Max(maxX, Math.Min(depth.Width, x1));
+                        maxY = Math.Max(maxY, Math.Min(depth.Height, y1));
+                    }
+                    else
+                    {
+                        minX = 0;
+                        minY = 0;
+                        maxX = depth.Width;
+                        maxY = depth.Height;
+                    }
                     sims.Add(i);
+                }
             }
         }
 
-        if (Scene is null || sims.Count == 0)
+        if (Scene is null || sims.Count == 0 || maxX <= minX || maxY <= minY)
         {
             if (_emptySimMaskTexture is not null)
                 return _emptySimMaskTexture;
@@ -799,6 +1286,7 @@ public sealed partial class LotRenderer
         }
 
         GPUTexture mask;
+        bool createdMask = false;
         if (_simMaskTexture is not null && _simMaskTexture.Width == depth.Width && _simMaskTexture.Height == depth.Height)
         {
             mask = _simMaskTexture;
@@ -808,7 +1296,12 @@ public sealed partial class LotRenderer
             Retire(_simMaskTexture);
             mask = GPU.MakeTexture(depth.Width, depth.Height, GPUContext.MaskFormat, usage);
             _simMaskTexture = mask;
+            createdMask = true;
         }
+
+        var simKey = (Scene.House, _sceneRevision, _animationSequence, CharacterDetail, EffectiveVisualZoom, depth.Width, depth.Height, viewport.Origin, viewport.Scale, canvas);
+        if (!createdMask && _simMaskCacheKey == simKey)
+            return mask;
 
         var colorTarget = new SDL_GPUColorTargetInfo
         {
@@ -831,7 +1324,7 @@ public sealed partial class LotRenderer
 
         try
         {
-            var scissor = new SDL_Rect { x = 0, y = 0, w = (int)canvas.X, h = (int)canvas.Y };
+            var scissor = new SDL_Rect { x = minX, y = minY, w = maxX - minX, h = maxY - minY };
             SDL_SetGPUScissor(pass, in scissor);
             SDL_BindGPUGraphicsPipeline(pass, GPU.Pipeline(GPUContext.Program.AvatarMask, GPUContext.DepthMode.Mesh));
 
@@ -872,6 +1365,7 @@ public sealed partial class LotRenderer
             SDL_EndGPURenderPass(pass);
         }
 
+        _simMaskCacheKey = simKey;
         return mask;
     }
 
@@ -941,56 +1435,68 @@ public sealed partial class LotRenderer
         _groundDepthCacheKey = key;
     }
 
+    private static ulong ComputeRoomLightingHash(SimsSDL.Core.SceneLighting? lighting, bool suppressVanilla)
+    {
+        if (suppressVanilla || lighting is null)
+            return 0UL;
+        ulong h = 14695981039346656037UL;
+        Vector4 outMult = lighting.Outside.Multiplier;
+        h = (h ^ (uint)BitConverter.SingleToInt32Bits(outMult.X)) * 1099511628211UL;
+        h = (h ^ (uint)BitConverter.SingleToInt32Bits(outMult.Y)) * 1099511628211UL;
+        h = (h ^ (uint)BitConverter.SingleToInt32Bits(outMult.Z)) * 1099511628211UL;
+        for (int i = 0; i < lighting.Rooms.Count; i++)
+        {
+            Vector4 rm = lighting.Rooms[i].Multiplier;
+            h = (h ^ (uint)BitConverter.SingleToInt32Bits(rm.X)) * 1099511628211UL;
+            h = (h ^ (uint)BitConverter.SingleToInt32Bits(rm.Y)) * 1099511628211UL;
+            h = (h ^ (uint)BitConverter.SingleToInt32Bits(rm.Z)) * 1099511628211UL;
+        }
+        return h;
+    }
+
     private unsafe GPUTexture EncodeDepthSpriteColor(
         nint command,
         GPUTexture sceneDepth,
         SimsSDL.Core.SceneViewport viewport,
-        Vector2 canvas)
+        Vector2 canvas,
+        ReadOnlySpan<PluginPixelRect> scissors = default)
     {
-        GPUTexture depthCopy = DepthSpritePrepassDepthTexture(sceneDepth.Width, sceneDepth.Height);
-        nint copy = SDL_BeginGPUCopyPass(command);
-        if (copy == 0)
-            throw new SDLError("SDL_BeginGPUCopyPass");
-        try
-        {
-            var src = new SDL_GPUTextureLocation { texture = sceneDepth.Handle };
-            var dst = new SDL_GPUTextureLocation { texture = depthCopy.Handle };
-            SDL_CopyGPUTextureToTexture(copy, in src, in dst, (uint)sceneDepth.Width, (uint)sceneDepth.Height, 1, false);
-        }
-        finally
-        {
-            SDL_EndGPUCopyPass(copy);
-        }
-
+        bool createdLayer = _depthSpriteColorTexture is null
+            || _depthSpriteColorTexture.Width != sceneDepth.Width
+            || _depthSpriteColorTexture.Height != sceneDepth.Height;
         GPUTexture spriteLayer = DepthSpriteColorTexture(sceneDepth.Width, sceneDepth.Height);
-        var colorTarget = new SDL_GPUColorTargetInfo
+        bool hasScissors = !scissors.IsEmpty;
+
+        SimsSDL.Core.SceneLighting? activeLighting = Scene is { } curScene ? ActiveLighting(curScene) : null;
+        bool suppressRoom = SuppressVanillaLightingActive;
+        int orient = Scene?.CameraOrientation ?? 0;
+        var cacheKey = (
+            Scene?.House ?? 0,
+            _sceneRevision,
+            _worldShadowSpriteSeq,
+            orient,
+            ViewLevel,
+            RoofsVisible,
+            _surroundingsMargin,
+            AntiAliasedSprites,
+            IsZoomInterpolating,
+            suppressRoom,
+            ComputeRoomLightingHash(activeLighting, suppressRoom),
+            sceneDepth.Width,
+            sceneDepth.Height,
+            viewport.Origin,
+            viewport.Scale,
+            canvas);
+        if (!createdLayer && _depthSpriteColorCacheKey == cacheKey)
+            return spriteLayer;
+
+        _depthColorVerticesScratch.Clear();
+        _depthColorRunsScratch.Clear();
+        GPUBuffer? batchBuf = null;
+        nint colorSpriteSampler = GPU.Sampler;
+
+        if (Scene is { } scene && (_drawItems.Count > 0 || _surroundingsDecorations.Count > 0))
         {
-            texture = spriteLayer.Handle,
-            clear_color = new SDL_FColor { r = 0f, g = 0f, b = 0f, a = 0f },
-            load_op = SDL_GPU_LOADOP_CLEAR,
-            store_op = SDL_GPU_STOREOP_STORE,
-        };
-        var depthTarget = new SDL_GPUDepthStencilTargetInfo
-        {
-            texture = depthCopy.Handle,
-            load_op = SDL_GPU_LOADOP_LOAD,
-            store_op = SDL_GPU_STOREOP_STORE,
-            stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
-            stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
-        };
-
-        nint pass = SDL_BeginGPURenderPass(command, &colorTarget, 1, &depthTarget);
-        if (pass == 0)
-            throw new SDLError("SDL_BeginGPURenderPass");
-
-        try
-        {
-            if (Scene is not { } scene || (_drawItems.Count == 0 && _surroundingsDecorations.Count == 0))
-                return spriteLayer;
-
-            var scissor = new SDL_Rect { x = 0, y = 0, w = (int)canvas.X, h = (int)canvas.Y };
-            SDL_SetGPUScissor(pass, in scissor);
-
             float scale = viewport.Scale;
             Vector2 origin = viewport.Origin;
             LotZoom zoom = AssetZoomForScale(scale, EffectiveVisualZoom);
@@ -1000,12 +1506,25 @@ public sealed partial class LotRenderer
             nint artSampler = settledIntegerUi ? GPU.PixelSampler : GPU.Sampler;
             nint spriteSampler = AntiAliasedSprites ? GPU.Sampler : artSampler;
             bool spriteMinified = artTexelScale < 0.99f;
-            nint colorSpriteSampler = AntiAliasedSprites && spriteMinified ? GPU.AnisoSampler : spriteSampler;
+            colorSpriteSampler = AntiAliasedSprites && spriteMinified ? GPU.AnisoSampler : spriteSampler;
             SimsSDL.Core.SceneLighting? lighting = ActiveLighting(scene);
             float coreAlphaCutoff = scale < 0.14f ? 0.45f : 0.985f;
-            nint currentPipeline = 0;
-            (nint T0, nint T1)? lastBound = null;
-            SDL_GPUTextureSamplerBinding* bindings = stackalloc SDL_GPUTextureSamplerBinding[2];
+            float coreModeFlag = AntiAliasedSprites ? 1f : 0f;
+            float fringeModeFlag = AntiAliasedSprites ? 2f : -1f;
+
+            nint curT0 = 0;
+            nint curT1 = 0;
+            uint runStart = 0;
+            uint runCount = 0;
+
+            void FlushDepthColorRun()
+            {
+                if (runCount > 0)
+                {
+                    _depthColorRunsScratch.Add((curT0, curT1, runStart, runCount));
+                    runCount = 0;
+                }
+            }
 
             (int Level, int Layer) ItemGroup(SceneDrawItem item) => item.Kind switch
             {
@@ -1017,9 +1536,11 @@ public sealed partial class LotRenderer
                     : (1, 1),
             };
 
-            void DrawSingleDepthSprite(LotScene.Sprite sprite, nint pipeline, SpritePassMode passMode)
+            void CollectSingleDepthSprite(LotScene.Sprite sprite, SpritePassMode passMode, ReadOnlySpan<PluginPixelRect> activeScissors)
             {
-                if (sprite.Wall is not null || (zoom == LotZoom.Far && sprite.HideAtFarZoom == true))
+                if (sprite.Wall is not null ||
+                    (zoom == LotZoom.Far && sprite.HideAtFarZoom == true) ||
+                    (scene.RoofsVisible == true && sprite.Junction is { Down: false, Roofed: true }))
                     return;
 
                 int texture = sprite.Texture;
@@ -1035,52 +1556,62 @@ public sealed partial class LotRenderer
                 if (depthTexture is not int dt || (uint)texture >= (uint)_sceneTextures.Count || (uint)dt >= (uint)_sceneTextures.Count)
                     return;
 
-                if (origin.X + (rect.X + rect.Z) * scale < 0f ||
-                    origin.Y + (rect.Y + rect.W) * scale < 0f ||
-                    origin.X + rect.X * scale >= canvas.X ||
-                    origin.Y + rect.Y * scale >= canvas.Y)
-                {
+                float sx0 = origin.X + rect.X * scale;
+                float sy0 = origin.Y + rect.Y * scale;
+                float sw = rect.Z * scale;
+                float sh = rect.W * scale;
+                float sx1 = sx0 + sw;
+                float sy1 = sy0 + sh;
+                if (sx1 < 0f || sy1 < 0f || sx0 >= canvas.X || sy0 >= canvas.Y)
                     return;
-                }
 
-                if (currentPipeline != pipeline)
+                if (hasScissors)
                 {
-                    SDL_BindGPUGraphicsPipeline(pass, pipeline);
-                    currentPipeline = pipeline;
-                    lastBound = null;
+                    bool anyOverlap = false;
+                    for (int sIdx = 0; sIdx < activeScissors.Length; sIdx++)
+                    {
+                        var sc = activeScissors[sIdx];
+                        if (sx1 > sc.X && sy1 > sc.Y && sx0 < sc.X + sc.Width && sy0 < sc.Y + sc.Height)
+                        {
+                            anyOverlap = true;
+                            break;
+                        }
+                    }
+                    if (!anyOverlap)
+                        return;
                 }
 
                 nint t0 = _sceneTextures[texture].Handle;
                 nint t1 = _sceneTextures[dt].Handle;
                 if (t0 == 0 || t1 == 0)
                     return;
-                if (lastBound != (t0, t1))
-                {
-                    bindings[0] = new SDL_GPUTextureSamplerBinding { texture = t0, sampler = colorSpriteSampler };
-                    bindings[1] = new SDL_GPUTextureSamplerBinding { texture = t1, sampler = GPU.PixelSampler };
-                    SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
-                    lastBound = (t0, t1);
-                }
 
-                float depthNear = sprite.DepthNear ?? 0f;
-                float depthFar = sprite.DepthFar ?? 0f;
-                var quad = new Quad(
-                    new Vector4(origin.X + rect.X * scale, origin.Y + rect.Y * scale, rect.Z * scale, rect.W * scale),
-                    canvas,
-                    sprite.Flip)
+                uint instIdx = (uint)_depthColorVerticesScratch.Count;
+                _depthColorVerticesScratch.Add(new SpriteBatchVertex(
+                    new Vector4(sx0, sy0, sw, sh),
+                    new Vector4(sprite.DepthNear ?? 0f, sprite.DepthFar ?? 0f, 0f, 0f),
+                    EffectiveRoomTint(lighting, sprite.Room),
+                    sprite.Flip ? 1f : 0f,
+                    -1f,
+                    passMode == SpritePassMode.EdgeFringe ? 0.985f : coreAlphaCutoff,
+                    passMode == SpritePassMode.EdgeFringe ? fringeModeFlag : coreModeFlag));
+
+                if (runCount > 0 && curT0 == t0 && curT1 == t1)
                 {
-                    DepthInterval = passMode == SpritePassMode.EdgeFringe
-                        ? new Vector4(depthNear, depthFar, 0.985f, AntiAliasedSprites ? 2f : -1f)
-                        : new Vector4(depthNear, depthFar, coreAlphaCutoff, AntiAliasedSprites ? 1f : 0f),
-                    Tint = EffectiveRoomTint(lighting, sprite.Room),
-                };
-                SDL_PushGPUVertexUniformData(command, 0, (nint)(&quad), (uint)sizeof(Quad));
-                SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
+                    runCount++;
+                }
+                else
+                {
+                    FlushDepthColorRun();
+                    curT0 = t0;
+                    curT1 = t1;
+                    runStart = instIdx;
+                    runCount = 1;
+                }
             }
 
-            void DrawDepthSpritePass(int sliceStart, int sliceEnd, SpritePassMode passMode, bool interleaveSurroundings)
+            void CollectDepthSpritePass(int sliceStart, int sliceEnd, SpritePassMode passMode, bool interleaveSurroundings, ReadOnlySpan<PluginPixelRect> activeScissors)
             {
-                nint pipeline = passMode == SpritePassMode.EdgeFringe ? GPU.SpriteDepthEdgePipeline : GPU.SpriteDepthPipeline;
                 int surCursor = 0;
                 for (int i = sliceStart; i < sliceEnd; i++)
                 {
@@ -1091,17 +1622,17 @@ public sealed partial class LotRenderer
                             ? (scene.Sprites[item.Index].Depth ?? item.Index)
                             : (scene.Meshes is { } itemMeshes && (uint)item.Index < (uint)itemMeshes.Count ? itemMeshes[item.Index].Depth : 0f);
                         while (surCursor < _surroundingsDecorations.Count && (_surroundingsDecorations[surCursor].Depth ?? 0f) <= curDepth)
-                            DrawSingleDepthSprite(_surroundingsDecorations[surCursor++], pipeline, passMode);
+                            CollectSingleDepthSprite(_surroundingsDecorations[surCursor++], passMode, activeScissors);
                     }
                     if (item.Kind != SceneDrawItem.ItemKind.Sprite || (uint)item.Index >= (uint)scene.Sprites.Count)
                         continue;
 
-                    DrawSingleDepthSprite(scene.Sprites[item.Index], pipeline, passMode);
+                    CollectSingleDepthSprite(scene.Sprites[item.Index], passMode, activeScissors);
                 }
                 if (interleaveSurroundings)
                 {
                     while (surCursor < _surroundingsDecorations.Count)
-                        DrawSingleDepthSprite(_surroundingsDecorations[surCursor++], pipeline, passMode);
+                        CollectSingleDepthSprite(_surroundingsDecorations[surCursor++], passMode, activeScissors);
                 }
             }
 
@@ -1123,19 +1654,131 @@ public sealed partial class LotRenderer
                 if (interleaveHere)
                     drewSurroundings = true;
 
-                DrawDepthSpritePass(sliceStart, sliceEnd, SpritePassMode.OpaqueCore, interleaveHere);
+                CollectDepthSpritePass(sliceStart, sliceEnd, SpritePassMode.OpaqueCore, interleaveHere, scissors);
                 if (scale >= 0.14f)
-                    DrawDepthSpritePass(sliceStart, sliceEnd, SpritePassMode.EdgeFringe, interleaveHere);
+                    CollectDepthSpritePass(sliceStart, sliceEnd, SpritePassMode.EdgeFringe, interleaveHere, scissors);
                 sliceStart = sliceEnd;
             }
             if (!drewSurroundings)
             {
                 for (int d = 0; d < _surroundingsDecorations.Count; d++)
-                    DrawSingleDepthSprite(_surroundingsDecorations[d], GPU.SpriteDepthPipeline, SpritePassMode.OpaqueCore);
+                    CollectSingleDepthSprite(_surroundingsDecorations[d], SpritePassMode.OpaqueCore, scissors);
                 if (scale >= 0.14f)
                 {
                     for (int d = 0; d < _surroundingsDecorations.Count; d++)
-                        DrawSingleDepthSprite(_surroundingsDecorations[d], GPU.SpriteDepthEdgePipeline, SpritePassMode.EdgeFringe);
+                        CollectSingleDepthSprite(_surroundingsDecorations[d], SpritePassMode.EdgeFringe, scissors);
+                }
+            }
+            FlushDepthColorRun();
+
+            if (_depthColorVerticesScratch.Count > 0)
+            {
+                int slot = _depthColorRingSlot;
+                _depthColorRingSlot = (slot + 1) & 3;
+                batchBuf = _depthColorBatchRing[slot];
+                int needed = _depthColorVerticesScratch.Count;
+                if (batchBuf is null || batchBuf.Count < needed)
+                {
+                    Retire(batchBuf);
+                    int cap = Math.Max(256, (int)BitOperations.RoundUpToPowerOf2((uint)needed));
+                    batchBuf = GPU.MakeStorageBufferCapacity<SpriteBatchVertex>(cap);
+                    _depthColorBatchRing[slot] = batchBuf;
+                }
+                GPU.BatchingUploads(command, () =>
+                {
+                    GPU.UploadIntoBuffer<SpriteBatchVertex>(batchBuf, CollectionsMarshal.AsSpan(_depthColorVerticesScratch));
+                });
+            }
+        }
+
+        bool needDraws = batchBuf is not null && _depthColorRunsScratch.Count > 0;
+        if (!needDraws && !createdLayer && _depthSpriteColorIsBlank)
+        {
+            if (!hasScissors)
+                _depthSpriteColorCacheKey = cacheKey;
+            return spriteLayer;
+        }
+
+        var colorTarget = new SDL_GPUColorTargetInfo
+        {
+            texture = spriteLayer.Handle,
+            clear_color = new SDL_FColor { r = 0f, g = 0f, b = 0f, a = 0f },
+            load_op = SDL_GPU_LOADOP_CLEAR,
+            store_op = SDL_GPU_STOREOP_STORE,
+        };
+        var depthTarget = new SDL_GPUDepthStencilTargetInfo
+        {
+            texture = sceneDepth.Handle,
+            load_op = needDraws ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE,
+            store_op = SDL_GPU_STOREOP_DONT_CARE,
+            stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
+            stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
+        };
+
+        nint pass = SDL_BeginGPURenderPass(command, &colorTarget, 1, &depthTarget);
+        if (pass == 0)
+            throw new SDLError("SDL_BeginGPURenderPass");
+
+        try
+        {
+            if (needDraws)
+            {
+                Span<SDL_Rect> activeScissors = stackalloc SDL_Rect[hasScissors ? Math.Min(scissors.Length, 8) : 1];
+                int scCount = 0;
+                if (hasScissors)
+                {
+                    int maxW = Math.Min((int)canvas.X, spriteLayer.Width);
+                    int maxH = Math.Min((int)canvas.Y, spriteLayer.Height);
+                    for (int s = 0; s < scissors.Length && scCount < activeScissors.Length; s++)
+                    {
+                        int x0 = Math.Clamp(scissors[s].X, 0, maxW);
+                        int y0 = Math.Clamp(scissors[s].Y, 0, maxH);
+                        int x1 = Math.Clamp(scissors[s].X + scissors[s].Width, x0, maxW);
+                        int y1 = Math.Clamp(scissors[s].Y + scissors[s].Height, y0, maxH);
+                        if (x1 > x0 && y1 > y0)
+                            activeScissors[scCount++] = new SDL_Rect { x = x0, y = y0, w = x1 - x0, h = y1 - y0 };
+                    }
+                }
+                else
+                {
+                    activeScissors[0] = new SDL_Rect { x = 0, y = 0, w = (int)canvas.X, h = (int)canvas.Y };
+                    scCount = 1;
+                }
+
+                if (scCount > 0)
+                {
+                    if (scCount == 1)
+                        SDL_SetGPUScissor(pass, in activeScissors[0]);
+                    SDL_BindGPUGraphicsPipeline(pass, GPU.Pipeline(GPUContext.Program.SpriteDepthBatch, GPUContext.DepthMode.MeshEdge));
+                    nint bufHandle = batchBuf!.Handle;
+                    SDL_BindGPUVertexStorageBuffers(pass, 0, &bufHandle, 1);
+
+                    SDL_GPUTextureSamplerBinding* bindings = stackalloc SDL_GPUTextureSamplerBinding[2];
+                    for (int r = 0; r < _depthColorRunsScratch.Count; r++)
+                    {
+                        var run = _depthColorRunsScratch[r];
+                        bindings[0] = new SDL_GPUTextureSamplerBinding { texture = run.T0, sampler = colorSpriteSampler };
+                        bindings[1] = new SDL_GPUTextureSamplerBinding { texture = run.T1, sampler = GPU.PixelSampler };
+                        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+
+                        var quad = new Quad(Vector4.Zero, canvas)
+                        {
+                            DepthInterval = new Vector4(BitConverter.UInt32BitsToSingle(run.FirstInstance), 0f, 0f, 0f),
+                        };
+                        SDL_PushGPUVertexUniformData(command, 0, (nint)(&quad), (uint)sizeof(Quad));
+                        if (scCount == 1)
+                        {
+                            SDL_DrawGPUPrimitives(pass, 6u * run.InstanceCount, 1, 0, 0);
+                        }
+                        else
+                        {
+                            for (int s = 0; s < scCount; s++)
+                            {
+                                SDL_SetGPUScissor(pass, in activeScissors[s]);
+                                SDL_DrawGPUPrimitives(pass, 6u * run.InstanceCount, 1, 0, 0);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1144,25 +1787,151 @@ public sealed partial class LotRenderer
             SDL_EndGPURenderPass(pass);
         }
 
+        _depthSpriteColorIsBlank = !needDraws;
+        _depthSpriteColorCacheKey = hasScissors ? default : cacheKey;
         return spriteLayer;
     }
 
     private unsafe void EncodeDepthSpriteStamp(
         nint command,
-        GPUTexture colorTargetTex,
         GPUTexture targetDepth,
         SimsSDL.Core.SceneViewport viewport,
         Vector2 canvas,
-        float alphaCutoff)
+        float alphaCutoff,
+        ReadOnlySpan<PluginPixelRect> scissors = default)
     {
         if (Scene is not { } scene || (_drawItems.Count == 0 && _surroundingsDecorations.Count == 0))
             return;
 
+        float scale = viewport.Scale;
+        Vector2 origin = viewport.Origin;
+        LotZoom zoom = AssetZoomForScale(scale, EffectiveVisualZoom);
+        float artTexelScale = scale / zoom.Factor();
+        bool settledIntegerUi = MathF.Abs(artTexelScale - MathF.Round(artTexelScale, MidpointRounding.AwayFromZero)) <= 1e-4f
+            && !IsZoomInterpolating;
+        nint artSampler = settledIntegerUi ? GPU.PixelSampler : GPU.Sampler;
+        nint spriteSampler = AntiAliasedSprites ? GPU.Sampler : artSampler;
+        bool spriteMinified = artTexelScale < 0.99f;
+        nint colorSpriteSampler = AntiAliasedSprites && spriteMinified ? GPU.AnisoSampler : spriteSampler;
+        float modeFlag = AntiAliasedSprites ? 1f : 0f;
+        bool hasScissors = !scissors.IsEmpty;
+
+        _depthStampEntriesScratch.Clear();
+        var entries = _depthStampEntriesScratch;
+
+        for (int passList = 0; passList < 2; passList++)
+        {
+            int count = passList == 0 ? _drawItems.Count : _surroundingsDecorations.Count;
+            for (int i = 0; i < count; i++)
+            {
+                LotScene.Sprite sprite;
+                if (passList == 0)
+                {
+                    SceneDrawItem item = _drawItems[i];
+                    if (item.Kind != SceneDrawItem.ItemKind.Sprite || (uint)item.Index >= (uint)scene.Sprites.Count)
+                        continue;
+                    sprite = scene.Sprites[item.Index];
+                }
+                else
+                {
+                    sprite = _surroundingsDecorations[i];
+                }
+
+                if (sprite.Wall is not null || sprite.HideAtFarZoom == true)
+                    continue;
+
+                int texture = sprite.Texture;
+                int? depthTexture = sprite.DepthTexture;
+                var rect = new Vector4(sprite.X, sprite.Y, sprite.Width, sprite.Height);
+                if (sprite.Image(zoom) is { } image)
+                {
+                    texture = image.Texture;
+                    depthTexture = image.DepthTexture;
+                    rect = new Vector4(sprite.X + image.X, sprite.Y + image.Y, image.Width, image.Height);
+                }
+
+                if (depthTexture is not int dt || (uint)texture >= (uint)_sceneTextures.Count || (uint)dt >= (uint)_sceneTextures.Count)
+                    continue;
+
+                float sx0 = origin.X + rect.X * scale;
+                float sy0 = origin.Y + rect.Y * scale;
+                float sw = rect.Z * scale;
+                float sh = rect.W * scale;
+                float sx1 = sx0 + sw;
+                float sy1 = sy0 + sh;
+                if (sx1 < 0f || sy1 < 0f || sx0 >= canvas.X || sy0 >= canvas.Y)
+                    continue;
+
+                if (hasScissors)
+                {
+                    bool anyOverlap = false;
+                    for (int s = 0; s < scissors.Length; s++)
+                    {
+                        var sc = scissors[s];
+                        if (sx1 > sc.X && sy1 > sc.Y && sx0 < sc.X + sc.Width && sy0 < sc.Y + sc.Height)
+                        {
+                            anyOverlap = true;
+                            break;
+                        }
+                    }
+                    if (!anyOverlap)
+                        continue;
+                }
+
+                nint t0 = _sceneTextures[texture].Handle;
+                nint t1 = _sceneTextures[dt].Handle;
+                if (t0 == 0 || t1 == 0)
+                    continue;
+
+                var vert = new SpriteBatchVertex(
+                    new Vector4(sx0, sy0, sw, sh),
+                    new Vector4(sprite.DepthNear ?? 0f, sprite.DepthFar ?? 0f, 0f, 0f),
+                    Vector4.One,
+                    sprite.Flip ? 1f : 0f,
+                    -1f,
+                    alphaCutoff,
+                    modeFlag);
+                entries.Add((t0, t1, vert));
+            }
+        }
+
+        if (entries.Count == 0)
+            return;
+
+        CollectionsMarshal.AsSpan(entries).Sort(static (a, b) =>
+        {
+            int cmp = a.T0.CompareTo(b.T0);
+            return cmp != 0 ? cmp : a.T1.CompareTo(b.T1);
+        });
+
+        _depthStampVerticesScratch.Clear();
+        if (_depthStampVerticesScratch.Capacity < entries.Count)
+            _depthStampVerticesScratch.Capacity = entries.Count;
+        for (int i = 0; i < entries.Count; i++)
+            _depthStampVerticesScratch.Add(entries[i].Vertex);
+
+        int slot = _depthStampRingSlot;
+        _depthStampRingSlot = (slot + 1) & 3;
+        GPUBuffer? batchBuf = _depthStampBatchRing[slot];
+        if (batchBuf is null || batchBuf.Count < entries.Count)
+        {
+            Retire(batchBuf);
+            int cap = Math.Max(256, (int)BitOperations.RoundUpToPowerOf2((uint)entries.Count));
+            batchBuf = GPU.MakeStorageBufferCapacity<SpriteBatchVertex>(cap);
+            _depthStampBatchRing[slot] = batchBuf;
+        }
+
+        GPU.BatchingUploads(command, () =>
+        {
+            GPU.UploadIntoBuffer<SpriteBatchVertex>(batchBuf, CollectionsMarshal.AsSpan(_depthStampVerticesScratch));
+        });
+
+        GPUTexture scratchColor = SurfaceTexture(targetDepth.Width, targetDepth.Height);
         var colorTarget = new SDL_GPUColorTargetInfo
         {
-            texture = colorTargetTex.Handle,
-            load_op = SDL_GPU_LOADOP_LOAD,
-            store_op = SDL_GPU_STOREOP_STORE,
+            texture = scratchColor.Handle,
+            load_op = SDL_GPU_LOADOP_DONT_CARE,
+            store_op = SDL_GPU_STOREOP_DONT_CARE,
         };
         var depthTarget = new SDL_GPUDepthStencilTargetInfo
         {
@@ -1179,83 +1948,71 @@ public sealed partial class LotRenderer
 
         try
         {
-            var scissor = new SDL_Rect { x = 0, y = 0, w = (int)canvas.X, h = (int)canvas.Y };
-            SDL_SetGPUScissor(pass, in scissor);
-            SDL_BindGPUGraphicsPipeline(pass, GPU.Pipeline(GPUContext.Program.SpriteDepth, GPUContext.DepthMode.MeshDepthPrepass));
+            SDL_BindGPUGraphicsPipeline(pass, GPU.Pipeline(GPUContext.Program.SpriteDepthBatch, GPUContext.DepthMode.MeshDepthPrepass));
+            nint bufHandle = batchBuf.Handle;
+            SDL_BindGPUVertexStorageBuffers(pass, 0, &bufHandle, 1);
 
-            float scale = viewport.Scale;
-            Vector2 origin = viewport.Origin;
-            LotZoom zoom = AssetZoomForScale(scale, EffectiveVisualZoom);
-            float artTexelScale = scale / zoom.Factor();
-            bool settledIntegerUi = MathF.Abs(artTexelScale - MathF.Round(artTexelScale, MidpointRounding.AwayFromZero)) <= 1e-4f
-                && !IsZoomInterpolating;
-            nint artSampler = settledIntegerUi ? GPU.PixelSampler : GPU.Sampler;
-            nint spriteSampler = AntiAliasedSprites ? GPU.Sampler : artSampler;
-            bool spriteMinified = artTexelScale < 0.99f;
-            nint colorSpriteSampler = AntiAliasedSprites && spriteMinified ? GPU.AnisoSampler : spriteSampler;
-            float modeFlag = AntiAliasedSprites ? 1f : 0f;
-            (nint T0, nint T1)? lastBound = null;
             SDL_GPUTextureSamplerBinding* bindings = stackalloc SDL_GPUTextureSamplerBinding[2];
-
-            void StampSingleDepthSprite(LotScene.Sprite sprite)
+            Span<SDL_Rect> activeScissors = stackalloc SDL_Rect[hasScissors ? Math.Min(scissors.Length, 8) : 1];
+            int scCount = 0;
+            if (hasScissors)
             {
-                if (sprite.Wall is not null || sprite.HideAtFarZoom == true)
-                    return;
-
-                int texture = sprite.Texture;
-                int? depthTexture = sprite.DepthTexture;
-                var rect = new Vector4(sprite.X, sprite.Y, sprite.Width, sprite.Height);
-                if (sprite.Image(zoom) is { } image)
+                int maxW = Math.Min((int)canvas.X, targetDepth.Width);
+                int maxH = Math.Min((int)canvas.Y, targetDepth.Height);
+                for (int s = 0; s < scissors.Length && scCount < activeScissors.Length; s++)
                 {
-                    texture = image.Texture;
-                    depthTexture = image.DepthTexture;
-                    rect = new Vector4(sprite.X + image.X, sprite.Y + image.Y, image.Width, image.Height);
+                    int x0 = Math.Clamp(scissors[s].X, 0, maxW);
+                    int y0 = Math.Clamp(scissors[s].Y, 0, maxH);
+                    int x1 = Math.Clamp(scissors[s].X + scissors[s].Width, x0, maxW);
+                    int y1 = Math.Clamp(scissors[s].Y + scissors[s].Height, y0, maxH);
+                    if (x1 > x0 && y1 > y0)
+                        activeScissors[scCount++] = new SDL_Rect { x = x0, y = y0, w = x1 - x0, h = y1 - y0 };
                 }
-
-                if (depthTexture is not int dt || (uint)texture >= (uint)_sceneTextures.Count || (uint)dt >= (uint)_sceneTextures.Count)
+                if (scCount == 0)
                     return;
+                if (scCount == 1)
+                    SDL_SetGPUScissor(pass, in activeScissors[0]);
+            }
+            else
+            {
+                activeScissors[0] = new SDL_Rect { x = 0, y = 0, w = (int)canvas.X, h = (int)canvas.Y };
+                scCount = 1;
+                SDL_SetGPUScissor(pass, in activeScissors[0]);
+            }
 
-                if (origin.X + (rect.X + rect.Z) * scale < 0f ||
-                    origin.Y + (rect.Y + rect.W) * scale < 0f ||
-                    origin.X + rect.X * scale >= canvas.X ||
-                    origin.Y + rect.Y * scale >= canvas.Y)
-                {
-                    return;
-                }
+            int runStart = 0;
+            while (runStart < entries.Count)
+            {
+                var (t0, t1, _) = entries[runStart];
+                int runEnd = runStart + 1;
+                while (runEnd < entries.Count && entries[runEnd].T0 == t0 && entries[runEnd].T1 == t1)
+                    runEnd++;
 
-                nint t0 = _sceneTextures[texture].Handle;
-                nint t1 = _sceneTextures[dt].Handle;
-                if (t0 == 0 || t1 == 0)
-                    return;
-                if (lastBound != (t0, t1))
-                {
-                    bindings[0] = new SDL_GPUTextureSamplerBinding { texture = t0, sampler = colorSpriteSampler };
-                    bindings[1] = new SDL_GPUTextureSamplerBinding { texture = t1, sampler = GPU.PixelSampler };
-                    SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
-                    lastBound = (t0, t1);
-                }
+                bindings[0] = new SDL_GPUTextureSamplerBinding { texture = t0, sampler = colorSpriteSampler };
+                bindings[1] = new SDL_GPUTextureSamplerBinding { texture = t1, sampler = GPU.PixelSampler };
+                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
 
-                var quad = new Quad(
-                    new Vector4(origin.X + rect.X * scale, origin.Y + rect.Y * scale, rect.Z * scale, rect.W * scale),
-                    canvas,
-                    sprite.Flip)
+                var quad = new Quad(Vector4.Zero, canvas)
                 {
-                    DepthInterval = new Vector4(sprite.DepthNear ?? 0f, sprite.DepthFar ?? 0f, alphaCutoff, modeFlag),
-                    Tint = Vector4.One,
+                    DepthInterval = new Vector4(BitConverter.UInt32BitsToSingle((uint)runStart), 0f, 0f, 0f),
                 };
                 SDL_PushGPUVertexUniformData(command, 0, (nint)(&quad), (uint)sizeof(Quad));
-                SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
-            }
 
-            for (int i = 0; i < _drawItems.Count; i++)
-            {
-                SceneDrawItem item = _drawItems[i];
-                if (item.Kind == SceneDrawItem.ItemKind.Sprite && (uint)item.Index < (uint)scene.Sprites.Count)
-                    StampSingleDepthSprite(scene.Sprites[item.Index]);
+                uint vertCount = (uint)((runEnd - runStart) * 6);
+                if (scCount == 1)
+                {
+                    SDL_DrawGPUPrimitives(pass, vertCount, 1, 0, 0);
+                }
+                else
+                {
+                    for (int s = 0; s < scCount; s++)
+                    {
+                        SDL_SetGPUScissor(pass, in activeScissors[s]);
+                        SDL_DrawGPUPrimitives(pass, vertCount, 1, 0, 0);
+                    }
+                }
+                runStart = runEnd;
             }
-
-            for (int d = 0; d < _surroundingsDecorations.Count; d++)
-                StampSingleDepthSprite(_surroundingsDecorations[d]);
         }
         finally
         {
@@ -1283,6 +2040,7 @@ public sealed partial class LotRenderer
         private GPUTexture? _worldBackDepth;
         private GPUTexture? _simMask;
         private GPUTexture? _depthSpriteColor;
+        private GPUTexture? _sceneryDepth;
 
         public string ActivePackId { get; set; } = string.Empty;
         public PluginRenderStage Stage { get; set; }
@@ -1338,9 +2096,18 @@ public sealed partial class LotRenderer
                 SceneBufferKind.EmptyTransparent => renderer.EmptyTransparent(),
                 SceneBufferKind.EmptyFloat16 => renderer.EmptyLift(),
                 SceneBufferKind.EmptyIndoorMask => renderer.EmptyIndoorMask(),
+                SceneBufferKind.WorldSceneryShadowDepth => _sceneryDepth ??= renderer.EnsureSceneryShadowMap(command, viewport, canvas),
+                SceneBufferKind.SurroundingsSurfaceMask => renderer._surroundingsSurfaceMask ?? renderer.EmptyIndoorMask(),
                 _ => throw new ArgumentOutOfRangeException(nameof(kind)),
             };
             return Register(tex);
+        }
+
+        public PluginTextureHandle AcquireDepthSpriteColor(ReadOnlySpan<PluginPixelRect> scissors = default)
+        {
+            if (scissors.IsEmpty)
+                return Register(_depthSpriteColor ??= renderer.EncodeDepthSpriteColor(command, sceneDepth, viewport, canvas));
+            return Register(_depthSpriteColor ??= renderer.EncodeDepthSpriteColor(command, sceneDepth, viewport, canvas, scissors));
         }
 
         private GPUTexture BuildGroundDepth()
@@ -1428,21 +2195,85 @@ public sealed partial class LotRenderer
         public bool TryGetSharedTexture(string globalKey, out PluginTextureHandle texture) =>
             _shared.TryGetValue(globalKey, out texture);
 
-        public void CopyTexture(PluginTextureHandle source, PluginTextureHandle destination)
+        public void CopyTexture(PluginTextureHandle source, PluginTextureHandle destination, ReadOnlySpan<PluginPixelRect> regions = default)
         {
             GPUTexture src = Resolve(source);
             GPUTexture dst = Resolve(destination);
             if (src.Width != dst.Width || src.Height != dst.Height || src.Format != dst.Format)
                 throw new ArgumentException("CopyTexture requires matching dimensions and texture format");
 
+            // D3D12 forbids non-null pSrcBox on depth-stencil CopyTextureRegion.
+            bool fullCopy = regions.IsEmpty || (src.Format == GPUContext.DepthFormat && renderer.GPU.UsesDxilShaders);
+            nint copy = 0;
+            try
+            {
+                if (fullCopy)
+                {
+                    copy = SDL_BeginGPUCopyPass(command);
+                    if (copy == 0)
+                        throw new SDLError("SDL_BeginGPUCopyPass");
+                    var from = new SDL_GPUTextureLocation { texture = src.Handle };
+                    var to = new SDL_GPUTextureLocation { texture = dst.Handle };
+                    SDL_CopyGPUTextureToTexture(copy, in from, in to, (uint)src.Width, (uint)src.Height, 1, false);
+                }
+                else
+                {
+                    for (int i = 0; i < regions.Length; i++)
+                    {
+                        int x0 = Math.Clamp(regions[i].X, 0, src.Width);
+                        int y0 = Math.Clamp(regions[i].Y, 0, src.Height);
+                        int x1 = Math.Clamp(regions[i].X + regions[i].Width, x0, src.Width);
+                        int y1 = Math.Clamp(regions[i].Y + regions[i].Height, y0, src.Height);
+                        if (x1 <= x0 || y1 <= y0)
+                            continue;
+                        if (copy == 0)
+                        {
+                            copy = SDL_BeginGPUCopyPass(command);
+                            if (copy == 0)
+                                throw new SDLError("SDL_BeginGPUCopyPass");
+                        }
+                        var from = new SDL_GPUTextureLocation { texture = src.Handle, x = (uint)x0, y = (uint)y0 };
+                        var to = new SDL_GPUTextureLocation { texture = dst.Handle, x = (uint)x0, y = (uint)y0 };
+                        SDL_CopyGPUTextureToTexture(copy, in from, in to, (uint)(x1 - x0), (uint)(y1 - y0), 1, false);
+                    }
+                }
+            }
+            finally
+            {
+                if (copy != 0)
+                    SDL_EndGPUCopyPass(copy);
+            }
+        }
+
+        public void CopyTextureShifted(PluginTextureHandle source, PluginTextureHandle destination, int deltaX, int deltaY)
+        {
+            GPUTexture src = Resolve(source);
+            GPUTexture dst = Resolve(destination);
+            if (src.Handle == dst.Handle)
+                throw new ArgumentException("CopyTextureShifted requires distinct source and destination textures", nameof(destination));
+            if (src.Width != dst.Width || src.Height != dst.Height || src.Format != dst.Format)
+                throw new ArgumentException("CopyTextureShifted requires matching dimensions and texture format");
+            if (src.Format == GPUContext.DepthFormat)
+                throw new ArgumentException("CopyTextureShifted does not support depth textures", nameof(source));
+
+            int copyW = src.Width - Math.Abs(deltaX);
+            int copyH = src.Height - Math.Abs(deltaY);
+            if (copyW <= 0 || copyH <= 0)
+                return;
+
+            int srcX = Math.Max(0, -deltaX);
+            int dstX = Math.Max(0, deltaX);
+            int srcY = Math.Max(0, -deltaY);
+            int dstY = Math.Max(0, deltaY);
+
             nint copy = SDL_BeginGPUCopyPass(command);
             if (copy == 0)
                 throw new SDLError("SDL_BeginGPUCopyPass");
             try
             {
-                var from = new SDL_GPUTextureLocation { texture = src.Handle };
-                var to = new SDL_GPUTextureLocation { texture = dst.Handle };
-                SDL_CopyGPUTextureToTexture(copy, in from, in to, (uint)src.Width, (uint)src.Height, 1, false);
+                var from = new SDL_GPUTextureLocation { texture = src.Handle, x = (uint)srcX, y = (uint)srcY };
+                var to = new SDL_GPUTextureLocation { texture = dst.Handle, x = (uint)dstX, y = (uint)dstY };
+                SDL_CopyGPUTextureToTexture(copy, in from, in to, (uint)copyW, (uint)copyH, 1, false);
             }
             finally
             {
@@ -1450,12 +2281,12 @@ public sealed partial class LotRenderer
             }
         }
 
-        public void StampDepthSprites(PluginTextureHandle depthTarget, float alphaCutoff)
+        public void StampDepthSprites(PluginTextureHandle depthTarget, float alphaCutoff, ReadOnlySpan<PluginPixelRect> scissors = default)
         {
             GPUTexture depth = Resolve(depthTarget);
             if (depth.Format != GPUContext.DepthFormat)
                 throw new ArgumentException("StampDepthSprites requires a Depth32Float target", nameof(depthTarget));
-            renderer.EncodeDepthSpriteStamp(command, sceneColor, depth, viewport, canvas, alphaCutoff);
+            renderer.EncodeDepthSpriteStamp(command, depth, viewport, canvas, alphaCutoff, scissors);
         }
 
         public unsafe void DrawFullscreenPass(
@@ -1466,7 +2297,8 @@ public sealed partial class LotRenderer
             ReadOnlySpan<PluginTextureHandle> sampledTextures,
             ReadOnlySpan<byte> uniformBytes,
             PluginTextureHandle? secondaryTarget = null,
-            uint linearSamplerMask = 0)
+            uint linearSamplerMask = 0,
+            ReadOnlySpan<PluginPixelRect> scissors = default)
         {
             if (renderer.ClientPlugins?.ResolveShaderBasePath(ActivePackId, fragmentShaderResource) is not { } shaderBase
                 || !renderer.GPU.SupportsShaderAsset(shaderBase))
@@ -1479,13 +2311,35 @@ public sealed partial class LotRenderer
             if (sampledTextures.Length > 16)
                 throw new ArgumentException("At most 16 sampled textures are supported per pass", nameof(sampledTextures));
 
+            bool hasScissors = !scissors.IsEmpty;
+            Span<SDL_Rect> clampedScissors = stackalloc SDL_Rect[hasScissors ? Math.Min(scissors.Length, 8) : 1];
+            int scCount = 0;
+            if (hasScissors)
+            {
+                for (int i = 0; i < scissors.Length && scCount < clampedScissors.Length; i++)
+                {
+                    int x0 = Math.Clamp(scissors[i].X, 0, targetTex.Width);
+                    int y0 = Math.Clamp(scissors[i].Y, 0, targetTex.Height);
+                    int x1 = Math.Clamp(scissors[i].X + scissors[i].Width, x0, targetTex.Width);
+                    int y1 = Math.Clamp(scissors[i].Y + scissors[i].Height, y0, targetTex.Height);
+                    if (x1 > x0 && y1 > y0)
+                        clampedScissors[scCount++] = new SDL_Rect { x = x0, y = y0, w = x1 - x0, h = y1 - y0 };
+                }
+                if (scCount == 0)
+                    return;
+            }
+            else
+            {
+                clampedScissors[0] = new SDL_Rect { x = 0, y = 0, w = targetTex.Width, h = targetTex.Height };
+                scCount = 1;
+            }
+
             nint pipeline = renderer.GPU.FullscreenPluginPipeline(
                 shaderBase,
                 targetTex.Format,
                 blendMode,
                 secondTex?.Format ?? 0);
 
-            var passScissor = new SDL_Rect { x = 0, y = 0, w = targetTex.Width, h = targetTex.Height };
             SDL_GPUColorTargetInfo* colorTargets = stackalloc SDL_GPUColorTargetInfo[secondTex is not null ? 2 : 1];
             colorTargets[0] = new SDL_GPUColorTargetInfo
             {
@@ -1499,7 +2353,7 @@ public sealed partial class LotRenderer
                 colorTargets[1] = new SDL_GPUColorTargetInfo
                 {
                     texture = secondTex.Handle,
-                    load_op = SDL_GPU_LOADOP_CLEAR,
+                    load_op = hasScissors && loadTarget ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR,
                     store_op = SDL_GPU_STOREOP_STORE,
                 };
                 numTargets = 2;
@@ -1511,7 +2365,6 @@ public sealed partial class LotRenderer
 
             try
             {
-                SDL_SetGPUScissor(pass, in passScissor);
                 SDL_BindGPUGraphicsPipeline(pass, pipeline);
 
                 if (sampledTextures.Length > 0)
@@ -1534,7 +2387,11 @@ public sealed partial class LotRenderer
                     }
                 }
 
-                SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+                for (int i = 0; i < scCount; i++)
+                {
+                    SDL_SetGPUScissor(pass, in clampedScissors[i]);
+                    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+                }
             }
             finally
             {
@@ -1591,11 +2448,14 @@ public sealed partial class LotRenderer
                         if (b.W > dMaxY) dMaxY = b.W;
                     }
                 }
-                if (_hasDynamicShadowSprites && scene.Sprites is { } dynSprites)
+                if (_dynamicShadowSpriteIndices.Count > 0 && scene.Sprites is { } dynSprites)
                 {
-                    for (int i = 0; i < dynSprites.Count; i++)
+                    for (int k = 0; k < _dynamicShadowSpriteIndices.Count; k++)
                     {
-                        var s = dynSprites[i];
+                        int spIdx = _dynamicShadowSpriteIndices[k];
+                        if ((uint)spIdx >= (uint)dynSprites.Count)
+                            continue;
+                        var s = dynSprites[spIdx];
                         if (s.DynamicShadow != true || s.DepthTexture is null)
                             continue;
                         float sx = s.X, sy = s.Y, sw = s.Width, sh = s.Height;
@@ -1627,16 +2487,19 @@ public sealed partial class LotRenderer
         {
             int level = scene.ViewLevel ?? 1;
             const float cullReachPx = 360f;
-            float reachOnScreen = cullReachPx * viewport.Scale;
+            const float cullGridPx = 512f;
+            float invScale = 1f / MathF.Max(viewport.Scale, 0.1f);
+            float viewMinX = MathF.Floor((-viewport.Origin.X * invScale - cullReachPx * 1.25f) / cullGridPx) * cullGridPx;
+            float viewMinY = MathF.Floor((-viewport.Origin.Y * invScale - cullReachPx * 1.25f) / cullGridPx) * cullGridPx;
+            float viewMaxX = MathF.Ceiling(((canvas.X - viewport.Origin.X) * invScale + cullReachPx * 1.25f) / cullGridPx) * cullGridPx;
+            float viewMaxY = MathF.Ceiling(((canvas.Y - viewport.Origin.Y) * invScale + cullReachPx * 1.25f) / cullGridPx) * cullGridPx;
             var fireCandidates = new List<SimsSDL.Core.SceneLighting.Light>();
             var lampCandidates = new List<SimsSDL.Core.SceneLighting.Light>();
             foreach (var light in sceneLights)
             {
                 if (light.Level > level)
                     continue;
-                float r = reachOnScreen * (light.Fire ? 1.25f : 1f);
-                Vector2 screen = viewport.Origin + new Vector2(light.X, light.Y) * viewport.Scale;
-                if (screen.X <= -r || screen.Y <= -r || screen.X >= canvas.X + r || screen.Y >= canvas.Y + r)
+                if (light.X < viewMinX || light.Y < viewMinY || light.X > viewMaxX || light.Y > viewMaxY)
                     continue;
                 if (light.Fire)
                     fireCandidates.Add(light);
@@ -1853,6 +2716,231 @@ public sealed partial class LotRenderer
             };
         Vector4 worldCasterZBounds = new(_cachedVoxelZBounds.X, _cachedVoxelZBounds.Y, _cachedRoofZBounds.X, _cachedRoofZBounds.Y);
 
+        SimsSDL.Core.SceneLighting? activeLighting = ActiveLighting(scene);
+        bool suppressVanilla = SuppressVanillaLightingActive;
+        Vector4 outsideTint4 = EffectiveOutsideTint(activeLighting);
+        Vector3 outdoorLightTint = new(outsideTint4.X, outsideTint4.Y, outsideTint4.Z);
+        ulong hostSig = ComputeRoomLightingHash(activeLighting, suppressVanilla);
+        hostSig = (hostSig ^ (AntiAliasedSprites ? 1UL : 0UL)) * 1099511628211UL;
+        hostSig = (hostSig ^ (IsZoomInterpolating ? 2UL : 0UL)) * 1099511628211UL;
+        hostSig = (hostSig ^ (suppressVanilla ? 4UL : 0UL)) * 1099511628211UL;
+        hostSig = (hostSig ^ (uint)TerrainDetail) * 1099511628211UL;
+        hostSig = (hostSig ^ (uint)CharacterDetail) * 1099511628211UL;
+        hostSig = (hostSig ^ (uint)EffectiveVisualZoom) * 1099511628211UL;
+        hostSig = (hostSig ^ _uploadedIndoorHash) * 1099511628211UL;
+        bool hasBuildOverlay = ShowsPlacement || ShowsGhost || ShowsBuildCursor || WallPaintPreview is not null;
+
+        LotZoom curAssetZoom = AssetZoomForScale(viewport.Scale, EffectiveVisualZoom);
+        _currPluginDynMeshes.Clear();
+        if (scene.Meshes is { } allSceneMeshes && allSceneMeshes.Count > _staticMeshCount)
+        {
+            int maxM = Math.Min(allSceneMeshes.Count, _meshBounds.Length);
+            for (int mi = _staticMeshCount; mi < maxM; mi++)
+            {
+                LotScene.Mesh m = allSceneMeshes[mi];
+                if (m.Indicator == true || IsTranslucentAvatarMesh(m))
+                    continue;
+                int dynIdx = mi - _staticMeshCount;
+                ulong vh = (uint)dynIdx < (uint)_dynamicMeshHashes.Count ? _dynamicMeshHashes[dynIdx] : 1UL;
+                Vector4 mb = _meshBounds[mi];
+                if (mb.X <= mb.Z)
+                    _currPluginDynMeshes.Add(new RenderedDynMesh(m.ObjectID, vh, mb));
+            }
+        }
+
+        _currPluginDynSprites.Clear();
+        if (scene.Sprites.Count > _staticSpriteCount)
+        {
+            for (int si = _staticSpriteCount; si < scene.Sprites.Count; si++)
+            {
+                LotScene.Sprite sp = scene.Sprites[si];
+                if (IsPostAmbientOverlaySprite(sp))
+                    continue;
+                int texIdx = sp.Texture;
+                int? dIdx = sp.DepthTexture;
+                float rx = sp.X, ry = sp.Y, rw = sp.Width, rh = sp.Height;
+                if (sp.Image(curAssetZoom) is { } img)
+                {
+                    texIdx = img.Texture;
+                    dIdx = img.DepthTexture;
+                    rx = sp.X + img.X;
+                    ry = sp.Y + img.Y;
+                    rw = img.Width;
+                    rh = img.Height;
+                }
+                nint cHandle = (uint)texIdx < (uint)_sceneTextures.Count ? _sceneTextures[texIdx].Handle : 0;
+                nint dHandle = dIdx is int dTexIdx && (uint)dTexIdx < (uint)_sceneTextures.Count ? _sceneTextures[dTexIdx].Handle : 0;
+                _currPluginDynSprites.Add(new RenderedDynSprite(
+                    sp.ObjectID ?? 0,
+                    cHandle,
+                    dHandle,
+                    rx,
+                    ry,
+                    rw,
+                    rh,
+                    sp.Flip,
+                    sp.Level ?? 1,
+                    sp.Layer ?? 0,
+                    sp.Depth ?? 0f));
+            }
+        }
+
+        long prevAnimSeq = _lastPluginAnimSeq;
+        long prevDynSpriteSeq = _lastPluginDynSpriteSeq;
+        IReadOnlyList<Vector4>? animDirtyBoxes = null;
+        if (!hasBuildOverlay
+            && _lastPluginSceneRevision == _sceneRevision
+            && _lastPluginAssetZoom == curAssetZoom
+            && ReferenceEquals(_lastPluginVoxelPixels, scene.VoxelMap?.Pixels)
+            && (_animationSequence != prevAnimSeq || _worldShadowSpriteSeq != prevDynSpriteSeq))
+        {
+            _dirtySceneBoxesScratch.Clear();
+            var boxes = _dirtySceneBoxesScratch;
+
+            if (_lastPluginDynMeshes.Count == _currPluginDynMeshes.Count)
+            {
+                bool sameIds = true;
+                for (int i = 0; i < _currPluginDynMeshes.Count; i++)
+                {
+                    if (_lastPluginDynMeshes[i].ObjectId != _currPluginDynMeshes[i].ObjectId)
+                    {
+                        sameIds = false;
+                        break;
+                    }
+                }
+                if (sameIds)
+                {
+                    for (int i = 0; i < _currPluginDynMeshes.Count; i++)
+                    {
+                        var om = _lastPluginDynMeshes[i];
+                        var cm = _currPluginDynMeshes[i];
+                        if (om.VertHash != cm.VertHash || om.Bounds != cm.Bounds)
+                        {
+                            boxes.Add(new Vector4(
+                                MathF.Min(om.Bounds.X, cm.Bounds.X),
+                                MathF.Min(om.Bounds.Y, cm.Bounds.Y),
+                                MathF.Max(om.Bounds.Z, cm.Bounds.Z),
+                                MathF.Max(om.Bounds.W, cm.Bounds.W)));
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < _lastPluginDynMeshes.Count; i++)
+                        boxes.Add(_lastPluginDynMeshes[i].Bounds);
+                    for (int i = 0; i < _currPluginDynMeshes.Count; i++)
+                        boxes.Add(_currPluginDynMeshes[i].Bounds);
+                }
+            }
+            else
+            {
+                for (int i = 0; i < _lastPluginDynMeshes.Count; i++)
+                    boxes.Add(_lastPluginDynMeshes[i].Bounds);
+                for (int i = 0; i < _currPluginDynMeshes.Count; i++)
+                    boxes.Add(_currPluginDynMeshes[i].Bounds);
+            }
+
+            if (_worldShadowSpriteSeq != prevDynSpriteSeq || _lastPluginDynSprites.Count != _currPluginDynSprites.Count)
+            {
+                bool fastDiffDone = false;
+                if (_lastPluginDynSprites.Count == _currPluginDynSprites.Count)
+                {
+                    fastDiffDone = true;
+                    for (int i = 0; i < _currPluginDynSprites.Count; i++)
+                    {
+                        if (_lastPluginDynSprites[i].ObjectId != _currPluginDynSprites[i].ObjectId)
+                        {
+                            fastDiffDone = false;
+                            break;
+                        }
+                    }
+                    if (fastDiffDone)
+                    {
+                        for (int i = 0; i < _currPluginDynSprites.Count; i++)
+                        {
+                            var os = _lastPluginDynSprites[i];
+                            var cs = _currPluginDynSprites[i];
+                            if (os != cs)
+                            {
+                                boxes.Add(new Vector4(
+                                    MathF.Min(os.X, cs.X),
+                                    MathF.Min(os.Y, cs.Y),
+                                    MathF.Max(os.X + os.W, cs.X + cs.W),
+                                    MathF.Max(os.Y + os.H, cs.Y + cs.H)));
+                            }
+                        }
+                    }
+                }
+                if (!fastDiffDone)
+                {
+                    _dynSpriteDiffSet.Clear();
+                    for (int i = 0; i < _lastPluginDynSprites.Count; i++)
+                        _dynSpriteDiffSet.Add(_lastPluginDynSprites[i]);
+                    for (int i = 0; i < _currPluginDynSprites.Count; i++)
+                    {
+                        var cs = _currPluginDynSprites[i];
+                        if (!_dynSpriteDiffSet.Remove(cs))
+                            boxes.Add(new Vector4(cs.X, cs.Y, cs.X + cs.W, cs.Y + cs.H));
+                    }
+                    foreach (var os in _dynSpriteDiffSet)
+                        boxes.Add(new Vector4(os.X, os.Y, os.X + os.W, os.Y + os.H));
+                }
+            }
+
+            static float BoxArea(Vector4 b) => MathF.Max(0f, b.Z - b.X) * MathF.Max(0f, b.W - b.Y);
+            static Vector4 BoxUnion(Vector4 a, Vector4 b) => new(
+                MathF.Min(a.X, b.X), MathF.Min(a.Y, b.Y), MathF.Max(a.Z, b.Z), MathF.Max(a.W, b.W));
+
+            bool mergedOverlap;
+            do
+            {
+                mergedOverlap = false;
+                for (int i = 0; i < boxes.Count && !mergedOverlap; i++)
+                {
+                    for (int j = i + 1; j < boxes.Count; j++)
+                    {
+                        Vector4 a = boxes[i], b = boxes[j];
+                        if (a.Z + 24f >= b.X && b.Z + 24f >= a.X && a.W + 24f >= b.Y && b.W + 24f >= a.Y)
+                        {
+                            boxes[i] = BoxUnion(a, b);
+                            boxes.RemoveAt(j);
+                            mergedOverlap = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            while (mergedOverlap);
+
+            while (boxes.Count > 4)
+            {
+                int bestI = 0, bestJ = 1;
+                float bestPenalty = float.MaxValue;
+                for (int i = 0; i < boxes.Count; i++)
+                {
+                    for (int j = i + 1; j < boxes.Count; j++)
+                    {
+                        Vector4 u = BoxUnion(boxes[i], boxes[j]);
+                        float penalty = BoxArea(u) - BoxArea(boxes[i]) - BoxArea(boxes[j]);
+                        if (penalty < bestPenalty)
+                        {
+                            bestPenalty = penalty;
+                            bestI = i;
+                            bestJ = j;
+                        }
+                    }
+                }
+                boxes[bestI] = BoxUnion(boxes[bestI], boxes[bestJ]);
+                boxes.RemoveAt(bestJ);
+            }
+
+            animDirtyBoxes = boxes;
+        }
+
+        Vector4? worldSceneryShadowView = GetSceneryShadowProjection(scene, viewport, canvas) is var (ssv, _, _)
+            ? new Vector4(ssv.Origin.X, ssv.Origin.Y, ssv.Scale, 1f)
+            : null;
+
         var state = new PluginLotRenderState(
             House: scene.House,
             SceneRevision: _sceneRevision,
@@ -1877,10 +2965,20 @@ public sealed partial class LotRenderer
         {
             SurroundingsMargin = _surroundingsMargin,
             Scenery = _surroundingsScenery,
+            WorldSceneryShadowViewport = worldSceneryShadowView,
             WorldDynamicShadowBounds = worldDynamicBounds,
             WorldVoxelShadowBounds = _cachedVoxelBounds,
             WorldRoofShadowBounds = worldRoofBounds,
             WorldCasterZBounds = worldCasterZBounds,
+            AnimationSequence = _animationSequence,
+            DynamicSpriteSequence = _worldShadowSpriteSeq,
+            PreviousAnimationSequence = prevAnimSeq,
+            PreviousDynamicSpriteSequence = prevDynSpriteSeq,
+            AnimationDirtySceneBoxes = animDirtyBoxes,
+            HostRenderSignature = hostSig,
+            HasBuildOverlay = hasBuildOverlay,
+            VanillaLightingSuppressed = suppressVanilla,
+            OutdoorLightTint = outdoorLightTint,
         };
 
         var frame = new PluginRenderFrame(this, command, color, depth, viewport, canvas, state);
@@ -1907,5 +3005,13 @@ public sealed partial class LotRenderer
                 });
             });
         }
+
+        _lastPluginSceneRevision = _sceneRevision;
+        _lastPluginAnimSeq = _animationSequence;
+        _lastPluginDynSpriteSeq = _worldShadowSpriteSeq;
+        _lastPluginAssetZoom = curAssetZoom;
+        _lastPluginVoxelPixels = scene.VoxelMap?.Pixels;
+        (_lastPluginDynMeshes, _currPluginDynMeshes) = (_currPluginDynMeshes, _lastPluginDynMeshes);
+        (_lastPluginDynSprites, _currPluginDynSprites) = (_currPluginDynSprites, _lastPluginDynSprites);
     }
 }

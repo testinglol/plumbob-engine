@@ -391,19 +391,17 @@ internal sealed partial class SimulationServer
         target.PictureInPicture ??= pictureInPicture;
         target.PersistNeighborhoodStateImmediately = () =>
         {
-            if (ReferenceEquals(world, target)) PersistNeighborhoodStateImmediately();
+            if (ReferenceEquals(world, target))
+            {
+                SyncNeighborhoodStateInMemory(commitVacationField: false);
+                saveDirty = true;
+            }
         };
         target.PersistLotSimulationStateImmediately = () =>
         {
             if (!ReferenceEquals(world, target) || lot is null) return;
-            var updatedLot = target.WriteSavedSimulationStateTo(lot);
-            lot = updatedLot;
-            if (house > 0)
-            {
-                var lotPath = Path.Combine(Neighborhoods.UserData(profile), "Houses", $"House{house:D2}.iff");
-                if (File.Exists(lotPath))
-                    WriteReplace(lotPath, updatedLot.Bytes);
-            }
+            lot = target.WriteSavedSimulationStateTo(lot);
+            saveDirty = true;
         };
         target.LiveLotValuationProvider = () => target.SavedSimulationState is { } s
             ? (ReferenceEquals(world, target) ? CurrentLotValuation(s) : (s.Field0xA0, s.Field0xA4))
@@ -432,7 +430,8 @@ internal sealed partial class SimulationServer
         {
             if (ReferenceEquals(world, target))
             {
-                PersistNeighborhoodStateImmediately();
+                SyncNeighborhoodStateInMemory(commitVacationField: false);
+                saveDirty = true;
             }
         };
         neighborInventoryHandlers.AddOrUpdate(target, inventoryHandler);
@@ -541,12 +540,17 @@ internal sealed partial class SimulationServer
         return count;
     }
 
-    private void PersistNeighborhoodStateImmediately() =>
-        PersistNeighborhoodStateImmediatelyCore(commitVacationField: false);
-
-    private void PersistNeighborhoodStateImmediatelyCore(bool commitVacationField)
+    private void SyncNeighborhoodStateInMemory(bool commitVacationField)
     {
-        if (world is null || neighborhood is null || neighborhoodPath is null) return;
+        if (BuildUpdatedNeighborhoodInMemory(commitVacationField) is { } updated)
+        {
+            neighborhood = updated;
+        }
+    }
+
+    private IffFile? BuildUpdatedNeighborhoodInMemory(bool commitVacationField)
+    {
+        if (world is null || neighborhood is null || neighborhoodPath is null) return null;
 
         RefreshPendingPersonPortraits();
         world.SaveAllPersistentPersonData();
@@ -673,29 +677,34 @@ internal sealed partial class SimulationServer
             updated = updated.WithAddedOrReplacedChunk(tattType, 1, TypeAttributes.Write(tattMap, tattVersion, tattCoded, tattSwap));
         }
 
-        var userData = Path.GetDirectoryName(neighborhoodPath);
-        if (!string.IsNullOrEmpty(userData))
+        return updated;
+    }
+
+    private IReadOnlyList<AtomicSaveCommitter.StagedWrite> StageDirtyCharacterWrites(
+        string? userData,
+        HashSet<uint>? excludedGuids = null)
+    {
+        if (string.IsNullOrEmpty(userData) || registry is null || registry.DirtyPeopleGuids.Count == 0)
+            return [];
+
+        var charactersDir = Path.Combine(userData, "Characters");
+        var writes = new List<AtomicSaveCommitter.StagedWrite>();
+        foreach (var dirtyGuid in registry.DirtyPeopleGuids)
         {
-            Directory.CreateDirectory(userData);
-            if (registry is not null && registry.DirtyPeopleGuids.Count > 0)
+            if (excludedGuids is not null && excludedGuids.Contains(dirtyGuid))
+                continue;
+            if (registry.Find(dirtyGuid) is { Scan: ObjectScan.People } dirtyEntry)
             {
-                var charactersDir = Path.Combine(userData, "Characters");
-                Directory.CreateDirectory(charactersDir);
-                foreach (var dirtyGuid in registry.DirtyPeopleGuids.ToArray())
+                var fileName = Path.GetFileName(dirtyEntry.Source);
+                if (!string.IsNullOrEmpty(fileName))
                 {
-                    if (registry.Find(dirtyGuid) is { Scan: ObjectScan.People } dirtyEntry)
-                    {
-                        var fileName = Path.GetFileName(dirtyEntry.Source);
-                        if (!string.IsNullOrEmpty(fileName))
-                            WriteReplace(Path.Combine(charactersDir, fileName), dirtyEntry.File.Bytes);
-                    }
+                    writes.Add(new AtomicSaveCommitter.StagedWrite(
+                        Path.Combine(charactersDir, fileName),
+                        dirtyEntry.File.Bytes));
                 }
-                registry.DirtyPeopleGuids.Clear();
             }
         }
-
-        WriteReplace(neighborhoodPath, updated.Bytes);
-        neighborhood = updated;
+        return writes;
     }
 
     private static (short House, ushort? ActiveFamilyChunkId) ResolveVacationRedirect(string userData, short requestedHouse)
@@ -750,6 +759,7 @@ internal sealed partial class SimulationServer
     {
         try
         {
+            AtomicSaveCommitter.RecoverIfNeeded(profile);
             if (house == 0)
             {
                 return new SimulationServer(output, session, profile, game, 0, null, null, null, null, loadError: null, language, installRoot: installRoot, packOverlay: packOverlay);
@@ -1181,7 +1191,6 @@ internal sealed partial class SimulationServer
         }
         var (withObjects, _) = world.WriteSavedLotObjectsTo(lot);
         var saved = world.WriteSavedSimulationStateTo(withObjects);
-        Directory.CreateDirectory(Saves);
         var saveSpeed = speed > 0 ? speed : lastRunningSpeed;
         var savedSuspendedHome = suspendedHomeLot is { } suspendedHome
             ? new SavedSuspendedHomeLot(suspendedHome.HomeHouse, suspendedHome.HomeFamilyChunkId,
@@ -1189,63 +1198,88 @@ internal sealed partial class SimulationServer
             : null;
         var runtimeMetadata = CaptureRuntimeMetadata(world, saved.Bytes.Span, saveSpeed, savedSuspendedHome);
         var runtimeJson = JsonSerializer.SerializeToUtf8Bytes(runtimeMetadata, Json);
-        WriteReplace(SavePath(slot), saved.Bytes);
-        WriteReplace(SaveRuntimePath(slot), runtimeJson);
-        var lotWritten = false;
-        string? lotSkipped = null;
-        if (saveLot)
+
+        var neighborhoodUserData = Neighborhoods.UserData(profile);
+        var housePath = Path.Combine(neighborhoodUserData, "Houses", $"House{house:D2}.iff");
+        var ordinarySimulationMode = world[SimulationGlobal.SimlessBuildMode] == 0;
+        var skipCanonicalLotWrite = ordinarySimulationMode &&
+            (house is >= 20 and <= 30 or >= 81 and <= 89 or >= 93 and <= 98 ||
+             (house is >= 40 and <= 49
+                 ? activeFamilyChunkId is null or 0
+                 : Neighborhoods.IsCommunityLot(neighborhoodUserData, house)));
+        var lotWritten = saveLot && !skipCanonicalLotWrite;
+        string? lotSkipped = saveLot && skipCanonicalLotWrite ? "away" : null;
+
+        var stagedWrites = new List<AtomicSaveCommitter.StagedWrite>(12)
         {
-            var neighborhoodUserData = Neighborhoods.UserData(profile);
-            var userData = neighborhoodUserData;
-            var housePath = Path.Combine(userData, "Houses", $"House{house:D2}.iff");
-            var ordinarySimulationMode = world[SimulationGlobal.SimlessBuildMode] == 0;
-            var skipCanonicalLotWrite = ordinarySimulationMode &&
-                (house is >= 20 and <= 30 or >= 81 and <= 89 or >= 93 and <= 98 ||
-                 (house is >= 40 and <= 49
-                     ? activeFamilyChunkId is null or 0
-                     : Neighborhoods.IsCommunityLot(neighborhoodUserData, house)));
-            if (!skipCanonicalLotWrite)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(housePath)!);
-                WriteReplace(housePath, saved.Bytes);
-                WriteReplace(CanonicalRuntimePath(housePath), runtimeJson);
-                DeleteUnhousedCharacters(userData);
-                lotWritten = true;
-            }
-            else
-            {
-                lotSkipped = "away";
-            }
+            new(SavePath(slot), saved.Bytes),
+            new(SaveRuntimePath(slot), runtimeJson),
+        };
+        var stagedDeletes = new List<string>();
+        HashSet<uint>? removedUnhousedGuids = null;
+
+        if (lotWritten)
+        {
+            stagedWrites.Add(new AtomicSaveCommitter.StagedWrite(housePath, saved.Bytes));
+            stagedWrites.Add(new AtomicSaveCommitter.StagedWrite(CanonicalRuntimePath(housePath), runtimeJson));
+            StageUnhousedCharacterDeletes(neighborhoodUserData, stagedDeletes, out removedUnhousedGuids);
         }
+
+        ushort? pendingCommittedVacFamily = null;
+        int pendingCommittedVacHouse = 0;
         if (lotWritten && activeFamilyChunkId is { } famId && world.FamilyBudget is FamilyBudget fb && fb.ActiveFamily is { } fam)
         {
             var committedVac = house is >= 40 and <= 49 ? house : 0;
             if (fam.Field0x13C != committedVac)
                 fb.ActiveFamily = fam.WithFields(field0x13C: committedVac);
-            committedVacationState = (famId, committedVac);
+            pendingCommittedVacFamily = famId;
+            pendingCommittedVacHouse = committedVac;
         }
-        lot = saved;
+
+        IffFile? updatedNeighborhood = neighborhood;
         if (neighborhood is not null && neighborhoodPath is not null)
         {
-            PersistNeighborhoodStateImmediatelyCore(commitVacationField: lotWritten);
+            updatedNeighborhood = BuildUpdatedNeighborhoodInMemory(commitVacationField: lotWritten) ?? neighborhood;
+            var nghUserDir = Path.GetDirectoryName(neighborhoodPath);
+            stagedWrites.AddRange(StageDirtyCharacterWrites(nghUserDir, removedUnhousedGuids));
+            stagedWrites.Add(new AtomicSaveCommitter.StagedWrite(neighborhoodPath, updatedNeighborhood.Bytes));
         }
-        plugins?.CommitNeighborhood();
-        if (!isCanonical && neighborhood is not null)
+
+        if (plugins is not null)
         {
-            WriteReplace(SaveNeighborhoodPath(slot), neighborhood.Bytes);
+            stagedWrites.AddRange(plugins.StageNeighborhoodWrites());
         }
+
+        if (!isCanonical && updatedNeighborhood is not null)
+        {
+            stagedWrites.Add(new AtomicSaveCommitter.StagedWrite(SaveNeighborhoodPath(slot), updatedNeighborhood.Bytes));
+        }
+
         var storageSlot = Neighborhoods.StorageSlot(slot, Neighborhoods.Current);
         var envelopePath = SaveEnvelopePath(slot);
         Directory.CreateDirectory(Path.GetDirectoryName(envelopePath)!);
         var backup = File.Exists(envelopePath) ? SaveCompatibility.Backup(profile, storageSlot, envelopePath) : null;
-        var nghBytesForSave = !isCanonical && neighborhood is not null ? Convert.ToBase64String(neighborhood.Bytes.Span) : null;
+        var nghBytesForSave = !isCanonical && updatedNeighborhood is not null ? Convert.ToBase64String(updatedNeighborhood.Bytes.Span) : null;
         var envelope = new SaveEnvelope(2, "native-simsengine-v0", packFingerprint, house, updates,
             Convert.ToBase64String(saved.Bytes.Span),
             plugins?.MigratedPacks.Select(pack => new SaveCompatibility.PackRecord(pack.Id, pack.Version)).ToArray() ?? [],
             plugins?.Save() ?? [], Neighborhoods.Current, runtimeMetadata with { SuspendedHome = null },
             nghBytesForSave, savedSuspendedHome, runtimeMetadata.RestrictedActivePersonKeys,
             CorePackFingerprint: corePackFingerprint);
-        WriteReplace(envelopePath, JsonSerializer.SerializeToUtf8Bytes(envelope, Json));
+        stagedWrites.Add(new AtomicSaveCommitter.StagedWrite(envelopePath, JsonSerializer.SerializeToUtf8Bytes(envelope, Json)));
+
+        AtomicSaveCommitter.Commit(profile, stagedWrites, stagedDeletes);
+
+        lot = saved;
+        neighborhood = updatedNeighborhood;
+        if (pendingCommittedVacFamily is { } cFamId)
+            committedVacationState = (cFamId, pendingCommittedVacHouse);
+        if (removedUnhousedGuids is not null && registry is not null)
+        {
+            foreach (var guid in removedUnhousedGuids)
+                registry.Remove(guid);
+        }
+        registry?.DirtyPeopleGuids.Clear();
         ResetLotValuationBaseline();
         saveDirty = false;
         return new { slot, path = envelopePath, saved = true, bytes = saved.Bytes.Length, backup, updates, canonical = isCanonical, lot = lotWritten, lotSkipped };
@@ -1254,6 +1288,7 @@ internal sealed partial class SimulationServer
     private object CloseLotInternal(bool save = false)
     {
         var saved = false;
+        var hadOpenWorld = world is not null;
         if (save && world is not null && lot is not null)
         {
             SaveLotToSlot("manual", isCanonical: false, saveLot: true);
@@ -1315,7 +1350,17 @@ internal sealed partial class SimulationServer
         wallpaperBuildToolActive = false;
         roofsVisible = false;
         if (!saved)
-            plugins?.ReloadNeighborhood(Neighborhoods.UserData(profile));
+        {
+            var userDataOnClose = Neighborhoods.UserData(profile);
+            if (hadOpenWorld && registry is not null)
+            {
+                _ = WardrobeSuitService.DrainPendingPortraitGuids(registry);
+                registry.DirtyPeopleGuids.Clear();
+                registry = registry.WithRefreshedPeople(Path.Combine(userDataOnClose, "Characters"));
+                images?.SetRegistry(registry);
+            }
+            plugins?.ReloadNeighborhood(userDataOnClose);
+        }
         plugins?.NotifyWorldLoaded();
         return new { closed = true, saved, house = 0 };
     }
@@ -1328,6 +1373,7 @@ internal sealed partial class SimulationServer
         ushort? activeFamilyOverride, (int? X, int? Y)? spawnCenter, out string? memberInstantiation)
     {
         memberInstantiation = null;
+        AtomicSaveCommitter.RecoverIfNeeded(profile);
         CloseLotInternal(save: false);
         var userData = Neighborhoods.UserData(profile);
         var (effectiveHouse, redirectedFamilyChunkId) = ResolveVacationRedirect(userData, requestedHouse);

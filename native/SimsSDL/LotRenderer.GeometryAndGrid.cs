@@ -10,6 +10,7 @@ public sealed partial class LotRenderer
 
     private void MakeCombinedDynamicMeshes(IReadOnlyList<LotScene.Mesh> meshes, List<MeshSlice?> slices)
     {
+        _dynamicMeshHashesScratch.Clear();
         if (meshes.Count == 0)
         {
             return;
@@ -26,6 +27,7 @@ public sealed partial class LotRenderer
             for (int i = 0; i < meshes.Count; i++)
             {
                 slices.Add(null);
+                _dynamicMeshHashesScratch.Add(0UL);
             }
             return;
         }
@@ -59,6 +61,7 @@ public sealed partial class LotRenderer
             if (verts.Count == 0)
             {
                 slices.Add(null);
+                _dynamicMeshHashesScratch.Add(0UL);
                 continue;
             }
 
@@ -73,6 +76,12 @@ public sealed partial class LotRenderer
                     Normal = new Vector4(v.NX, v.NY, v.NZ, 0f),
                 };
             }
+
+            ReadOnlySpan<ulong> words = MemoryMarshal.Cast<AvatarVertex, ulong>(_dynamicVertexScratch.AsSpan((int)first, verts.Count));
+            ulong mh = 14695981039346656037UL;
+            for (int wi = 0; wi < words.Length; wi++)
+                mh = (mh ^ words[wi]) * 1099511628211UL;
+            _dynamicMeshHashesScratch.Add(mh == 0UL ? 1UL : mh);
 
             slices.Add(new MeshSlice(ring, first, (uint)verts.Count));
         }
@@ -325,6 +334,14 @@ public sealed partial class LotRenderer
                 }
             }
             _surroundingsRoads = roads;
+            Retire(_surroundingsSurfaceMask);
+            _surroundingsSurfaceMask = null;
+            if (surroundings.SurfaceMask.Length > 0 && surroundings.SurfaceMaskWidth > 0 && surroundings.SurfaceMaskHeight > 0)
+            {
+                IReadOnlyList<GPUTexture> uploadedSurf = GPU.UploadTextures(
+                    [(surroundings.SurfaceMaskWidth, surroundings.SurfaceMaskHeight, true, surroundings.SurfaceMask)]);
+                _surroundingsSurfaceMask = uploadedSurf.Count > 0 ? uploadedSurf[0] : null;
+            }
         });
         _surroundingsMargin = margin;
         _groundDepthCacheKey = default;
@@ -1280,6 +1297,7 @@ public sealed partial class LotRenderer
 
         bool previewing = PreviewPlacement is { } pp && pp.Rects.Keys.Any(k => _previews.ContainsKey(k));
         int split = previewing ? Math.Min(Overlay.Count, Math.Max(0, PreviewPlacement!.Value.Index + 1)) : Overlay.Count;
+        GPUBuffer? overlayBatchBuffer = PrepareOverlayBatch(command, split);
         bool needsPluginPasses = HasActiveRenderPasses && Viewport(canvas) is not null;
         bool needsCensor = DrawsLot && Scene?.CensorRects is { Count: > 0 } && Viewport(canvas) is not null;
         bool useMsaa = msaaColor is not null
@@ -1340,7 +1358,15 @@ public sealed partial class LotRenderer
 
                 if (pass == 0)
                 {
-                    pass = BeginPass(command, color, depth, clearColor: false, clearDepth: false);
+                    bool needOverlayDepth = previewing || HasOpaqueIndicatorMeshes();
+                    pass = BeginPass(
+                        command,
+                        color,
+                        depth,
+                        clearColor: false,
+                        discardDepth: !previewing,
+                        clearDepth: false,
+                        loadDepth: needOverlayDepth);
                     activePassSamples = SDL_GPU_SAMPLECOUNT_1;
                 }
                 EncodePostAmbientOverlaySprites(pass, command, viewport, canvas, activePassSamples);
@@ -1364,11 +1390,11 @@ public sealed partial class LotRenderer
                 }
 
                 EncodeCensorRects(censors, command, color, depth, censorViewport, canvas);
-                pass = BeginPass(command, color, depth, clearColor: false);
+                pass = BeginPass(command, color, depth, clearColor: false, discardDepth: !previewing);
                 activePassSamples = SDL_GPU_SAMPLECOUNT_1;
             }
 
-            EncodeOverlay(CollectionsMarshal.AsSpan(Overlay).Slice(0, split), pass, command, canvas, activePassSamples);
+            EncodeOverlayRuns(0, overlayBatchBuffer, pass, command, canvas, activePassSamples);
             if (previewing && PreviewPlacement is { } placement)
             {
                 SDL_EndGPURenderPass(pass);
@@ -1382,7 +1408,7 @@ public sealed partial class LotRenderer
                     previewMsaa ? targetDepth : depth,
                     clearColor: false,
                     resolveColor: previewMsaa ? color : null,
-                    discardDepth: previewMsaa);
+                    discardDepth: true);
                 foreach (var (key, rect) in placement.Rects.OrderBy(kv => kv.Key))
                 {
                     if (_previews.TryGetValue(key, out PreviewMeshes? preview))
@@ -1391,7 +1417,7 @@ public sealed partial class LotRenderer
                     }
                 }
 
-                EncodeOverlay(CollectionsMarshal.AsSpan(Overlay).Slice(split), pass, command, canvas, previewSamples);
+                EncodeOverlayRuns(1, overlayBatchBuffer, pass, command, canvas, previewSamples);
             }
         }
         finally
@@ -1410,7 +1436,8 @@ public sealed partial class LotRenderer
         bool clearColor,
         GPUTexture? resolveColor = null,
         bool discardDepth = false,
-        bool clearDepth = true)
+        bool clearDepth = true,
+        bool loadDepth = true)
     {
         var clear = new SDL_FColor { r = 0f, g = 0f, b = OriginalUIBlue, a = 1f };
         if (DrawsLot && Scene?.Lighting?.Backdrop is { } backdrop)
@@ -1432,7 +1459,7 @@ public sealed partial class LotRenderer
         {
             texture = depth.Handle,
             clear_depth = 1f,
-            load_op = clearDepth ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
+            load_op = clearDepth ? SDL_GPU_LOADOP_CLEAR : (loadDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE),
             store_op = discardDepth ? SDL_GPU_STOREOP_DONT_CARE : SDL_GPU_STOREOP_STORE,
             stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
             stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,

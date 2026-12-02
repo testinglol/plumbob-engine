@@ -1,0 +1,645 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+#pragma clang diagnostic ignored "-Wmissing-braces"
+
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+template<typename T, size_t Num>
+struct spvUnsafeArray
+{
+    T elements[Num ? Num : 1];
+
+    thread T& operator [] (size_t pos) thread
+    {
+        return elements[pos];
+    }
+    constexpr const thread T& operator [] (size_t pos) const thread
+    {
+        return elements[pos];
+    }
+
+    device T& operator [] (size_t pos) device
+    {
+        return elements[pos];
+    }
+    constexpr const device T& operator [] (size_t pos) const device
+    {
+        return elements[pos];
+    }
+
+    constexpr const constant T& operator [] (size_t pos) const constant
+    {
+        return elements[pos];
+    }
+
+    threadgroup T& operator [] (size_t pos) threadgroup
+    {
+        return elements[pos];
+    }
+    constexpr const threadgroup T& operator [] (size_t pos) const threadgroup
+    {
+        return elements[pos];
+    }
+};
+
+struct Ambient
+{
+    float4 view;
+    float4 params;
+    float4 light;
+    float4 extent;
+    float4 lamp;
+    float4 contact;
+    float4 frame;
+    float4 sunLot;
+    float4 clouds;
+    float4 drift;
+    float4 weather;
+    float4 tone;
+    float4 lamps[16];
+    float4 skyExtra;
+    float4 shadowView;
+    float4 dynShadowBounds;
+    float4 voxShadowBounds;
+    float4 roofShadowBounds;
+    float4 casterZBounds;
+    float4 sceneryShadowView;
+};
+
+constant spvUnsafeArray<float2, 8> _1303 = spvUnsafeArray<float2, 8>({ float2(1.0, 0.0), float2(0.92387950420379638671875, 0.38268339633941650390625), float2(0.7071068286895751953125), float2(0.38268339633941650390625, 0.92387950420379638671875), float2(0.0, 1.0), float2(-0.38268339633941650390625, 0.92387950420379638671875), float2(-0.7071068286895751953125, 0.7071068286895751953125), float2(-0.92387950420379638671875, 0.38268339633941650390625) });
+constant spvUnsafeArray<float, 4> _1326 = spvUnsafeArray<float, 4>({ 2.400000095367431640625, 4.80000019073486328125, 8.3999996185302734375, 13.0 });
+constant spvUnsafeArray<float, 4> _1574 = spvUnsafeArray<float, 4>({ 1.0, 0.89999997615814208984375, 0.699999988079071044921875, 0.4600000083446502685546875 });
+
+struct main0_out
+{
+    float4 color [[color(0)]];
+};
+
+static inline __attribute__((always_inline))
+float min3Tap(thread const int2& fullPx, thread const int2& axis, thread const int& s1, thread const int& s2, thread const int& s3, thread const int2& limitPx, texture2d<float> depthMap, sampler depthMapSmplr)
+{
+    float a = depthMap.read(uint2(clamp(fullPx + (axis * int2(s1)), int2(0), limitPx)), 0).x;
+    float b = depthMap.read(uint2(clamp(fullPx + (axis * int2(s2)), int2(0), limitPx)), 0).x;
+    float c = depthMap.read(uint2(clamp(fullPx + (axis * int2(s3)), int2(0), limitPx)), 0).x;
+    return fast::min(a, fast::min(b, c));
+}
+
+static inline __attribute__((always_inline))
+float closePinholesDepth(thread const int2& fullPx, thread const float& rawDepth, thread const float& scale, thread const int2& limitPx, texture2d<float> depthMap, sampler depthMapSmplr)
+{
+    int s1 = max(1, int(round(scale * 0.449999988079071044921875)));
+    int s2 = max((s1 + 1), int(round(scale * 0.85000002384185791015625)));
+    int s3 = max((s2 + 1), int(round(scale * 1.25)));
+    int2 param = fullPx;
+    int2 param_1 = int2(-1, 0);
+    int param_2 = s1;
+    int param_3 = s2;
+    int param_4 = s3;
+    int2 param_5 = limitPx;
+    float dL = min3Tap(param, param_1, param_2, param_3, param_4, param_5, depthMap, depthMapSmplr);
+    int2 param_6 = fullPx;
+    int2 param_7 = int2(1, 0);
+    int param_8 = s1;
+    int param_9 = s2;
+    int param_10 = s3;
+    int2 param_11 = limitPx;
+    float dR = min3Tap(param_6, param_7, param_8, param_9, param_10, param_11, depthMap, depthMapSmplr);
+    int2 param_12 = fullPx;
+    int2 param_13 = int2(0, -1);
+    int param_14 = s1;
+    int param_15 = s2;
+    int param_16 = s3;
+    int2 param_17 = limitPx;
+    float dU = min3Tap(param_12, param_13, param_14, param_15, param_16, param_17, depthMap, depthMapSmplr);
+    int2 param_18 = fullPx;
+    int2 param_19 = int2(0, 1);
+    int param_20 = s1;
+    int param_21 = s2;
+    int param_22 = s3;
+    int2 param_23 = limitPx;
+    float dD = min3Tap(param_18, param_19, param_20, param_21, param_22, param_23, depthMap, depthMapSmplr);
+    if (rawDepth >= 1.0)
+    {
+        float hMax = fast::max(dL, dR);
+        float vMax = fast::max(dU, dD);
+        bool _260 = (hMax < 1.0) && (vMax < 1.0);
+        bool _269;
+        if (_260)
+        {
+            _269 = abs(dL - dR) < 0.00200000009499490261077880859375;
+        }
+        else
+        {
+            _269 = _260;
+        }
+        bool _277;
+        if (_269)
+        {
+            _277 = abs(dU - dD) < 0.00200000009499490261077880859375;
+        }
+        else
+        {
+            _277 = _269;
+        }
+        if (_277)
+        {
+            return 0.25 * (((dL + dR) + dU) + dD);
+        }
+        return rawDepth;
+    }
+    float dNW = fast::min(depthMap.read(uint2(clamp(fullPx + int2(-s1, -s1), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx + int2(-s2, -s2), int2(0), limitPx)), 0).x);
+    float dSE = fast::min(depthMap.read(uint2(clamp(fullPx + int2(s1), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx + int2(s2), int2(0), limitPx)), 0).x);
+    float dNE = fast::min(depthMap.read(uint2(clamp(fullPx + int2(s1, -s1), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx + int2(s2, -s2), int2(0), limitPx)), 0).x);
+    float dSW = fast::min(depthMap.read(uint2(clamp(fullPx + int2(-s1, s1), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx + int2(-s2, s2), int2(0), limitPx)), 0).x);
+    float bridge = fast::min(fast::min(fast::max(dL, dR), fast::max(dU, dD)), fast::min(fast::max(dNW, dSE), fast::max(dNE, dSW)));
+    bool _411 = bridge < 1.0;
+    bool _419;
+    if (_411)
+    {
+        _419 = (rawDepth - bridge) > 0.0005000000237487256526947021484375;
+    }
+    else
+    {
+        _419 = _411;
+    }
+    return _419 ? bridge : rawDepth;
+}
+
+static inline __attribute__((always_inline))
+float sampleSmoothSpriteKey(thread const float2& samplePx, thread const float& scale, thread const int2& limitPx, thread float& outValid, texture2d<float> depthMap, sampler depthMapSmplr)
+{
+    float sp = fast::max(scale * 0.64999997615814208984375, 1.0);
+    float2 gc = (samplePx / float2(sp)) - float2(0.5);
+    float2 base = floor(gc);
+    float2 f = gc - base;
+    float2 u = (f * f) * (float2(3.0) - (f * 2.0));
+    int2 p00 = clamp(int2(floor((base + float2(0.5)) * sp)), int2(0), limitPx);
+    int2 p10 = clamp(int2(floor((base + float2(1.5, 0.5)) * sp)), int2(0), limitPx);
+    int2 p01 = clamp(int2(floor((base + float2(0.5, 1.5)) * sp)), int2(0), limitPx);
+    int2 p11 = clamp(int2(floor((base + float2(1.5)) * sp)), int2(0), limitPx);
+    int2 param = p00;
+    float param_1 = depthMap.read(uint2(p00), 0).x;
+    float param_2 = scale;
+    int2 param_3 = limitPx;
+    float d00 = closePinholesDepth(param, param_1, param_2, param_3, depthMap, depthMapSmplr);
+    int2 param_4 = p10;
+    float param_5 = depthMap.read(uint2(p10), 0).x;
+    float param_6 = scale;
+    int2 param_7 = limitPx;
+    float d10 = closePinholesDepth(param_4, param_5, param_6, param_7, depthMap, depthMapSmplr);
+    int2 param_8 = p01;
+    float param_9 = depthMap.read(uint2(p01), 0).x;
+    float param_10 = scale;
+    int2 param_11 = limitPx;
+    float d01 = closePinholesDepth(param_8, param_9, param_10, param_11, depthMap, depthMapSmplr);
+    int2 param_12 = p11;
+    float param_13 = depthMap.read(uint2(p11), 0).x;
+    float param_14 = scale;
+    int2 param_15 = limitPx;
+    float d11 = closePinholesDepth(param_12, param_13, param_14, param_15, depthMap, depthMapSmplr);
+    float _555;
+    if (d00 < 1.0)
+    {
+        _555 = (1.0 - u.x) * (1.0 - u.y);
+    }
+    else
+    {
+        _555 = 0.0;
+    }
+    float v00 = _555;
+    float _571;
+    if (d10 < 1.0)
+    {
+        _571 = u.x * (1.0 - u.y);
+    }
+    else
+    {
+        _571 = 0.0;
+    }
+    float v10 = _571;
+    float _585;
+    if (d01 < 1.0)
+    {
+        _585 = (1.0 - u.x) * u.y;
+    }
+    else
+    {
+        _585 = 0.0;
+    }
+    float v01 = _585;
+    float _599;
+    if (d11 < 1.0)
+    {
+        _599 = u.x * u.y;
+    }
+    else
+    {
+        _599 = 0.0;
+    }
+    float v11 = _599;
+    float vSum = ((v00 + v10) + v01) + v11;
+    if (vSum < 0.25)
+    {
+        outValid = 0.0;
+        return 0.0;
+    }
+    outValid = smoothstep(0.25, 0.75, vSum);
+    float dSmooth = ((((d00 * v00) + (d10 * v10)) + (d01 * v01)) + (d11 * v11)) / vSum;
+    return (0.62000000476837158203125 - dSmooth) / 0.0030000000260770320892333984375;
+}
+
+static inline __attribute__((always_inline))
+float3 lotPoint(thread const float2& scene, thread const float& key, thread const bool& terrain, thread const float2& frame)
+{
+    float2 local = scene - frame;
+    float _53;
+    if (terrain)
+    {
+        _53 = ((16.0 * key) - local.y) / 40.0;
+    }
+    else
+    {
+        _53 = ((16.0 * key) - local.y) / 52.799999237060546875;
+    }
+    float h = _53;
+    float _77;
+    if (terrain)
+    {
+        _77 = key;
+    }
+    else
+    {
+        _77 = key - (0.800000011920928955078125 * h);
+    }
+    float s = _77;
+    float u = local.x / 32.0;
+    return float3(0.5 * (s + u), 0.5 * (s - u), h);
+}
+
+fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<float> depthMap [[texture(0)]], texture2d<float> liftMap [[texture(1)]], texture2d<float> simMaskMap [[texture(2)]], sampler depthMapSmplr [[sampler(0)]], sampler liftMapSmplr [[sampler(1)]], sampler simMaskMapSmplr [[sampler(2)]], float4 gl_FragCoord [[position]])
+{
+    main0_out out = {};
+    float _662;
+    if (ambient.extent.w > 0.5)
+    {
+        _662 = ambient.extent.w;
+    }
+    else
+    {
+        _662 = 1.0;
+    }
+    float ambScale = _662;
+    float2 rawPx = (floor(gl_FragCoord.xy) + float2(0.5)) * ambScale;
+    bool _683 = rawPx.x >= ambient.extent.x;
+    bool _692;
+    if (!_683)
+    {
+        _692 = rawPx.y >= ambient.extent.y;
+    }
+    else
+    {
+        _692 = _683;
+    }
+    bool _700;
+    if (!_692)
+    {
+        _700 = ambient.params.y <= 0.001000000047497451305389404296875;
+    }
+    else
+    {
+        _700 = _692;
+    }
+    bool _708;
+    if (!_700)
+    {
+        _708 = ambient.sunLot.w <= 0.0;
+    }
+    else
+    {
+        _708 = _700;
+    }
+    if (_708)
+    {
+        out.color = float4(1.0);
+        return out;
+    }
+    int2 limitPx = max((int2(ambient.extent.xy) - int2(1)), int2(0));
+    int2 fullPx = clamp(int2(floor(rawPx)), int2(0), limitPx);
+    float scale = fast::max(ambient.view.z, 0.25);
+    float rawD = depthMap.read(uint2(fullPx), 0).x;
+    int2 param = fullPx;
+    float param_1 = rawD;
+    float param_2 = scale;
+    int2 param_3 = limitPx;
+    float closedD = closePinholesDepth(param, param_1, param_2, param_3, depthMap, depthMapSmplr);
+    if (closedD >= 1.0)
+    {
+        out.color = float4(1.0);
+        return out;
+    }
+    float snowCap = 0.0;
+    if (int2(liftMap.get_width(), liftMap.get_height()).x > 1)
+    {
+        float4 lift = liftMap.read(uint2(fullPx), 0);
+        if (lift.z > 0.5)
+        {
+            out.color = float4(1.0);
+            return out;
+        }
+        if (lift.z < (-0.00200000009499490261077880859375))
+        {
+            snowCap = fast::clamp(-lift.z, 0.0, 1.0);
+        }
+    }
+    float2 pixel = float2(fullPx) + float2(0.5);
+    bool _797 = int2(simMaskMap.get_width(), simMaskMap.get_height()).x > 1;
+    bool _809;
+    if (_797)
+    {
+        _809 = simMaskMap.sample(simMaskMapSmplr, (pixel / ambient.extent.xy)).x > 0.449999988079071044921875;
+    }
+    else
+    {
+        _809 = _797;
+    }
+    if (_809)
+    {
+        out.color = float4(1.0);
+        return out;
+    }
+    float baseKey = (0.62000000476837158203125 - closedD) / 0.0030000000260770320892333984375;
+    float sp = fast::max(scale, 1.0);
+    float2 param_4 = pixel;
+    float param_5 = scale;
+    int2 param_6 = limitPx;
+    float param_7;
+    float _829 = sampleSmoothSpriteKey(param_4, param_5, param_6, param_7, depthMap, depthMapSmplr);
+    float vC = param_7;
+    float kC = _829;
+    bool _832 = vC < 0.5;
+    bool _840;
+    if (!_832)
+    {
+        _840 = (baseKey - kC) > 0.25;
+    }
+    else
+    {
+        _840 = _832;
+    }
+    if (_840)
+    {
+        kC = baseKey;
+    }
+    float mStep = 1.0499999523162841796875 * sp;
+    float2 param_8 = pixel + float2(mStep, 0.0);
+    float param_9 = scale;
+    int2 param_10 = limitPx;
+    float param_11;
+    float _860 = sampleSmoothSpriteKey(param_8, param_9, param_10, param_11, depthMap, depthMapSmplr);
+    float vE = param_11;
+    float kE = _860;
+    float2 param_12 = pixel - float2(mStep, 0.0);
+    float param_13 = scale;
+    int2 param_14 = limitPx;
+    float param_15;
+    float _874 = sampleSmoothSpriteKey(param_12, param_13, param_14, param_15, depthMap, depthMapSmplr);
+    float vW = param_15;
+    float kW = _874;
+    float2 param_16 = pixel + float2(0.0, mStep);
+    float param_17 = scale;
+    int2 param_18 = limitPx;
+    float param_19;
+    float _888 = sampleSmoothSpriteKey(param_16, param_17, param_18, param_19, depthMap, depthMapSmplr);
+    float vS = param_19;
+    float kS = _888;
+    float2 param_20 = pixel - float2(0.0, mStep);
+    float param_21 = scale;
+    int2 param_22 = limitPx;
+    float param_23;
+    float _902 = sampleSmoothSpriteKey(param_20, param_21, param_22, param_23, depthMap, depthMapSmplr);
+    float vN = param_23;
+    float kN = _902;
+    if ((((vE > 0.5) && (vW > 0.5)) && (vS > 0.5)) && (vN > 0.5))
+    {
+        float nMin = fast::min(fast::min(kE, kW), fast::min(kS, kN));
+        float nMax = fast::max(fast::max(kE, kW), fast::max(kS, kN));
+        if ((nMax - nMin) < 0.3400000035762786865234375)
+        {
+            kC = fast::clamp(kC, nMin, nMax);
+        }
+    }
+    float kSum = kC * 1.7999999523162841796875;
+    float kWgt = 1.7999999523162841796875;
+    bool _950 = vE > 0.5;
+    bool _959;
+    if (_950)
+    {
+        _959 = abs(kE - kC) < 0.2599999904632568359375;
+    }
+    else
+    {
+        _959 = _950;
+    }
+    if (_959)
+    {
+        kSum += kE;
+        kWgt += 1.0;
+    }
+    bool _968 = vW > 0.5;
+    bool _976;
+    if (_968)
+    {
+        _976 = abs(kW - kC) < 0.2599999904632568359375;
+    }
+    else
+    {
+        _976 = _968;
+    }
+    if (_976)
+    {
+        kSum += kW;
+        kWgt += 1.0;
+    }
+    bool _985 = vS > 0.5;
+    bool _993;
+    if (_985)
+    {
+        _993 = abs(kS - kC) < 0.2599999904632568359375;
+    }
+    else
+    {
+        _993 = _985;
+    }
+    if (_993)
+    {
+        kSum += kS;
+        kWgt += 1.0;
+    }
+    bool _1002 = vN > 0.5;
+    bool _1010;
+    if (_1002)
+    {
+        _1010 = abs(kN - kC) < 0.2599999904632568359375;
+    }
+    else
+    {
+        _1010 = _1002;
+    }
+    if (_1010)
+    {
+        kSum += kN;
+        kWgt += 1.0;
+    }
+    float k0 = kSum / kWgt;
+    float invScale = 1.0 / scale;
+    float2 scene0 = (pixel - ambient.view.xy) * invScale;
+    float2 param_24 = scene0;
+    float param_25 = k0;
+    bool param_26 = false;
+    float2 param_27 = ambient.frame.xy;
+    float3 lot0 = lotPoint(param_24, param_25, param_26, param_27);
+    float hSpanPx = fast::max(3.2000000476837158203125 * scale, 2.5);
+    float hSpanScene = hSpanPx * invScale;
+    float2 param_28 = pixel + float2(hSpanPx, 0.0);
+    float param_29 = scale;
+    int2 param_30 = limitPx;
+    float param_31;
+    float _1069 = sampleSmoothSpriteKey(param_28, param_29, param_30, param_31, depthMap, depthMapSmplr);
+    float vhE = param_31;
+    float khE = _1069;
+    float2 param_32 = pixel - float2(hSpanPx, 0.0);
+    float param_33 = scale;
+    int2 param_34 = limitPx;
+    float param_35;
+    float _1083 = sampleSmoothSpriteKey(param_32, param_33, param_34, param_35, depthMap, depthMapSmplr);
+    float vhW = param_35;
+    float khW = _1083;
+    float2 param_36 = pixel + float2(0.0, hSpanPx);
+    float param_37 = scale;
+    int2 param_38 = limitPx;
+    float param_39;
+    float _1097 = sampleSmoothSpriteKey(param_36, param_37, param_38, param_39, depthMap, depthMapSmplr);
+    float vhS = param_39;
+    float khS = _1097;
+    float2 param_40 = pixel - float2(0.0, hSpanPx);
+    float param_41 = scale;
+    int2 param_42 = limitPx;
+    float param_43;
+    float _1111 = sampleSmoothSpriteKey(param_40, param_41, param_42, param_43, depthMap, depthMapSmplr);
+    float vhN = param_43;
+    float khN = _1111;
+    float2 param_44 = scene0 + float2(hSpanScene, 0.0);
+    float param_45 = khE;
+    bool param_46 = false;
+    float2 param_47 = ambient.frame.xy;
+    float zmE = lotPoint(param_44, param_45, param_46, param_47).z;
+    float2 param_48 = scene0 + float2(-hSpanScene, 0.0);
+    float param_49 = khW;
+    bool param_50 = false;
+    float2 param_51 = ambient.frame.xy;
+    float zmW = lotPoint(param_48, param_49, param_50, param_51).z;
+    float2 param_52 = scene0 + float2(0.0, hSpanScene);
+    float param_53 = khS;
+    bool param_54 = false;
+    float2 param_55 = ambient.frame.xy;
+    float zmS = lotPoint(param_52, param_53, param_54, param_55).z;
+    float2 param_56 = scene0 + float2(0.0, -hSpanScene);
+    float param_57 = khN;
+    bool param_58 = false;
+    float2 param_59 = ambient.frame.xy;
+    float zmN = lotPoint(param_56, param_57, param_58, param_59).z;
+    float flatX = fast::max(vhE * (1.0 - smoothstep(0.01600000075995922088623046875, 0.02999999932944774627685546875, abs(zmE - lot0.z))), vhW * (1.0 - smoothstep(0.01600000075995922088623046875, 0.02999999932944774627685546875, abs(zmW - lot0.z))));
+    float flatY = fast::max(vhS * (1.0 - smoothstep(0.01600000075995922088623046875, 0.02999999932944774627685546875, abs(zmS - lot0.z))), vhN * (1.0 - smoothstep(0.01600000075995922088623046875, 0.02999999932944774627685546875, abs(zmN - lot0.z))));
+    float isHorizShelf = flatX * flatY;
+    float contE = vhE * (1.0 - smoothstep(0.180000007152557373046875, 0.36000001430511474609375, abs(khE - k0)));
+    float contW = vhW * (1.0 - smoothstep(0.180000007152557373046875, 0.36000001430511474609375, abs(khW - k0)));
+    float contS = vhS * (1.0 - smoothstep(0.23999999463558197021484375, 0.439999997615814208984375, abs(khS - k0)));
+    float contN = vhN * (1.0 - smoothstep(0.23999999463558197021484375, 0.439999997615814208984375, abs(khN - k0)));
+    float patchSupport = fast::max(isHorizShelf, fast::max(contE, contW) * fast::max(contS, contN));
+    float pairBias = mix(3.150000095367431640625, 2.349999904632568359375, patchSupport);
+    float dirAccum = 0.0;
+    float param_63;
+    float param_67;
+    for (int d = 0; d < 8; d++)
+    {
+        float2 dir = _1303[d];
+        float radAccum = 0.0;
+        for (int s = 0; s < 4; s++)
+        {
+            float stepPx = fast::max(_1326[s] * scale, float(s + 1) * 1.25);
+            float2 offPx = dir * stepPx;
+            float rScene = stepPx * invScale;
+            float2 param_60 = pixel + offPx;
+            float param_61 = scale;
+            int2 param_62 = limitPx;
+            float _1358 = sampleSmoothSpriteKey(param_60, param_61, param_62, param_63, depthMap, depthMapSmplr);
+            float vp = param_63;
+            float kp = _1358;
+            float2 param_64 = pixel - offPx;
+            float param_65 = scale;
+            int2 param_66 = limitPx;
+            float _1371 = sampleSmoothSpriteKey(param_64, param_65, param_66, param_67, depthMap, depthMapSmplr);
+            float vn = param_67;
+            float kn = _1371;
+            float3 lotP = lot0;
+            float3 lotN = lot0;
+            float wp = 0.0;
+            float wn = 0.0;
+            if (vp > 0.00999999977648258209228515625)
+            {
+                float2 param_68 = scene0 + (dir * rScene);
+                float param_69 = kp;
+                bool param_70 = false;
+                float2 param_71 = ambient.frame.xy;
+                lotP = lotPoint(param_68, param_69, param_70, param_71);
+                wp = vp * (1.0 - smoothstep(0.1500000059604644775390625, 0.3499999940395355224609375, length(lotP - lot0) - (0.0460000000894069671630859375 * rScene)));
+            }
+            if (vn > 0.00999999977648258209228515625)
+            {
+                float2 param_72 = scene0 - (dir * rScene);
+                float param_73 = kn;
+                bool param_74 = false;
+                float2 param_75 = ambient.frame.xy;
+                lotN = lotPoint(param_72, param_73, param_74, param_75);
+                wn = vn * (1.0 - smoothstep(0.1500000059604644775390625, 0.3499999940395355224609375, length(lotN - lot0) - (0.0460000000894069671630859375 * rScene)));
+            }
+            float wPair = wp * wn;
+            float chord = sqrt(fast::max(256.0 - (rScene * rScene), 12.0));
+            float pairObs = 0.0;
+            if (wPair > 0.00999999977648258209228515625)
+            {
+                float pairDz = ((kp - k0) + (kn - k0)) * 27.7128124237060546875;
+                pairObs = fast::clamp((pairDz - pairBias) / (0.7400000095367431640625 * chord), 0.0, 1.0) * wPair;
+            }
+            float shelfObs = 0.0;
+            if (isHorizShelf > 0.0199999995529651641845703125)
+            {
+                float pBest = 0.0;
+                if (vp > 0.0500000007450580596923828125)
+                {
+                    float dzP = lotP.z - lot0.z;
+                    float dxyP = length(lotP.xy - lot0.xy);
+                    float wSp = (vp * (1.0 - smoothstep(0.180000007152557373046875, 0.36000001430511474609375, dxyP))) * smoothstep(0.0350000001490116119384765625, 0.07999999821186065673828125, dzP);
+                    pBest = fast::max(pBest, fast::clamp(((dzP * 40.0) - 1.35000002384185791015625) / (0.579999983310699462890625 * chord), 0.0, 1.0) * wSp);
+                }
+                if (vn > 0.0500000007450580596923828125)
+                {
+                    float dzN = lotN.z - lot0.z;
+                    float dxyN = length(lotN.xy - lot0.xy);
+                    float wSn = (vn * (1.0 - smoothstep(0.180000007152557373046875, 0.36000001430511474609375, dxyN))) * smoothstep(0.0350000001490116119384765625, 0.07999999821186065673828125, dzN);
+                    pBest = fast::max(pBest, fast::clamp(((dzN * 40.0) - 1.35000002384185791015625) / (0.579999983310699462890625 * chord), 0.0, 1.0) * wSn);
+                }
+                shelfObs = pBest * isHorizShelf;
+            }
+            radAccum += (fast::max(pairObs, shelfObs) * _1574[s]);
+        }
+        float sliceNorm = radAccum / 1.480000019073486328125;
+        dirAccum += fast::clamp(sliceNorm / (1.0 + (0.300000011920928955078125 * sliceNorm)), 0.0, 1.0);
+    }
+    float supportGain = mix(0.180000007152557373046875, 1.0, patchSupport);
+    float occ = fast::clamp(((dirAccum * 0.125) * 1.34000003337860107421875) * supportGain, 0.0, 0.680000007152557373046875) * (1.0 - (0.300000011920928955078125 * snowCap));
+    out.color = float4(1.0 - occ, 0.0, 0.0, 1.0);
+    return out;
+}

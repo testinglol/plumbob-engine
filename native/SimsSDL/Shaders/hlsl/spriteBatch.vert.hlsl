@@ -67,21 +67,51 @@ void vert_main()
     float2 param = inst.rect.xy + (uv * inst.rect.zw);
     float param_1 = 0.0f;
     gl_Position = canvasPosition(param, param_1);
-    float _127;
-    if (inst.params.x > 0.0f)
+    bool isDepthMode = inst.params.y < (-0.5f);
+    float4 _131;
+    if (isDepthMode)
     {
-        _127 = 1.0f - uv.x;
+        _131 = float4(0.0f, 0.0f, 1.0f, 1.0f);
     }
     else
     {
-        _127 = uv.x;
+        _131 = inst.uvRect;
     }
-    float2 source = float2(_127, uv.y);
-    outUV = inst.uvRect.xy + (source * inst.uvRect.zw);
+    float4 uvRect = _131;
+    float2 _141;
+    if (isDepthMode)
+    {
+        _141 = inst.uvRect.xy;
+    }
+    else
+    {
+        _141 = 0.0f.xx;
+    }
+    float2 depthRange = _141;
+    float _153;
+    if (inst.params.x > 0.0f)
+    {
+        _153 = 1.0f - uv.x;
+    }
+    else
+    {
+        _153 = uv.x;
+    }
+    float2 source = float2(_153, uv.y);
+    outUV = uvRect.xy + (source * uvRect.zw);
     outTint = inst.tint;
-    outDepthInterval = float4(0.0f, 0.0f, inst.params.z, inst.params.w);
-    outOpacity = inst.params.y;
-    outUVRect = inst.uvRect;
+    outDepthInterval = float4(depthRange, inst.params.z, inst.params.w);
+    float _192;
+    if (isDepthMode)
+    {
+        _192 = 1.0f;
+    }
+    else
+    {
+        _192 = inst.params.y;
+    }
+    outOpacity = _192;
+    outUVRect = uvRect;
 }
 
 SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)

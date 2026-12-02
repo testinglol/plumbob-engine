@@ -440,6 +440,11 @@ internal sealed partial class LiveController
                 return modsOverlay.Controls(_canvas, Renderer.UIScale);
             }
 
+            if (Ui.SavesOverlay is { } savesOverlay)
+            {
+                return dialogControls.Count > 0 ? dialogControls : savesOverlay.Controls(_canvas, Renderer.UIScale);
+            }
+
             if (Ui.FamilyPicker is { } familyPicker)
             {
                 return familyPicker.Controls(_canvas, Renderer.UIScale);
@@ -596,6 +601,7 @@ internal sealed partial class LiveController
             if (Ui.Album.Visible) return "album";
             if (Ui.Credits is not null) return "credits";
             if (Ui.ModsOverlay is not null) return "mods";
+            if (Ui.SavesOverlay is not null) return "saves";
             if (Ui.FamilyPicker is not null) return "picker";
             if (Ui.GenericSimsCallPicker is not null) return "picker";
             if (Ui.OutfitPicker is not null) return "picker";
@@ -720,6 +726,20 @@ internal sealed partial class LiveController
                 return;
             }
 
+            if (!HasBlockingDialog && Ui.SavesOverlay is { } savesPressOverlay)
+            {
+                if (savesPressOverlay.PointerDown(point, _canvas, Renderer.UIScale))
+                {
+                    _savesOverlayGesture = true;
+                    PrimaryGesture = true;
+                    return;
+                }
+
+                Click(point);
+                PrimaryGesture = false;
+                return;
+            }
+
             if (!HasBlockingDialog && Ui.OutfitPicker is null
                 && Ui.GenericSimsCallPicker is { } callPicker
                 && callPicker.BeginOKPress(Local(point), LogicalCanvas))
@@ -827,6 +847,12 @@ internal sealed partial class LiveController
             return;
         }
 
+        if (_savesOverlayGesture)
+        {
+            Ui.SavesOverlay?.PointerDragged(point, _canvas, Renderer.UIScale);
+            return;
+        }
+
         if (_dialogButtonTracking)
         {
             Ui.GameDialog?.Hover(point, OverlayScale);
@@ -906,6 +932,14 @@ internal sealed partial class LiveController
             _modsOverlayGesture = false;
             PrimaryGesture = false;
             Ui.ModsOverlay?.PointerReleased(point, _canvas, Renderer.UIScale);
+            return;
+        }
+
+        if (_savesOverlayGesture)
+        {
+            _savesOverlayGesture = false;
+            PrimaryGesture = false;
+            Ui.SavesOverlay?.PointerReleased(point, _canvas, Renderer.UIScale);
             return;
         }
 
@@ -2106,6 +2140,10 @@ internal sealed partial class LiveController
                 else if (Ui.ModsOverlay is { } modsOverlay)
                 {
                     modsOverlay.Hover(point, _canvas, Renderer.UIScale);
+                }
+                else if (Ui.SavesOverlay is { } savesOverlay)
+                {
+                    savesOverlay.Hover(point, _canvas, Renderer.UIScale);
                 }
                 else if (Ui.FamilyPicker is { } familyPicker)
                 {

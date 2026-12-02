@@ -11,16 +11,17 @@ layout(set = 2, binding = 5) uniform sampler2D worldDepthMap;
 layout(set = 2, binding = 6) uniform sampler2D worldBackDepthMap;
 layout(set = 2, binding = 7) uniform sampler2D voxelMap;
 layout(set = 2, binding = 8) uniform sampler2D simMaskMap;
+layout(set = 2, binding = 9) uniform sampler2D sceneryDepthMap;
 #include "ambientUniforms.glsl"
 layout(location = 0) out vec4 color;
 #include "lotSurface.glsl"
 #include "architecture.glsl"
 
-const int SHADOW_STEPS = 140;
+const int SHADOW_STEPS = 168;
 const float MAX_CASTER_HEIGHT = 10.5;
 const float WINDOW_SILL = 0.75;
 const float WINDOW_TOP = 2.35;
-const float MARCH_K = 0.022;
+const float MARCH_K = 0.020;
 
 float riseAt(vec2 pixel, float z) {
     float ground = groundAt(pixel);
@@ -40,15 +41,16 @@ int effectiveRoomAt(ivec2 cell, int row, vec2 localU) {
     return dot(localU - 0.5, toward) >= 0.0 ? room : 0;
 }
 
-vec2 wallRay(vec3 here, float onFlatFloor, vec2 horizN) {
+vec3 wallRay(vec3 here, float onFlatFloor, vec2 horizN) {
     vec3 sun = ambient.sunLot.xyz;
     float across = length(sun.xy);
-    if (across < 1e-3) return vec2(1.0, 0.0);
+    if (across < 1e-3) return vec3(1.0, 0.0, 0.0);
     ivec2 maskTexSize = textureSize(indoorMap, 0);
     int maskBandH = indoorBandH(maskTexSize);
     int stories = max(1, maskTexSize.y / max(1, 5 * maskBandH));
     vec2 direction = sun.xy / across;
     float rise = sun.z / across;
+    float invAcross = length(sun) / across;
     vec2 start = here.xy + ambient.frame.w + horizN * (0.06 * (1.0 - onFlatFloor));
     float startZ = here.z;
     float topGuard = mix(0.0, 0.12, onFlatFloor);
@@ -61,6 +63,8 @@ vec2 wallRay(vec3 here, float onFlatFloor, vec2 horizN) {
     float maxDist = min(maxReachH, (float(stories) * STORY_HEIGHT + 1.5) / max(rise, 0.12));
     float vis = 1.0;
     float winHit = 0.0;
+    float wallOccTSum = 0.0;
+    float wallOccW = 0.0;
     float tPrev = 0.0;
     for (int i = 0; i < 64; i++) {
         if ((cell.x < 0 && stepDir.x <= 0) || (cell.x >= maskTexSize.x && stepDir.x >= 0) ||
@@ -128,7 +132,11 @@ vec2 wallRay(vec3 here, float onFlatFloor, vec2 horizN) {
                     }
                     float distFade = 1.0 - smoothstep(maxReachH * 0.86, maxReachH, tDiag);
                     float occ = wallV * (1.0 - winOpen) * distFade;
+                    float prevVis = vis;
                     vis = min(vis, 1.0 - occ);
+                    float dVis = max(0.0, prevVis - vis);
+                    wallOccTSum += dVis * (tDiag * invAcross);
+                    wallOccW += dVis;
                     winHit = max(winHit, winOpen * wallV * distFade);
                     if (vis <= 0.01) break;
                 }
@@ -197,7 +205,11 @@ vec2 wallRay(vec3 here, float onFlatFloor, vec2 horizN) {
                     }
                     float distFade = 1.0 - smoothstep(maxReachH * 0.86, maxReachH, t);
                     float occ = wallV * (1.0 - winOpen) * distFade;
+                    float prevVis = vis;
                     vis = min(vis, 1.0 - occ);
+                    float dVis = max(0.0, prevVis - vis);
+                    wallOccTSum += dVis * (t * invAcross);
+                    wallOccW += dVis;
                     winHit = max(winHit, winOpen * wallV * distFade);
                     if (vis <= 0.01) break;
                 }
@@ -207,7 +219,7 @@ vec2 wallRay(vec3 here, float onFlatFloor, vec2 horizN) {
         tPrev = t;
         if (alongX) next.x += delta.x; else next.y += delta.y;
     }
-    return vec2(vis, winHit * vis);
+    return vec3(vis, winHit * vis, wallOccW > 1e-4 ? wallOccTSum / wallOccW : 0.0);
 }
 
 int voxelAoRows(ivec2 oSize) {
@@ -396,11 +408,11 @@ float dynamicSimOccInterval(vec2 wp, vec2 wSize, float kMin, float kMax, float p
     return mix(mix(inSim.w, inSim.z, f.x), mix(inSim.x, inSim.y, f.x), f.y);
 }
 
-void stepSimCone2(vec3 qMid, vec3 dQ, float pad, float rPx, vec2 sunPerp, float distFade, vec2 wSize, inout vec2 simLaneLit) {
+void stepSimCone2(vec3 qMid, vec3 dQ, float pad, float rPx, vec2 simOffUnit, float distFade, vec2 wSize, inout vec2 simLaneLit) {
     if (ambient.shadowView.w <= 0.5) return;
     vec2 sceneMid = vec2(32.0 * (qMid.x - qMid.y), 16.0 * (qMid.x + qMid.y) - 40.0 * qMid.z) + ambient.frame.xy;
     vec2 wpMid = ambient.shadowView.xy + sceneMid * ambient.shadowView.z;
-    float rBound = 0.5 * rPx + 2.0;
+    float rBound = 0.65 * rPx + 2.0;
     if (wpMid.x < ambient.dynShadowBounds.x - rBound || wpMid.y < ambient.dynShadowBounds.y - rBound ||
         wpMid.x > ambient.dynShadowBounds.z + rBound || wpMid.y > ambient.dynShadowBounds.w + rBound) return;
     if (any(lessThan(wpMid, vec2(-3.0))) || any(greaterThanEqual(wpMid, wSize + 3.0))) return;
@@ -408,14 +420,14 @@ void stepSimCone2(vec3 qMid, vec3 dQ, float pad, float rPx, vec2 sunPerp, float 
     float dkHalf = 0.5 * abs(dQ.x + dQ.y + 0.8 * dQ.z);
     float kMin = kMid - dkHalf;
     float kMax = kMid + dkHalf;
-    if (rPx <= 1.25) {
+    if (rPx <= 0.75) {
         if (max(simLaneLit.x, simLaneLit.y) > 0.006) {
             float occ = dynamicSimOccInterval(wpMid, wSize, kMin, kMax, pad) * distFade;
             simLaneLit = min(simLaneLit, vec2(1.0 - occ));
         }
         return;
     }
-    vec2 off = sunPerp * (0.45 * rPx);
+    vec2 off = simOffUnit * (0.58 * rPx);
     if (simLaneLit.x > 0.006) {
         float occ0 = dynamicSimOccInterval(wpMid - off, wSize, kMin, kMax, pad) * distFade;
         simLaneLit.x = min(simLaneLit.x, 1.0 - occ0);
@@ -423,6 +435,78 @@ void stepSimCone2(vec3 qMid, vec3 dQ, float pad, float rPx, vec2 sunPerp, float 
     if (simLaneLit.y > 0.006) {
         float occ1 = dynamicSimOccInterval(wpMid + off, wSize, kMin, kMax, pad) * distFade;
         simLaneLit.y = min(simLaneLit.y, 1.0 - occ1);
+    }
+}
+
+float sceneryShellOcc(vec2 sp, vec2 scSize, float key, float shellDepth, float frontSoft) {
+    if (any(lessThan(sp, vec2(1.0))) || any(greaterThanEqual(sp, scSize - 1.0))) return 0.0;
+    vec4 wFront = textureGather(sceneryDepthMap, sp / scSize);
+    if (min(min(wFront.x, wFront.y), min(wFront.z, wFront.w)) >= 0.9999) return 0.0;
+    vec2 f = fract(sp - 0.5);
+    float backSoft = max(0.18, 0.45 * shellDepth);
+    vec4 vFront = step(wFront, vec4(0.9999));
+    vec4 bFront = (0.62 - wFront) / 0.003 - key;
+    vec4 shl = vFront * clamp((bFront + 0.55 * frontSoft) / frontSoft, 0.0, 1.0)
+                      * clamp((shellDepth - bFront) / backSoft, 0.0, 1.0);
+    return mix(mix(shl.w, shl.z, f.x), mix(shl.x, shl.y, f.x), f.y);
+}
+
+void stepSceneryCone4(
+    vec3 qMid,
+    vec3 dQ,
+    vec3 rotU,
+    vec3 rotV,
+    float rTiles,
+    float shellDepth,
+    float frontSoft,
+    float distFade,
+    vec2 scSize,
+    inout vec4 laneLit
+) {
+    float scScale = ambient.sceneryShadowView.z;
+    vec2 spMid = ambient.sceneryShadowView.xy + sceneOf(qMid) * scScale;
+    float marginPx = (rTiles * 42.0 + 3.0) * scScale + 2.0;
+    if (any(lessThan(spMid, vec2(-marginPx))) || any(greaterThanEqual(spMid, scSize + marginPx))) return;
+
+    float kMid = qMid.x + qMid.y + 0.8 * qMid.z;
+    float dkHalf = 0.5 * abs(dQ.x + dQ.y + 0.8 * dQ.z);
+    float effFront = frontSoft + dkHalf;
+    float effShell = shellDepth + dkHalf;
+
+    if (rTiles <= 0.022) {
+        if (max(max(laneLit.x, laneLit.y), max(laneLit.z, laneLit.w)) > 0.006) {
+            float occC = sceneryShellOcc(spMid, scSize, kMid, effShell, effFront) * distFade;
+            laneLit = min(laneLit, vec4(1.0 - occC));
+        }
+        return;
+    }
+
+    vec3 uScaled = rotU * rTiles;
+    vec3 vScaled = rotV * rTiles;
+    vec3 off0 =  uScaled * 0.16 + vScaled * 0.36;
+    vec3 off1 = -uScaled * 0.58 + vScaled * 0.30;
+    vec3 off2 = -uScaled * 0.44 - vScaled * 0.68;
+    vec3 off3 =  uScaled * 0.86 + vScaled * 0.02;
+
+    if (laneLit.x > 0.006) {
+        vec2 sp0 = spMid + vec2(32.0 * (off0.x - off0.y), 16.0 * (off0.x + off0.y) - 40.0 * off0.z) * scScale;
+        float occ0 = sceneryShellOcc(sp0, scSize, kMid + off0.x + off0.y + 0.8 * off0.z, effShell, effFront) * distFade;
+        laneLit.x = min(laneLit.x, 1.0 - occ0);
+    }
+    if (laneLit.y > 0.006) {
+        vec2 sp1 = spMid + vec2(32.0 * (off1.x - off1.y), 16.0 * (off1.x + off1.y) - 40.0 * off1.z) * scScale;
+        float occ1 = sceneryShellOcc(sp1, scSize, kMid + off1.x + off1.y + 0.8 * off1.z, effShell, effFront) * distFade;
+        laneLit.y = min(laneLit.y, 1.0 - occ1);
+    }
+    if (laneLit.z > 0.006) {
+        vec2 sp2 = spMid + vec2(32.0 * (off2.x - off2.y), 16.0 * (off2.x + off2.y) - 40.0 * off2.z) * scScale;
+        float occ2 = sceneryShellOcc(sp2, scSize, kMid + off2.x + off2.y + 0.8 * off2.z, effShell, effFront) * distFade;
+        laneLit.z = min(laneLit.z, 1.0 - occ2);
+    }
+    if (laneLit.w > 0.006) {
+        vec2 sp3 = spMid + vec2(32.0 * (off3.x - off3.y), 16.0 * (off3.x + off3.y) - 40.0 * off3.z) * scScale;
+        float occ3 = sceneryShellOcc(sp3, scSize, kMid + off3.x + off3.y + 0.8 * off3.z, effShell, effFront) * distFade;
+        laneLit.w = min(laneLit.w, 1.0 - occ3);
     }
 }
 
@@ -536,7 +620,7 @@ void stepHullCone4(
     if (any(lessThan(op1Mid, vec2(-marginPx))) || op1Mid.x >= float(oSize.x) + marginPx || op1Mid.y >= float(halfH) + marginPx) return;
 
     vec3 halfStepQ = 0.5 * dQ;
-    if (rTiles <= 0.048) {
+    if (rTiles <= 0.022) {
         if (max(max(laneLit.x, laneLit.y), max(laneLit.z, laneLit.w)) > 0.006) {
             float occC = evalHullInterval3D(qMid, halfStepQ, pad, kTop, oSize, halfH, topMarginHalf, sliceMax, lotSz, invVSize) * distFade;
             laneLit = min(laneLit, vec4(1.0 - occC));
@@ -545,22 +629,24 @@ void stepHullCone4(
     }
     vec3 uScaled = coneU * rTiles;
     vec3 vScaled = coneV * rTiles;
-    vec3 offA = uScaled * 0.56 + vScaled * 0.24;
-    vec3 offB = -uScaled * 0.24 + vScaled * 0.56;
+    vec3 off0 =  uScaled * 0.16 + vScaled * 0.36;
+    vec3 off1 = -uScaled * 0.58 + vScaled * 0.30;
+    vec3 off2 = -uScaled * 0.44 - vScaled * 0.68;
+    vec3 off3 =  uScaled * 0.86 + vScaled * 0.02;
     if (laneLit.x > 0.006) {
-        float occ0 = evalHullInterval3D(qMid - offA, halfStepQ, pad, kTop, oSize, halfH, topMarginHalf, sliceMax, lotSz, invVSize) * distFade;
+        float occ0 = evalHullInterval3D(qMid + off0, halfStepQ, pad, kTop, oSize, halfH, topMarginHalf, sliceMax, lotSz, invVSize) * distFade;
         laneLit.x = min(laneLit.x, 1.0 - occ0);
     }
     if (laneLit.y > 0.006) {
-        float occ1 = evalHullInterval3D(qMid - offB, halfStepQ, pad, kTop, oSize, halfH, topMarginHalf, sliceMax, lotSz, invVSize) * distFade;
+        float occ1 = evalHullInterval3D(qMid + off1, halfStepQ, pad, kTop, oSize, halfH, topMarginHalf, sliceMax, lotSz, invVSize) * distFade;
         laneLit.y = min(laneLit.y, 1.0 - occ1);
     }
     if (laneLit.z > 0.006) {
-        float occ2 = evalHullInterval3D(qMid + offB, halfStepQ, pad, kTop, oSize, halfH, topMarginHalf, sliceMax, lotSz, invVSize) * distFade;
+        float occ2 = evalHullInterval3D(qMid + off2, halfStepQ, pad, kTop, oSize, halfH, topMarginHalf, sliceMax, lotSz, invVSize) * distFade;
         laneLit.z = min(laneLit.z, 1.0 - occ2);
     }
     if (laneLit.w > 0.006) {
-        float occ3 = evalHullInterval3D(qMid + offA, halfStepQ, pad, kTop, oSize, halfH, topMarginHalf, sliceMax, lotSz, invVSize) * distFade;
+        float occ3 = evalHullInterval3D(qMid + off3, halfStepQ, pad, kTop, oSize, halfH, topMarginHalf, sliceMax, lotSz, invVSize) * distFade;
         laneLit.w = min(laneLit.w, 1.0 - occ3);
     }
 }
@@ -583,20 +669,22 @@ void clipAxisSlab(float orig, float dir, float lo, float hi, inout float tEnter,
 float rayRelT(float s, float dtBase, float sCap, float relTCap) {
     return s <= sCap
         ? (dtBase / MARCH_K) * (exp(MARCH_K * s) - 1.0)
-        : relTCap + 0.36 * (s - sCap);
+        : relTCap + 0.20 * (s - sCap);
 }
 
 float rayStepOf(float relT, float dtBase, float sCap, float relTCap) {
     if (relT <= 0.0) return 0.0;
     return relT <= relTCap
         ? log(1.0 + MARCH_K * relT / dtBase) / MARCH_K
-        : sCap + (relT - relTCap) / 0.36;
+        : sCap + (relT - relTCap) / 0.20;
 }
 
-vec3 sunMarchFast(vec3 here, float start, float canopyClearZ, float selfSimGuard, ivec2 vSize, int stories) {
+vec3 sunMarchFast(vec3 here, float start, float canopyClearZ, float selfSimGuard, float scenerySelfGuard, float ignPhase, float ignAngle, ivec2 vSize, int stories) {
     bool hasVoxels = vSize.x > 1;
     vec2 invVSize = 1.0 / vec2(max(vSize, ivec2(1)));
     vec2 wSize = vec2(textureSize(worldDepthMap, 0));
+    vec2 scSize = vec2(textureSize(sceneryDepthMap, 0));
+    bool hasScenery = ambient.sceneryShadowView.w > 0.5 && scSize.x > 1.5;
     bool hasOverhead = textureSize(overheadMap, 0).x > 1;
     int vAoRows = hasVoxels ? voxelAoRows(vSize) : 1;
     int vHalfH = vSize.x / 2 + 128 + 256 * vAoRows;
@@ -623,19 +711,20 @@ vec3 sunMarchFast(vec3 here, float start, float canopyClearZ, float selfSimGuard
     float minCanopyZ = ambient.contact.w + STORY_HEIGHT - 0.45;
     float maxReach = ambient.sunLot.w + 0.2;
     float maxT = min(maxReach, maxCasterH / max(sunDir.z, 0.14));
+    if (maxT <= start + 0.01) return vec3(1.0, 1.0, 0.0);
 
     float marginLo = -ambient.frame.w + 1.0 / max(ambient.frame.z, 1.0);
     vec2 marginHi = camLotSz + ambient.frame.w - 1.0 / max(ambient.frame.z, 1.0);
-    float gridEnter = start;
-    float gridExit = maxT;
-    clipAxisSlab(here.x, sunDir.x, marginLo, marginHi.x, gridEnter, gridExit);
-    clipAxisSlab(here.y, sunDir.y, marginLo, marginHi.y, gridEnter, gridExit);
-    if (gridEnter >= gridExit - 0.01) return vec3(1.0);
+    float lotEnter = start;
+    float lotExit = maxT;
+    clipAxisSlab(here.x, sunDir.x, marginLo, marginHi.x, lotEnter, lotExit);
+    clipAxisSlab(here.y, sunDir.y, marginLo, marginHi.y, lotEnter, lotExit);
+    bool hitsLotRegion = lotEnter < lotExit - 0.01;
 
     vec2 tVox = vec2(1e6, -1e6);
-    if (hasVoxels && ambient.voxShadowBounds.x <= ambient.voxShadowBounds.z && ambient.casterZBounds.x <= ambient.casterZBounds.y) {
-        float ve = gridEnter;
-        float vx = min(gridExit, (maxVoxelH + 0.25) / max(sunDir.z, 1e-4));
+    if (hitsLotRegion && hasVoxels && ambient.voxShadowBounds.x <= ambient.voxShadowBounds.z && ambient.casterZBounds.x <= ambient.casterZBounds.y) {
+        float ve = lotEnter;
+        float vx = min(lotExit, (maxVoxelH + 0.25) / max(sunDir.z, 1e-4));
         clipAxisSlab(here.x, sunDir.x, ambient.voxShadowBounds.x, ambient.voxShadowBounds.z, ve, vx);
         clipAxisSlab(here.y, sunDir.y, ambient.voxShadowBounds.y, ambient.voxShadowBounds.w, ve, vx);
         clipAxisSlab(here.z, sunDir.z, ambient.casterZBounds.x, ambient.casterZBounds.y, ve, vx);
@@ -643,9 +732,9 @@ vec3 sunMarchFast(vec3 here, float start, float canopyClearZ, float selfSimGuard
     }
 
     vec2 tRoof = vec2(1e6, -1e6);
-    if (hasOverhead && ambient.roofShadowBounds.x <= ambient.roofShadowBounds.z && ambient.casterZBounds.z <= ambient.casterZBounds.w) {
-        float re = gridEnter;
-        float rx = gridExit;
+    if (hitsLotRegion && hasOverhead && ambient.roofShadowBounds.x <= ambient.roofShadowBounds.z && ambient.casterZBounds.z <= ambient.casterZBounds.w) {
+        float re = lotEnter;
+        float rx = lotExit;
         clipAxisSlab(here.x, sunDir.x, ambient.roofShadowBounds.x, ambient.roofShadowBounds.z, re, rx);
         clipAxisSlab(here.y, sunDir.y, ambient.roofShadowBounds.y, ambient.roofShadowBounds.w, re, rx);
         clipAxisSlab(here.z, sunDir.z, max(minCanopyZ, ambient.casterZBounds.z), ambient.casterZBounds.w, re, rx);
@@ -653,11 +742,11 @@ vec3 sunMarchFast(vec3 here, float start, float canopyClearZ, float selfSimGuard
     }
 
     float wScale = max(ambient.shadowView.z, 0.5);
-    bool hasAnyDynSims = ambient.shadowView.w > 0.5 && ambient.dynShadowBounds.x <= ambient.dynShadowBounds.z;
+    bool hasAnyDynSims = hitsLotRegion && ambient.shadowView.w > 0.5 && ambient.dynShadowBounds.x <= ambient.dynShadowBounds.z;
     vec2 tSim = vec2(1e6, -1e6);
     if (hasAnyDynSims) {
-        float se = max(gridEnter, selfSimGuard - 0.18);
-        float sx = min(gridExit, (maxSimH + 0.25) / max(sunDir.z, 1e-4));
+        float se = max(lotEnter, selfSimGuard - 0.18);
+        float sx = min(lotExit, (maxSimH + 0.25) / max(sunDir.z, 1e-4));
         vec2 wpOrig = ambient.shadowView.xy + sceneOf(here) * ambient.shadowView.z;
         vec2 wpDir = sunProj * ambient.shadowView.z;
         float simPad = 1.6 * wScale + 0.25 * length(wpDir) + 4.0;
@@ -666,49 +755,81 @@ vec3 sunMarchFast(vec3 here, float start, float canopyClearZ, float selfSimGuard
         if (se <= sx) tSim = vec2(se, sx);
     }
 
-    float tEnter = min(tVox.x <= tVox.y ? tVox.x : 1e6,
-                   min(tRoof.x <= tRoof.y ? tRoof.x : 1e6,
-                       tSim.x <= tSim.y ? tSim.x : 1e6));
-    float tExit = max(tVox.x <= tVox.y ? tVox.y : -1e6,
-                  max(tRoof.x <= tRoof.y ? tRoof.y : -1e6,
-                      tSim.x <= tSim.y ? tSim.y : -1e6));
-    if (tEnter > tExit) return vec3(1.0);
+    vec2 tScn = vec2(1e6, -1e6);
+    vec2 tCore = vec2(1e6, -1e6);
+    if (hasScenery) {
+        float sce = max(start, scenerySelfGuard);
+        float scx = min(maxT, 7.2 / max(sunDir.z, 1e-4));
+        vec2 scOrig = ambient.sceneryShadowView.xy + sceneOf(here) * ambient.sceneryShadowView.z;
+        vec2 scDir = sunProj * ambient.sceneryShadowView.z;
+        float scPad = 14.0;
+        clipAxisSlab(scOrig.x, scDir.x, -scPad, scSize.x + scPad, sce, scx);
+        clipAxisSlab(scOrig.y, scDir.y, -scPad, scSize.y + scPad, sce, scx);
+        if (sce <= scx) tScn = vec2(sce, scx);
+        if (camLotSz.x > 4.5 && camLotSz.y > 4.5) {
+            float ce = start;
+            float cx = maxT;
+            clipAxisSlab(here.x, sunDir.x, 2.2, camLotSz.x - 2.2, ce, cx);
+            clipAxisSlab(here.y, sunDir.y, 2.2, camLotSz.y - 2.2, ce, cx);
+            if (ce <= cx) tCore = vec2(ce, cx);
+        }
+    }
 
-    float dtBase = clamp(1.55 / max(projLen, 20.0), 0.056, 0.068);
-    float sCap = log(0.36 / dtBase) / MARCH_K;
-    float relTCap = (0.36 - dtBase) / MARCH_K;
+    float tEnter = min(min(tVox.x <= tVox.y ? tVox.x : 1e6, tRoof.x <= tRoof.y ? tRoof.x : 1e6),
+                       min(tSim.x <= tSim.y ? tSim.x : 1e6, tScn.x <= tScn.y ? tScn.x : 1e6));
+    float tExit = max(max(tVox.x <= tVox.y ? tVox.y : -1e6, tRoof.x <= tRoof.y ? tRoof.y : -1e6),
+                      max(tSim.x <= tSim.y ? tSim.y : -1e6, tScn.x <= tScn.y ? tScn.y : -1e6));
+    if (tEnter > tExit) return vec3(1.0, 1.0, 0.0);
+
+    float dtBase = clamp(1.32 / max(projLen, 20.0), 0.048, 0.058);
+    float sCap = log(0.20 / dtBase) / MARCH_K;
+    float relTCap = (0.20 - dtBase) / MARCH_K;
     int iStart = max(0, int(floor(rayStepOf(tEnter - start, dtBase, sCap, relTCap))));
     int iEnd = min(SHADOW_STEPS, int(ceil(rayStepOf(tExit - start, dtBase, sCap, relTCap))) + 1);
-    if (iStart >= iEnd) return vec3(1.0);
+    if (iStart >= iEnd) return vec3(1.0, 1.0, 0.0);
     float sunChebRate = max(max(abs(sunDir.x), abs(sunDir.y)), 1e-4);
 
     vec3 sunDir3 = normalize(sunDir);
     vec3 refAxis = abs(sunDir3.z) < 0.92 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-    vec3 coneU = normalize(cross(sunDir3, refAxis));
-    vec3 coneV = cross(sunDir3, coneU);
+    vec3 baseU = normalize(cross(sunDir3, refAxis));
+    vec3 baseV = cross(sunDir3, baseU);
+    float phi = ignAngle * 6.2831853;
+    float cPhi = cos(phi);
+    float sPhi = sin(phi);
+    vec3 rotU = baseU * cPhi + baseV * sPhi;
+    vec3 rotV = -baseU * sPhi + baseV * cPhi;
+    vec2 simOffUnit = normalize(sunPerp * cPhi + sunDirPx * (0.35 * sPhi));
 
     vec4 laneLit = vec4(1.0);
     vec2 simLaneLit = vec2(1.0);
     float roofLit = 1.0;
+    float blockerTSum = 0.0;
+    float blockerW = 0.0;
     ivec2 prevWinCell = ivec2(-99999);
     int cachedBaseCode0 = 0;
 
     for (int i = iStart; i < iEnd; i++) {
         float t = start + rayRelT(float(i), dtBase, sCap, relTCap);
-        if (t >= gridExit) break;
-        float tNext = min(start + rayRelT(float(i + 1), dtBase, sCap, relTCap), gridExit);
+        if (t >= tExit) break;
+        float tNext = min(start + rayRelT(float(i + 1), dtBase, sCap, relTCap), tExit);
         float stepLen = tNext - t;
         if (stepLen <= 1e-4) break;
-        float tMid = t + 0.5 * stepLen;
+        float tMid = min(start + rayRelT(float(i) + ignPhase, dtBase, sCap, relTCap), tExit);
 
         bool inRoof = tRoof.x <= tRoof.y && tNext >= tRoof.x && t <= tRoof.y;
         bool inVox = tVox.x <= tVox.y && tNext >= tVox.x && t <= tVox.y;
         bool inSim = tSim.x <= tSim.y && tNext >= tSim.x && t <= tSim.y;
-        if (!inRoof && !inVox && !inSim) {
+        bool insideCore = tCore.x <= tCore.y && t >= tCore.x && tNext <= tCore.y;
+        bool inScn = tScn.x <= tScn.y && tNext >= tScn.x && t <= tScn.y && !insideCore;
+        if (!inRoof && !inVox && !inSim && !inScn) {
             float nextEnter = 1e6;
             if (tVox.x <= tVox.y && tVox.x > tNext) nextEnter = min(nextEnter, tVox.x);
             if (tRoof.x <= tRoof.y && tRoof.x > tNext) nextEnter = min(nextEnter, tRoof.x);
             if (tSim.x <= tSim.y && tSim.x > tNext) nextEnter = min(nextEnter, tSim.x);
+            if (tScn.x <= tScn.y) {
+                if (tScn.x > tNext) nextEnter = min(nextEnter, tScn.x);
+                else if (insideCore && tCore.y <= tScn.y && tCore.y > tNext) nextEnter = min(nextEnter, tCore.y);
+            }
             if (nextEnter >= 1e5) break;
             int jumpIdx = int(floor(rayStepOf(nextEnter - start, dtBase, sCap, relTCap))) - 1;
             if (jumpIdx > i) i = jumpIdx;
@@ -716,7 +837,9 @@ vec3 sunMarchFast(vec3 here, float start, float canopyClearZ, float selfSimGuard
         }
 
         vec3 qPrev = here + sunDir * t;
-        if (!inRoof && !inSim && hasColBounds &&
+        vec3 q = here + sunDir * tNext;
+        bool activeRoof = inRoof && max(qPrev.z, q.z) >= minCanopyZ;
+        if (!activeRoof && !inSim && !inScn && hasColBounds &&
             qPrev.x >= 0.0 && qPrev.y >= 0.0 && qPrev.x < sLotSz.x && qPrev.y < sLotSz.y) {
             ivec2 cg0 = clamp(ivec2(floor(qPrev.xy * 8.0)), ivec2(0), ivec2(vAoSize - 1));
             int y0 = vAoYBase + cg0.y;
@@ -725,8 +848,15 @@ vec3 sunMarchFast(vec3 here, float start, float canopyClearZ, float selfSimGuard
                 int dCheb = int(texelFetch(voxelMap, ivec2(vAoSize + cg0.x, y0), 0).a * 255.0 + 0.5);
                 if (dCheb >= 2) {
                     float tTarget = min(t + float(dCheb - 1) * 0.125 / sunChebRate, tExit);
-                    if (tRoof.x <= tRoof.y && tRoof.x > t) tTarget = min(tTarget, tRoof.x);
+                    if (tRoof.x <= tRoof.y && tRoof.y > t) {
+                        float tRoofActive = max(tRoof.x, (minCanopyZ - here.z) / max(sunDir.z, 1e-4));
+                        if (tRoofActive > t) tTarget = min(tTarget, tRoofActive);
+                    }
                     if (tSim.x <= tSim.y && tSim.x > t) tTarget = min(tTarget, tSim.x);
+                    if (tScn.x <= tScn.y) {
+                        if (tScn.x > t) tTarget = min(tTarget, tScn.x);
+                        if (insideCore && tCore.y > t) tTarget = min(tTarget, tCore.y);
+                    }
                     int jumpIdx = int(floor(rayStepOf(tTarget - start, dtBase, sCap, relTCap))) - 1;
                     if (jumpIdx > i) {
                         i = jumpIdx;
@@ -738,21 +868,22 @@ vec3 sunMarchFast(vec3 here, float start, float canopyClearZ, float selfSimGuard
         }
 
         vec3 qMid = here + sunDir * tMid;
-        vec3 q = here + sunDir * tNext;
         float relZPrev = qPrev.z - here.z;
         if (qMid.z - here.z > maxCasterH) break;
         float startFade = smoothstep(0.0, dtBase * 1.15, tMid - start);
         float distFade = (1.0 - smoothstep(maxReach * 0.86, maxReach, tMid)) * startFade;
 
+        float prevVis = min(roofLit, min(dot(laneLit, vec4(0.25)), 0.5 * (simLaneLit.x + simLaneLit.y)));
+
         if (inRoof && max(qPrev.z, q.z) >= minCanopyZ) {
             float roofPen = 0.082 * tMid + 0.055;
             float cOcc = canopyOcclusionAt(qMid.xy, canopyClearZ, qPrev.z, q.z, roofPen) * distFade;
             roofLit = min(roofLit, 1.0 - cOcc);
-            if (roofLit <= 0.005) break;
         }
 
-        if ((inVox || inSim) && relZPrev <= maxVoxelH) {
+        if (roofLit > 0.005 && (inVox || inSim || inScn) && relZPrev <= maxVoxelH) {
             vec3 dQ = sunDir * stepLen;
+            float rTiles = clamp(0.018 + 0.026 * tMid, 0.018, 0.25);
             if (inVox) {
                 bool checkHull = !hasColBounds || voxelColumnOverlap(qMid.xy, min(qPrev.z, q.z), max(qPrev.z, q.z), vAoSize, vAoYBase, sLotSz);
                 if (checkHull) {
@@ -778,37 +909,52 @@ vec3 sunMarchFast(vec3 here, float start, float canopyClearZ, float selfSimGuard
                         }
                     }
                     if (!skipWindow) {
-                        float rTiles = clamp(0.017 + 0.0165 * tMid, 0.017, 0.195);
                         float pad = 0.22 + 1.05 * rTiles;
-                        float kTop = 0.06 + 0.38 * rTiles;
-                        stepHullCone4(qMid, dQ, coneU, coneV, rTiles, pad, kTop, distFade, vSize, vHalfH, vTopMarginHalf, vSliceMax, sLotSz, invVSize, laneLit);
+                        float kTop = 0.10 + 0.55 * rTiles;
+                        stepHullCone4(qMid, dQ, rotU, rotV, rTiles, pad, kTop, distFade, vSize, vHalfH, vTopMarginHalf, vSliceMax, sLotSz, invVSize, laneLit);
                     }
                 }
             }
+            if (inScn && tMid >= scenerySelfGuard && relZPrev <= 7.0) {
+                float scnGate = smoothstep(scenerySelfGuard, scenerySelfGuard + 0.18, tMid) * distFade;
+                float canopyLift = smoothstep(0.85, 2.35, qMid.z - here.z);
+                float shellDepth = mix(0.58, 1.45, canopyLift);
+                float frontSoft = 0.22 + 0.045 * tMid;
+                stepSceneryCone4(qMid, dQ, rotU, rotV, rTiles, shellDepth, frontSoft, scnGate, scSize, laneLit);
+            }
             if (inSim && tMid >= selfSimGuard && relZPrev <= maxSimH) {
                 float simGate = smoothstep(selfSimGuard, selfSimGuard + 0.22, tMid) * distFade;
-                float rSimPx = clamp(0.35 + 0.34 * tMid, 0.35, 2.20) * wScale;
-                stepSimCone2(qMid, dQ, 0.18 + 0.02 * rSimPx, rSimPx, sunPerp, simGate, wSize, simLaneLit);
+                float rSimPx = clamp(0.35 + 0.48 * tMid, 0.35, 2.60) * wScale;
+                stepSimCone2(qMid, dQ, 0.18 + 0.02 * rSimPx, rSimPx, simOffUnit, simGate, wSize, simLaneLit);
             }
-            float maxLane = max(max(laneLit.x, laneLit.y), max(laneLit.z, laneLit.w));
-            float maxSim = max(simLaneLit.x, simLaneLit.y);
-            if (min(maxLane, maxSim) <= 0.005) {
-                roofLit = 0.0;
-                break;
-            }
+        }
+
+        float curVis = min(roofLit, min(dot(laneLit, vec4(0.25)), 0.5 * (simLaneLit.x + simLaneLit.y)));
+        float dOcc = max(0.0, prevVis - curVis);
+        if (dOcc > 1e-4) {
+            blockerTSum += dOcc * tMid;
+            blockerW += dOcc;
+        }
+        if (roofLit <= 0.005) break;
+        float maxLane = max(max(laneLit.x, laneLit.y), max(laneLit.z, laneLit.w));
+        float maxSim = max(simLaneLit.x, simLaneLit.y);
+        if (min(maxLane, maxSim) <= 0.005) {
+            roofLit = 0.0;
+            break;
         }
     }
     float hullVis = dot(laneLit, vec4(0.25));
     float simVis = 0.5 * (simLaneLit.x + simLaneLit.y);
     float combined = min(roofLit, min(hullVis, simVis));
-    return vec3(combined, combined, 1.0);
+    float avgBlockerT = blockerW > 1e-4 ? blockerTSum / blockerW : 0.0;
+    return vec3(combined, combined, avgBlockerT);
 }
 
 void main() {
     float ambScale = ambient.extent.w > 0.5 ? ambient.extent.w : 1.0;
     vec2 rawPx = (floor(gl_FragCoord.xy) + 0.5) * ambScale;
     if (rawPx.x >= ambient.extent.x || rawPx.y >= ambient.extent.y || ambient.sunLot.w <= 0.0 || ambient.params.z <= 0.001) {
-        color = vec4(1.0, 0.0, 1.0, 1.0);
+        color = vec4(1.0, 0.0, 1.0, 0.0);
         return;
     }
     ivec2 limitPx = max(ivec2(ambient.extent.xy) - 1, ivec2(0));
@@ -816,7 +962,7 @@ void main() {
     vec2 pixel = vec2(fullPx) + 0.5;
     vec4 centre = positionAt(pixel);
     if (centre.w > 0.75) {
-        color = vec4(1.0, 0.0, 1.0, 1.0);
+        color = vec4(1.0, 0.0, 1.0, 0.0);
         return;
     }
 
@@ -990,16 +1136,18 @@ void main() {
                 if (archWallMatch > 0.001) {
                     archWallMatch *= 1.0 - smoothstep(upLo, upHi, upCheck);
                     vec2 wallPlaneXY = matchedWallPos.xy - matchedWallN * 0.035;
-                    float frontOfWall = smoothstep(-0.025, 0.020, dot(here.xy - wallPlaneXY, matchedWallN));
+                    float frontOfWall = smoothstep(-0.30, -0.16, dot(here.xy - wallPlaneXY, matchedWallN));
                     if (hasVoxels && frontOfWall > 0.001) {
                         int vAoRows = voxelAoRows(vSize);
                         int vHalfH = vSize.x / 2 + 128 + 256 * vAoRows;
                         float vTopMarginHalf = float(64 + 256 * vAoRows);
                         ivec2 vSliceMax = ivec2(vSize.x - 1, vHalfH - 1);
                         vec2 lotSz = max(ambient.drift.zw, vec2(1.0));
-                        vec3 hullProbe = vec3(wallPlaneXY + matchedWallN * 0.14, here.z);
-                        float selfHull = frontOfWall * dualViewHullSolid(hullProbe, vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 0.09);
-                        archWallMatch *= 1.0 - smoothstep(0.20, 0.68, selfHull);
+                        float h0 = dualViewHullSolid(vec3(wallPlaneXY + matchedWallN * 0.05, here.z), vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 0.16);
+                        float hA = dualViewHullSolid(vec3(wallPlaneXY + matchedWallN * 0.16, here.z), vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 0.14);
+                        float hB = dualViewHullSolid(here + vec3(matchedWallN * 0.08, 0.0), vSize, vHalfH, vTopMarginHalf, vSliceMax, lotSz, 0.16);
+                        float selfHull = frontOfWall * max(h0, max(hA, hB));
+                        archWallMatch *= 1.0 - smoothstep(0.18, 0.58, selfHull);
                     }
                 }
             }
@@ -1035,16 +1183,25 @@ void main() {
         surfFaceLit = mix(faceLit, vertFaceLit, isVertical);
         selfShadow = mix(1.0, surfFaceLit, max(isVertical, roofCalm));
         if (selfShadow <= 0.01) {
-            color = vec4(0.0, 0.0, 0.0, 1.0);
+            color = vec4(0.0, 0.0, 0.0, 0.04);
             return;
         }
     }
 
-    vec2 wall = wallRay(hereSurf, onFlatFloor, mix(horizN, vec2(0.0), onDynamicSim));
+    vec3 wall = wallRay(hereSurf, onFlatFloor, mix(horizN, vec2(0.0), onDynamicSim));
     if (wall.x <= 0.01) {
-        color = vec4(0.0, 0.0, 0.0, 1.0);
+        color = vec4(0.0, 0.0, 0.0, clamp(wall.z / 7.5, 0.04, 1.0));
         return;
     }
+
+    int orient = int(ambient.clouds.z + 0.5);
+    vec2 camLotSz = max((orient & 1) == 0 ? ambient.drift.zw : ambient.drift.wz, vec2(1.0));
+    bool onOffLotSprite = centre.w < 0.25 && onFlatFloor < 0.5 &&
+        (hereSurf.x < 0.25 || hereSurf.y < 0.25 || hereSurf.x > camLotSz.x - 0.25 || hereSurf.y > camLotSz.y - 0.25);
+    float scenerySelfGuard = onOffLotSprite ? 1.05 : 0.05;
+    vec2 ignCoord = floor(gl_FragCoord.xy - floor(ambient.view.xy / ambScale + 0.5));
+    float ignPhase = fract(52.9829189 * fract(dot(ignCoord, vec2(0.06711056, 0.00583715))));
+    float ignAngle = fract(52.9829189 * fract(dot(ignCoord + vec2(17.0, 31.0), vec2(0.06711056, 0.00583715))));
 
     float hereRelZ = hereSurf.z - terrainBaseAt(hereSurf.xy, hereSurf.z);
     vec3 marchOrigin = hereSurf + vec3(horizN * (0.20 * isVertical), 0.0) + nLot * (0.18 * roofCalm);
@@ -1052,7 +1209,7 @@ void main() {
     marchStart = mix(marchStart, 0.06, onFlatFloor);
     float selfSimGuard = mix(0.10, 0.62, onDynamicSim);
     float canopyClearZ = hereRelZ + mix(0.20, -0.05, isVertical);
-    vec3 march = sunMarchFast(marchOrigin, marchStart, canopyClearZ, selfSimGuard, vSize, storiesCount);
+    vec3 march = sunMarchFast(marchOrigin, marchStart, canopyClearZ, selfSimGuard, scenerySelfGuard, ignPhase, ignAngle, vSize, storiesCount);
     float lit = min(min(wall.x, march.x), selfShadow);
     float window = 0.0;
     if (wall.y > 0.001 && march.x > 0.001) {
@@ -1060,5 +1217,11 @@ void main() {
         float inside = indoors(hereSurf + vec3(insideOffset, 0.0));
         window = inside * max(onFlatFloor, isVertical * surfFaceLit) * wall.y * march.x;
     }
-    color = vec4(lit, window, min(min(wall.x, march.y), selfShadow), march.z);
+    float wallOcc = 1.0 - wall.x;
+    float marchOcc = 1.0 - march.x;
+    float selfOcc = 1.0 - selfShadow;
+    float bSum = wallOcc * wall.z + marchOcc * march.z;
+    float bW = wallOcc + marchOcc + selfOcc;
+    float penumbra = bW > 1e-4 ? clamp((bSum / bW) / 7.5, 0.04, 1.0) : 0.0;
+    color = vec4(lit, window, min(min(wall.x, march.y), selfShadow), penumbra);
 }

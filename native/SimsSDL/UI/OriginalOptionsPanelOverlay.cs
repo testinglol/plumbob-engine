@@ -28,6 +28,11 @@ public sealed class OriginalOptionsPanelOverlay
 
     public record struct PlayOptionsState
     {
+        public const int CurrentSchemaVersion = 2;
+
+        [JsonPropertyName("schemaVersion")]
+        public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+
         [JsonPropertyName("autoCenter")]
         public bool AutoCenter { get; set; } = true;
 
@@ -62,7 +67,7 @@ public sealed class OriginalOptionsPanelOverlay
         public bool LivePIP { get; set; } = true;
 
         [JsonPropertyName("exportHTML")]
-        public bool ExportHTML { get; set; } = true;
+        public bool ExportHTML { get; set; } = false;
 
         [JsonPropertyName("sharpText")]
         public bool SharpText { get; set; } = true;
@@ -83,6 +88,16 @@ public sealed class OriginalOptionsPanelOverlay
 
         public readonly int Detail(DetailSetting setting) =>
             Math.Clamp(setting == DetailSetting.Terrain ? TerrainDetail : CharacterDetail, 0, 2);
+
+        public static PlayOptionsState NormalizeLoaded(PlayOptionsState parsed, bool hadExplicitSchemaVersion)
+        {
+            if (!hadExplicitSchemaVersion || parsed.SchemaVersion < CurrentSchemaVersion)
+            {
+                parsed.ExportHTML = false;
+                parsed.SchemaVersion = CurrentSchemaVersion;
+            }
+            return parsed;
+        }
     }
 
     public enum DetailSetting

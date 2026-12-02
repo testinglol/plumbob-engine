@@ -1472,6 +1472,16 @@ internal sealed partial class LiveController
             return true;
         }
 
+        if (Ui.Neighborhood is not null && Ui.SavesOverlay is { } savesOverlay)
+        {
+            if (savesOverlay.Click(point, _canvas, Renderer.UIScale) is { } saveAction)
+            {
+                HandleSavesOverlay(saveAction);
+            }
+
+            return true;
+        }
+
         if (Ui.Neighborhood is not null && Ui.FamilyPicker is { } picker)
         {
             if (picker.Click(point, _canvas, Renderer.UIScale) is { } action)
@@ -1612,6 +1622,21 @@ internal sealed partial class LiveController
                 isBackspace: key is Key.Backspace or Key.Delete) is { } modAction)
             {
                 HandleModsOverlay(modAction);
+            }
+
+            return true;
+        }
+
+        if (Ui.SavesOverlay is { } savesOverlay)
+        {
+            if (savesOverlay.KeyPress(
+                isUp: key is Key.Up or Key.Left,
+                isDown: key is Key.Down or Key.Right,
+                isEnter: key is Key.Enter,
+                isEscape: key is Key.Escape,
+                isBackspace: key is Key.Backspace or Key.Delete) is { } saveAction)
+            {
+                HandleSavesOverlay(saveAction);
             }
 
             return true;

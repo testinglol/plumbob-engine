@@ -356,7 +356,7 @@ public sealed partial class SeasonsPlugin : ISimsPlugin
         bb["sky.sunrise"] = rise;
         bb["sky.sunset"] = set;
         bb["sky.cloudCover"] = cover;
-        bb["sky.cloudShade"] = Param("cloudShade", 0.35f * cover);
+        bb["sky.cloudShade"] = 0f;
         bb["sky.cloudHeight"] = Param("cloudHeight", 18f);
         bb["sky.windX"] = Param("windX");
         bb["sky.windY"] = Param("windY");
@@ -400,7 +400,7 @@ public sealed partial class SeasonsPlugin : ISimsPlugin
             SurfaceMode: mode,
             SurfaceAmount: amount,
             CloudCover: cover,
-            CloudShade: Param("cloudShade", 0.35f * cover),
+            CloudShade: 0f,
             CloudHeight: Param("cloudHeight", 18f),
             Precipitation: rain,
             Wetness: wetness,

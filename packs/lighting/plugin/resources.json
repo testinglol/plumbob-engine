@@ -1,10 +1,20 @@
 {
-  "downloads/local.lighting/shaders/ambient.frag.msl": "8e208606d56395d4f0974f56624b0b71ec694712bf0211b4e2c1eb0512f25ba4",
-  "downloads/local.lighting/shaders/ambient.frag.spv": "8a7e842bf47ba42b772859e53a6d5cae4a4a3194c8d3cfbad49a385940aa5112",
-  "downloads/local.lighting/shaders/ambientblur.frag.msl": "dccc18d5dc87d4213d1fee9ffbaf76c33498be6c0bbf83a96b0fc9248f9ea6f6",
-  "downloads/local.lighting/shaders/ambientblur.frag.spv": "81aa9d4b676a9b888d04b37c251ac828ae7bd775483317a875779e62127bafe3",
-  "downloads/local.lighting/shaders/radiance.frag.msl": "9ec514cfb59804e6889fa41636a2ee1f2a2d60237fc690b07d982f9b7d24e890",
-  "downloads/local.lighting/shaders/radiance.frag.spv": "dbe60a314df0be98e2766626a4931089f9010d3434ff6d2d6bf32a07615a76c3",
-  "downloads/local.lighting/shaders/sunshadow.frag.msl": "8d49afb953ff84ca8aec62737332b8578d961a31b91588adf1b191b6f053e0bb",
-  "downloads/local.lighting/shaders/sunshadow.frag.spv": "facf7b36b14b34155e2485dd2d8bfa930612c81b3a4a4beec2cf15539f318259"
+  "downloads/local.lighting/shaders/ambient.frag.msl": "df583c1bd417129efc62a5ff6a18e9c1321d2883bb772feb900cff33f89db0f7",
+  "downloads/local.lighting/shaders/ambient.frag.spv": "5f0bc2bf8cde96484d7394a04e2103db23e8ca11ff5274858c9662043b038abe",
+  "downloads/local.lighting/shaders/ambientblur.frag.msl": "d7f7431cba4369efa74a4e6efc5d82d261a7348e190708e2d3e1b0eb9d548f93",
+  "downloads/local.lighting/shaders/ambientblur.frag.spv": "0230b1658997bca208f48dbcb7b6df5fe7dcd6d1bdad9fa6f04b0ece73b8d66c",
+  "downloads/local.lighting/shaders/ambientdebug.frag.msl": "a1fc71d043de6f007c28c7214cd7b6eceae4698be3a307abc77686446f8b59cf",
+  "downloads/local.lighting/shaders/ambientdebug.frag.spv": "5621b14205d058362ab821e9bc0c35194ae66ced13f16b11a0f3789e580cfe87",
+  "downloads/local.lighting/shaders/aodebugaa.frag.msl": "57d024ddd315b06e0e83b39242aa176bda6a6ac4bf9cc1562027ec915d222b10",
+  "downloads/local.lighting/shaders/aodebugaa.frag.spv": "2f23030ddd1e195af0fab426b3fdfbf9a0f012d5e3978577a8fde1a65691e5f2",
+  "downloads/local.lighting/shaders/objectao.frag.msl": "ee5bce4b5e37ec607616da246c6213f08fb47ee35ea1b62b532321246a273fae",
+  "downloads/local.lighting/shaders/objectao.frag.spv": "6f77cc7805bb247312b30bfd31254c232f1bd5c70f9f9a1fc3ec1872ee938070",
+  "downloads/local.lighting/shaders/objectaofilter.frag.msl": "c5a054015ffbd343eaa6c195407833792ecb7875e2a7768b0d11378ac4abffaa",
+  "downloads/local.lighting/shaders/objectaofilter.frag.spv": "0daa8ece8df97eb434bed7bc5c46461166101329fc68dd57fbfa3affdb4e1f4a",
+  "downloads/local.lighting/shaders/radiance.frag.msl": "5f2d1a25d42144ce8e8deef9b4a05c8b11e289f55b59e1652138f1d50ba0bfbf",
+  "downloads/local.lighting/shaders/radiance.frag.spv": "956c02d07d40f7caacb2a421b0c03aebfd3f6d1e5e187229ff226ff4467c6dd1",
+  "downloads/local.lighting/shaders/sunfilter.frag.msl": "aa16d33b081003227e15175225564868e85e4f7b4cad852b3237da1d2b76bdd9",
+  "downloads/local.lighting/shaders/sunfilter.frag.spv": "a21a9f07de5a661cc111cd4ab7d71238506c7f2254875e4d6a0a1f27814bf62e",
+  "downloads/local.lighting/shaders/sunshadow.frag.msl": "0ef501ac00fa92ea3226d437d729f335b97504ad0b311d2d986093258bb80597",
+  "downloads/local.lighting/shaders/sunshadow.frag.spv": "a40ba9ee22f4d54ffbf1863af33b0ffe29aa9d054488232465b4b32c4984dfef"
 }

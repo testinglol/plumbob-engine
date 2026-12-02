@@ -108,20 +108,50 @@ vertex main0_out main0(constant Quad& quad [[buffer(0)]], const device Vertices&
     float2 param = inst.rect.xy + (uv * inst.rect.zw);
     float param_1 = 0.0;
     out.gl_Position = canvasPosition(param, param_1, quad);
-    float _127;
-    if (inst.params.x > 0.0)
+    bool isDepthMode = inst.params.y < (-0.5);
+    float4 _131;
+    if (isDepthMode)
     {
-        _127 = 1.0 - uv.x;
+        _131 = float4(0.0, 0.0, 1.0, 1.0);
     }
     else
     {
-        _127 = uv.x;
+        _131 = inst.uvRect;
     }
-    float2 source = float2(_127, uv.y);
-    out.outUV = inst.uvRect.xy + (source * inst.uvRect.zw);
+    float4 uvRect = _131;
+    float2 _141;
+    if (isDepthMode)
+    {
+        _141 = inst.uvRect.xy;
+    }
+    else
+    {
+        _141 = float2(0.0);
+    }
+    float2 depthRange = _141;
+    float _153;
+    if (inst.params.x > 0.0)
+    {
+        _153 = 1.0 - uv.x;
+    }
+    else
+    {
+        _153 = uv.x;
+    }
+    float2 source = float2(_153, uv.y);
+    out.outUV = uvRect.xy + (source * uvRect.zw);
     out.outTint = inst.tint;
-    out.outDepthInterval = float4(0.0, 0.0, inst.params.z, inst.params.w);
-    out.outOpacity = inst.params.y;
-    out.outUVRect = inst.uvRect;
+    out.outDepthInterval = float4(depthRange, inst.params.z, inst.params.w);
+    float _192;
+    if (isDepthMode)
+    {
+        _192 = 1.0;
+    }
+    else
+    {
+        _192 = inst.params.y;
+    }
+    out.outOpacity = _192;
+    out.outUVRect = uvRect;
     return out;
 }
