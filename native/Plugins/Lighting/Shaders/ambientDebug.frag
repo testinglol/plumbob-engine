@@ -1041,7 +1041,7 @@ float matchArchWall(vec3 rawHere, vec2 sceneXY, float rawKey, float nSurfX, out 
             ivec2 cell = baseCell + ivec2(cx, cy);
             if (cell.x < 0 || cell.y < 0 || cell.x >= mSize.x || cell.y >= bandH) continue;
             int baseCode = maskCatFast(cell, 1, 0, mSize, bandH, stories);
-            float base0 = baseCode == 0 ? shifted.z : ambient.contact.w + float(baseCode - 1) / 8.0;
+            float base0 = baseCode == 0 ? terrainBaseAt(vec2(cell) + 0.5 - ambient.frame.w, ambient.contact.w) : ambient.contact.w + float(baseCode - 1) / 8.0;
             int rBase = clamp(int(floor((shifted.z - base0) / STORY_HEIGHT)), 0, stories - 1);
             int wBits = 0;
             for (int rOff = 0; rOff <= 2; rOff++) {
@@ -1158,11 +1158,16 @@ float matchArchWall(vec3 rawHere, vec2 sceneXY, float rawKey, float nSurfX, out 
     return bestW;
 }
 
-float spriteWallProximityAO(vec3 here, int row) {
+float spriteWallProximityAO(vec3 here, int row, float storySpriteZ) {
     vec2 at = here.xy + ambient.frame.w;
     ivec2 cell = ivec2(floor(at));
     vec2 u = fract(at);
     int wEdges = maskCatAt(cell, 3, row);
+    if (storySpriteZ > 0.32) {
+        int upMask = ((wEdges & 0x40) != 0 ? 0x03 : 0) | ((wEdges & 0x80) != 0 ? 0x3C : 0);
+        wEdges &= upMask;
+    }
+    wEdges &= 0x3F;
     if (wEdges == 0) return 0.0;
     const float REACH = 0.44;
     float occ = 0.0;
@@ -1748,7 +1753,8 @@ void main() {
             ? max(20.0, (here.z - ambient.contact.w) * 40.0)
             : riseAt(pixel, p.z);
     }
-    float onGround = 1.0 - smoothstep(2.0, 6.0, riseHere);
+    float onGround = (1.0 - smoothstep(2.0, 6.0, riseHere))
+        * (centre.w > 0.25 ? 1.0 : smoothstep(0.45, 0.75, dot(nSurf, WORLD_UP)));
     vec4 lift = textureSize(liftMap, 0).x > 1 ? texelFetch(liftMap, fullPx, 0) : vec4(0.0);
     bool onSnow = lift.z > 0.5;
     if (onSnow) {
@@ -1945,7 +1951,7 @@ void main() {
 
     float inside = 0.0;
     if (ambient.sunLot.w > 0.0) {
-        vec2 insideOffset = mix(horizN * 0.25, vec2(0.0), onFlatFloor);
+        vec2 insideOffset = horizN * (0.25 * isVertical);
         inside = indoors(hereSurf + vec3(insideOffset, 0.0));
     }
 
@@ -2008,7 +2014,7 @@ void main() {
             float rootFade = 1.0 - smoothstep(0.02, 0.26, storySpriteZ);
             worldSpriteOcc += 0.25 * selfBase * rootFade;
         }
-        float wallCrevice = spriteWallProximityAO(hereObj, spriteRow) * (1.0 - smoothstep(STORY_HEIGHT - 0.35, STORY_HEIGHT, storySpriteZ));
+        float wallCrevice = spriteWallProximityAO(hereObj, spriteRow, storySpriteZ) * (1.0 - smoothstep(STORY_HEIGHT - 0.35, STORY_HEIGHT, storySpriteZ));
         worldSpriteOcc += 0.25 * wallCrevice;
         worldSpriteOcc = clamp(worldSpriteOcc, 0.0, 0.44) * isObjectSprite;
         float combinedObjOcc = 1.0 - (1.0 - creviceOcc) * (1.0 - worldSpriteOcc * (1.0 - 0.45 * creviceOcc));

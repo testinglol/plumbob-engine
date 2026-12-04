@@ -282,7 +282,7 @@ float matchArchWall(vec3 rawHere, vec2 sceneXY, float rawKey, float nSurfX, out 
             ivec2 cell = baseCell + ivec2(cx, cy);
             if (cell.x < 0 || cell.y < 0 || cell.x >= mSize.x || cell.y >= bandH) continue;
             int baseCode = maskCatFast(cell, 1, 0, mSize, bandH, stories);
-            float base0 = baseCode == 0 ? shifted.z : ambient.contact.w + float(baseCode - 1) / 8.0;
+            float base0 = baseCode == 0 ? terrainBaseAt(vec2(cell) + 0.5 - ambient.frame.w, ambient.contact.w) : ambient.contact.w + float(baseCode - 1) / 8.0;
             int rBase = clamp(int(floor((shifted.z - base0) / STORY_HEIGHT)), 0, stories - 1);
             int wBits = 0;
             for (int rOff = 0; rOff <= 2; rOff++) {
@@ -1093,7 +1093,8 @@ void main() {
                 ? max(20.0, (here.z - ambient.contact.w) * 40.0)
                 : riseAt(pixel, p.z);
         }
-        float onGround = 1.0 - smoothstep(2.0, 6.0, riseHere);
+        float onGround = (1.0 - smoothstep(2.0, 6.0, riseHere))
+            * (centre.w > 0.25 ? 1.0 : smoothstep(0.45, 0.75, dot(nSurf, WORLD_UP)));
         if (onSnow) {
             here += vec3(0.5 * lift.x, 0.5 * lift.x, lift.y);
             onGround = 1.0;
@@ -1218,7 +1219,7 @@ void main() {
     float lit = min(min(wall.x, march.x), selfShadow);
     float window = 0.0;
     if (wall.y > 0.001 && march.x > 0.001) {
-        vec2 insideOffset = mix(horizN * 0.25, vec2(0.0), onFlatFloor);
+        vec2 insideOffset = horizN * (0.25 * isVertical);
         float inside = indoors(hereSurf + vec3(insideOffset, 0.0));
         window = inside * max(onFlatFloor, isVertical * surfFaceLit) * wall.y * march.x;
     }
