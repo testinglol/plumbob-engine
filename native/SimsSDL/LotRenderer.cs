@@ -169,6 +169,7 @@ public sealed partial class LotRenderer : IDisposable
     private IReadOnlyList<LotScene.Sprite> _surroundingsDecorations = [];
     private IReadOnlyList<SimsNative.Plugins.PluginSceneryInstance> _surroundingsScenery = [];
     private int _surroundingsMargin;
+    private long _surroundingsGeneration;
     private List<MeshSlice?> _meshSlices = [];
     private readonly GPUBuffer?[] _dynamicMeshRing = new GPUBuffer?[3];
     private int _dynamicMeshRingSlot;
@@ -711,6 +712,7 @@ public sealed partial class LotRenderer : IDisposable
         _surroundingsDecorations = [];
         _surroundingsScenery = [];
         _surroundingsMargin = 0;
+        _surroundingsGeneration++;
         _sceneryProjDecorations = null;
         _sceneryShadowDecorations = null;
         _sceneryShadowKey = string.Empty;
@@ -901,14 +903,14 @@ public sealed partial class LotRenderer : IDisposable
 
     public void LoadScene(string path, long revision = 0)
     {
-        (LotScene Scene, List<byte[]> Pixels) loaded = LotScene.Load(path);
+        var loaded = LotScene.LoadMetadataWithRoot(path);
         PreparedScene prepared = PrepareScene(loaded, path, SnapshotCachedTextureSpecs(), deferMasks: false, gpu: GPU);
         GPU.BatchingUploads(() => Install(prepared, path, revision));
     }
 
     internal static (object Prepared, LotScene Scene) PrepareSceneForThumbnail(string path, GPUContext gpu)
     {
-        (LotScene Scene, List<byte[]> Pixels) loaded = LotScene.Load(path);
+        var loaded = LotScene.LoadMetadataWithRoot(path);
         PreparedScene prepared = PrepareScene(loaded, path, new Dictionary<string, (int Width, int Height, bool Depth8, PickerAlphaMask? Mask)>(), deferMasks: true, gpu: gpu);
         return (prepared, loaded.Scene);
     }
@@ -943,7 +945,7 @@ public sealed partial class LotRenderer : IDisposable
     }
 
     private static PreparedScene PrepareScene(
-        (LotScene Scene, List<byte[]> Pixels) loaded,
+        (LotScene Scene, string PixelRoot) loaded,
         string path,
         Dictionary<string, (int Width, int Height, bool Depth8, PickerAlphaMask? Mask)> cachedSpecs,
         bool deferMasks = false,
@@ -975,6 +977,11 @@ public sealed partial class LotRenderer : IDisposable
         var uploadKeys = new Dictionary<int, GPUContext.SharedTextureKey>(workIndices.Count);
         if (workIndices.Count > 0)
         {
+            var workTextures = new List<LotScene.Texture>(workIndices.Count);
+            for (int i = 0; i < workIndices.Count; i++)
+                workTextures.Add(loaded.Scene.Textures[workIndices[i]]);
+            List<byte[]> workPixels = LotScene.ReadPixelsFromResolvedRoot(workTextures, loaded.PixelRoot);
+
             if (workIndices.Count >= 8)
             {
                 var slots = new (int Width, int Height, bool Depth8, byte[] Pixels)[workIndices.Count];
@@ -986,7 +993,7 @@ public sealed partial class LotRenderer : IDisposable
                     try
                     {
                         var info = loaded.Scene.Textures[texIndex];
-                        var raw = loaded.Pixels[texIndex];
+                        var raw = workPixels[i];
                         if (!deferMasks)
                             masks[texIndex] = PickerAlphaMask.FromTexture(info, raw);
                         var prep = PrepareUpload(info, raw);
@@ -1017,10 +1024,11 @@ public sealed partial class LotRenderer : IDisposable
             }
             else
             {
-                foreach (int texIndex in workIndices)
+                for (int i = 0; i < workIndices.Count; i++)
                 {
+                    int texIndex = workIndices[i];
                     var info = loaded.Scene.Textures[texIndex];
-                    var raw = loaded.Pixels[texIndex];
+                    var raw = workPixels[i];
                     if (!deferMasks)
                         masks[texIndex] = PickerAlphaMask.FromTexture(info, raw);
                     var prep = PrepareUpload(info, raw);
@@ -1078,7 +1086,7 @@ public sealed partial class LotRenderer : IDisposable
             {
                 if (epoch == _sceneLoadEpoch && revision >= _newestRequestedRevision)
                 {
-                    var decoded = LotScene.Load(path);
+                    var decoded = LotScene.LoadMetadataWithRoot(path);
                     prepared = PrepareScene(decoded, path, cachedSpecs, deferMasks, gpu);
                 }
             }
@@ -1158,6 +1166,178 @@ public sealed partial class LotRenderer : IDisposable
         }
 
         return false;
+    }
+
+    private static bool CanReuseSurroundings(LotScene previous, LotScene next)
+    {
+        if (previous.House != next.House ||
+            previous.LotWidth != next.LotWidth ||
+            previous.LotHeight != next.LotHeight ||
+            previous.Camera != next.Camera ||
+            previous.OriginX != next.OriginX ||
+            previous.OriginY != next.OriginY ||
+            previous.Width != next.Width ||
+            previous.Height != next.Height)
+        {
+            return false;
+        }
+
+        if (!ReadOnlyListSequenceEqual(previous.TerrainHeights, next.TerrainHeights) ||
+            !ReadOnlyListSequenceEqual(previous.TerrainVertices, next.TerrainVertices) ||
+            !ReadOnlyListSequenceEqual(previous.SceneryTypes, next.SceneryTypes))
+        {
+            return false;
+        }
+
+        return Level1FloorsEqual(previous.Meshes, next.Meshes);
+    }
+
+    private static bool ReadOnlyListSequenceEqual<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        var cmp = EqualityComparer<T>.Default;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!cmp.Equals(a[i], b[i])) return false;
+        }
+
+        return true;
+    }
+
+    private static bool Level1FloorsEqual(IReadOnlyList<LotScene.Mesh>? a, IReadOnlyList<LotScene.Mesh>? b)
+    {
+        int ac = a?.Count ?? 0;
+        int bc = b?.Count ?? 0;
+        int ai = 0;
+        int bi = 0;
+        while (true)
+        {
+            while (ai < ac && !(a![ai].Floor is not null && (a[ai].Level ?? 1) == 1)) ai++;
+            while (bi < bc && !(b![bi].Floor is not null && (b[bi].Level ?? 1) == 1)) bi++;
+            if (ai >= ac || bi >= bc)
+                return ai >= ac && bi >= bc;
+            if (!Equals(a![ai].Floor, b![bi].Floor))
+                return false;
+            ai++;
+            bi++;
+        }
+    }
+
+    private bool TryRemapSurroundingsTextures(
+        LotScene previousScene,
+        Dictionary<string, int> fileMap,
+        out List<(LotScene.Mesh Mesh, MeshSlice Slice)> remappedRoads,
+        out List<LotScene.Sprite> remappedDecorations)
+    {
+        remappedRoads = [];
+        remappedDecorations = [];
+        IReadOnlyList<LotScene.Texture> prevTextures = previousScene.Textures;
+
+        bool TryMap(int oldIndex, out int newIndex)
+        {
+            if ((uint)oldIndex >= (uint)prevTextures.Count)
+            {
+                newIndex = -1;
+                return false;
+            }
+
+            return fileMap.TryGetValue(prevTextures[oldIndex].File, out newIndex);
+        }
+
+        bool TryMapOptional(int? oldIndex, out int? newIndex)
+        {
+            if (oldIndex is not int idx)
+            {
+                newIndex = null;
+                return true;
+            }
+
+            if (!TryMap(idx, out int mapped))
+            {
+                newIndex = null;
+                return false;
+            }
+
+            newIndex = mapped;
+            return true;
+        }
+
+        bool TryMapZoom(LotScene.ZoomImage? zoom, out LotScene.ZoomImage? mappedZoom)
+        {
+            if (zoom is null)
+            {
+                mappedZoom = null;
+                return true;
+            }
+
+            if (!TryMap(zoom.Texture, out int tex) || !TryMapOptional(zoom.DepthTexture, out int? depthTex))
+            {
+                mappedZoom = null;
+                return false;
+            }
+
+            mappedZoom = tex == zoom.Texture && depthTex == zoom.DepthTexture
+                ? zoom
+                : zoom with { Texture = tex, DepthTexture = depthTex };
+            return true;
+        }
+
+        remappedRoads = new List<(LotScene.Mesh Mesh, MeshSlice Slice)>(_surroundingsRoads.Count);
+        for (int i = 0; i < _surroundingsRoads.Count; i++)
+        {
+            var (mesh, slice) = _surroundingsRoads[i];
+            if (!TryMap(mesh.Texture, out int tex) ||
+                !TryMapOptional(mesh.NearTexture, out int? nearTex) ||
+                !TryMapOptional(mesh.FarTexture, out int? farTex))
+            {
+                return false;
+            }
+
+            LotScene.Mesh mappedMesh = tex == mesh.Texture && nearTex == mesh.NearTexture && farTex == mesh.FarTexture
+                ? mesh
+                : mesh with { Texture = tex, NearTexture = nearTex, FarTexture = farTex };
+            remappedRoads.Add((mappedMesh, slice));
+        }
+
+        remappedDecorations = new List<LotScene.Sprite>(_surroundingsDecorations.Count);
+        for (int i = 0; i < _surroundingsDecorations.Count; i++)
+        {
+            LotScene.Sprite sp = _surroundingsDecorations[i];
+            if (!TryMap(sp.Texture, out int tex) ||
+                !TryMapOptional(sp.DepthTexture, out int? depthTex) ||
+                !TryMapZoom(sp.Near, out LotScene.ZoomImage? near) ||
+                !TryMapZoom(sp.Far, out LotScene.ZoomImage? far) ||
+                !TryMapZoom(sp.FloorShadow, out LotScene.ZoomImage? shadow) ||
+                !TryMapZoom(sp.FloorShadowNear, out LotScene.ZoomImage? shadowNear) ||
+                !TryMapZoom(sp.FloorShadowFar, out LotScene.ZoomImage? shadowFar))
+            {
+                return false;
+            }
+
+            LotScene.Sprite mappedSprite =
+                tex == sp.Texture &&
+                depthTex == sp.DepthTexture &&
+                ReferenceEquals(near, sp.Near) &&
+                ReferenceEquals(far, sp.Far) &&
+                ReferenceEquals(shadow, sp.FloorShadow) &&
+                ReferenceEquals(shadowNear, sp.FloorShadowNear) &&
+                ReferenceEquals(shadowFar, sp.FloorShadowFar)
+                    ? sp
+                    : sp with
+                    {
+                        Texture = tex,
+                        DepthTexture = depthTex,
+                        Near = near,
+                        Far = far,
+                        FloorShadow = shadow,
+                        FloorShadowNear = shadowNear,
+                        FloorShadowFar = shadowFar,
+                    };
+            remappedDecorations.Add(mappedSprite);
+        }
+
+        return true;
     }
 
     private void Install(PreparedScene loaded, string path, long revision)
@@ -1320,19 +1500,44 @@ public sealed partial class LotRenderer : IDisposable
         _animationSequence = 0;
         _dynamicMeshHashes.Clear();
         _lastPluginSceneRevision = -1;
-        Retire(_terrainBuffer);
-        _terrainBuffer = MakeTerrain(loaded.Scene);
-        Retire(_surroundingsTerrain);
-        _surroundingsTerrain = null;
-        Retire(_surroundingsRoadBuffer);
-        _surroundingsRoadBuffer = null;
-        Retire(_surroundingsSurfaceMask);
-        _surroundingsSurfaceMask = null;
-        _surroundingsRoads = [];
-        _surroundingsSurfaceMask = null;
-        _surroundingsDecorations = [];
-        _surroundingsScenery = [];
-        _surroundingsMargin = 0;
+
+        var fileMap = new Dictionary<string, int>(textureCount);
+        for (int index = 0; index < textureCount; index++)
+        {
+            fileMap[loaded.Scene.Textures[index].File] = index;
+        }
+
+        if (_surroundingsMargin > 0
+            && _terrainBuffer is not null
+            && previousScene is not null
+            && CanReuseSurroundings(previousScene, loaded.Scene)
+            && TryRemapSurroundingsTextures(previousScene, fileMap, out var remappedRoads, out var remappedDecorations))
+        {
+            IReadOnlyList<LotScene.Sprite> oldDecorations = _surroundingsDecorations;
+            _surroundingsRoads = remappedRoads;
+            _surroundingsDecorations = remappedDecorations;
+            if (ReferenceEquals(_sceneryProjDecorations, oldDecorations))
+                _sceneryProjDecorations = remappedDecorations;
+            if (ReferenceEquals(_sceneryShadowDecorations, oldDecorations))
+                _sceneryShadowDecorations = remappedDecorations;
+        }
+        else
+        {
+            Retire(_terrainBuffer);
+            _terrainBuffer = MakeTerrain(loaded.Scene);
+            Retire(_surroundingsTerrain);
+            _surroundingsTerrain = null;
+            Retire(_surroundingsRoadBuffer);
+            _surroundingsRoadBuffer = null;
+            Retire(_surroundingsSurfaceMask);
+            _surroundingsSurfaceMask = null;
+            _surroundingsRoads = [];
+            _surroundingsDecorations = [];
+            _surroundingsScenery = [];
+            _surroundingsMargin = 0;
+            _surroundingsGeneration++;
+        }
+
         _buildGridDirty = true;
 
         IReadOnlyList<LotScene.Mesh> allMeshes = loaded.Scene.Meshes ?? [];
@@ -1491,13 +1696,6 @@ public sealed partial class LotRenderer : IDisposable
         _groundPicker = loaded.GroundPicker;
         _sceneTextures = resolved;
         BaseTextureCount = resolved.Count;
-
-        var fileMap = new Dictionary<string, int>(textureCount);
-        for (int index = 0; index < textureCount; index++)
-        {
-            fileMap[loaded.Scene.Textures[index].File] = index;
-        }
-
         _textureIndexByFile = fileMap;
         UpdateSceneEnvironmentMaps(loaded.Scene);
         _uploadedVoxelPixels = loaded.Scene.VoxelMap?.Pixels;

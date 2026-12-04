@@ -70,25 +70,34 @@ void main() {
     float granularTerrain = max(snowOrSand, bareSoil);
     if (granularTerrain < 0.99) {
         if (bladeLod > 0.01) {
-            ivec2 baseCell = ivec2(floor(p));
+            int baseX = int(floor(p.x));
             float aa = max(fw.x * 0.48, 0.085);
-            // Gentle local cowlick flow bends blade lean angles slightly without adding any color blotches.
             float flow = 0.20 * sin(inCoordinate.x * 0.085 + 0.75 * sin(inCoordinate.y * 0.105));
             int bladesPerRoot = detail >= 2 ? 2 : 1;
 
-            // Painter's order back-to-front: dy = 0 (further up screen / behind) -> dy = 3 (lower on screen / in front).
+            // Per-column vertical phase stagger prevents CELL.y row alignment from aliasing into horizontal bands at 1x DPI.
+            float colShifts[3];
+            int colBaseY[3];
+            for (int i = 0; i < 3; i++) {
+                int rcx = baseX + (i - 1);
+                float shift = rand01(ivec2(rcx, 0), 73u);
+                colShifts[i] = shift;
+                colBaseY[i] = int(floor(p.y + shift));
+            }
+
             for (int dy = 0; dy <= 3; dy++) {
-                for (int dx = -1; dx <= 1; dx++) {
-                    ivec2 rc = baseCell + ivec2(dx, dy);
+                for (int i = 0; i < 3; i++) {
+                    ivec2 rc = ivec2(baseX + (i - 1), colBaseY[i] + dy);
+                    float colShift = colShifts[i];
                     for (int b = 0; b < 2; b++) {
                         if (b >= bladesPerRoot) break;
                         uint salt = uint(b) * 37u;
                         float spawnThresh = b == 0 ? density : density * growth * 0.82;
                         if (rand01(rc, 1u + salt) >= spawnThresh) continue;
 
-                        vec2 root = vec2(rc) + vec2(
-                            0.16 + 0.68 * rand01(rc, 2u + salt),
-                            0.18 + 0.68 * rand01(rc, 3u + salt));
+                        vec2 root = vec2(
+                            float(rc.x) + rand01(rc, 2u + salt),
+                            float(rc.y) + rand01(rc, 3u + salt) - colShift);
                         float rise = root.y - p.y;
                         if (rise <= 0.0) continue;
 

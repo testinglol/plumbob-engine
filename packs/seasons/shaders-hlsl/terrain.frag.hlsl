@@ -80,16 +80,28 @@ void frag_main()
     {
         if (bladeLod > 0.00999999977648258209228515625f)
         {
-            int2 baseCell = int2(floor(p));
+            int baseX = int(floor(p.x));
             float aa = max(fw.x * 0.4799999892711639404296875f, 0.085000000894069671630859375f);
             float flow = 0.20000000298023223876953125f * sin((inCoordinate.x * 0.085000000894069671630859375f) + (0.75f * sin(inCoordinate.y * 0.104999996721744537353515625f)));
             int bladesPerRoot = (detail >= 2) ? 2 : 1;
-            float _409;
+            float colShifts[3];
+            int colBaseY[3];
+            for (int i = 0; i < 3; i++)
+            {
+                int rcx = baseX + (i - 1);
+                int2 param_3 = int2(rcx, 0);
+                uint param_4 = 73u;
+                float shift = rand01(param_3, param_4);
+                colShifts[i] = shift;
+                colBaseY[i] = int(floor(p.y + shift));
+            }
+            float _458;
             for (int dy = 0; dy <= 3; dy++)
             {
-                for (int dx = -1; dx <= 1; dx++)
+                for (int i_1 = 0; i_1 < 3; i_1++)
                 {
-                    int2 rc = baseCell + int2(dx, dy);
+                    int2 rc = int2(baseX + (i_1 - 1), colBaseY[i_1] + dy);
+                    float colShift = colShifts[i_1];
                     for (int b = 0; b < 2; b++)
                     {
                         if (b >= bladesPerRoot)
@@ -99,40 +111,40 @@ void frag_main()
                         uint salt = uint(b) * 37u;
                         if (b == 0)
                         {
-                            _409 = density;
+                            _458 = density;
                         }
                         else
                         {
-                            _409 = (density * growth) * 0.819999992847442626953125f;
+                            _458 = (density * growth) * 0.819999992847442626953125f;
                         }
-                        float spawnThresh = _409;
-                        int2 param_3 = rc;
-                        uint param_4 = 1u + salt;
-                        if (rand01(param_3, param_4) >= spawnThresh)
+                        float spawnThresh = _458;
+                        int2 param_5 = rc;
+                        uint param_6 = 1u + salt;
+                        if (rand01(param_5, param_6) >= spawnThresh)
                         {
                             continue;
                         }
-                        int2 param_5 = rc;
-                        uint param_6 = 2u + salt;
                         int2 param_7 = rc;
-                        uint param_8 = 3u + salt;
-                        float2 root = float2(rc) + float2(0.1599999964237213134765625f + (0.680000007152557373046875f * rand01(param_5, param_6)), 0.180000007152557373046875f + (0.680000007152557373046875f * rand01(param_7, param_8)));
+                        uint param_8 = 2u + salt;
+                        int2 param_9 = rc;
+                        uint param_10 = 3u + salt;
+                        float2 root = float2(float(rc.x) + rand01(param_7, param_8), (float(rc.y) + rand01(param_9, param_10)) - colShift);
                         float rise = root.y - p.y;
                         if (rise <= 0.0f)
                         {
                             continue;
                         }
-                        int2 param_9 = rc;
-                        uint param_10 = 4u + salt;
-                        float h = (lerp(1.75f, 3.4500000476837158203125f, rand01(param_9, param_10)) * lerp(0.680000007152557373046875f, 1.03999996185302734375f, growth)) * ((b == 0) ? 1.0f : 0.7799999713897705078125f);
+                        int2 param_11 = rc;
+                        uint param_12 = 4u + salt;
+                        float h = (lerp(1.75f, 3.4500000476837158203125f, rand01(param_11, param_12)) * lerp(0.680000007152557373046875f, 1.03999996185302734375f, growth)) * ((b == 0) ? 1.0f : 0.7799999713897705078125f);
                         float t = rise / h;
                         if (t >= 1.0f)
                         {
                             continue;
                         }
-                        int2 param_11 = rc;
-                        uint param_12 = 5u + salt;
-                        float lean = ((rand01(param_11, param_12) - 0.5f) * 0.62000000476837158203125f) + flow;
+                        int2 param_13 = rc;
+                        uint param_14 = 5u + salt;
+                        float lean = ((rand01(param_13, param_14) - 0.5f) * 0.62000000476837158203125f) + flow;
                         float spineX = root.x + ((lean * t) * t);
                         float halfW = lerp(0.3499999940395355224609375f, 0.054999999701976776123046875f, pow(t, 0.75f));
                         float dist = abs(p.x - spineX);
@@ -141,9 +153,9 @@ void frag_main()
                         {
                             continue;
                         }
-                        int2 param_13 = rc;
-                        uint param_14 = 6u + salt;
-                        float bladeTone = rand01(param_13, param_14);
+                        int2 param_15 = rc;
+                        uint param_16 = 6u + salt;
+                        float bladeTone = rand01(param_15, param_16);
                         float shade = lerp(0.0500000007450580596923828125f, 0.439999997615814208984375f, bladeTone);
                         shade += (0.2199999988079071044921875f * (1.0f - smoothstep(0.0f, 0.4199999868869781494140625f, t)));
                         shade -= (0.14000000059604644775390625f * smoothstep(0.579999983310699462890625f, 1.0f, t));
@@ -156,9 +168,9 @@ void frag_main()
         else
         {
             int2 farCell = int2(floor(inCoordinate * 0.64999997615814208984375f));
-            int2 param_15 = farCell;
-            uint param_16 = 17u;
-            float farTex = lerp(0.039999999105930328369140625f, 0.3400000035762786865234375f, rand01(param_15, param_16)) * density;
+            int2 param_17 = farCell;
+            uint param_18 = 17u;
+            float farTex = lerp(0.039999999105930328369140625f, 0.3400000035762786865234375f, rand01(param_17, param_18)) * density;
             turfSrgb = clamp(lerp(lightCol, darkCol, farTex.xxx), 0.0f.xxx, 1.0f.xxx);
         }
     }
@@ -166,18 +178,18 @@ void frag_main()
     {
         int2 gPix = int2(floor(inCoordinate * 2.0f));
         int2 gCoarse = int2(floor(inCoordinate * 1.0f));
-        int2 param_17 = gPix;
-        uint param_18 = 131u;
-        float g1 = rand01(param_17, param_18);
-        int2 param_19 = gCoarse;
-        uint param_20 = 157u;
-        float g2 = rand01(param_19, param_20);
+        int2 param_19 = gPix;
+        uint param_20 = 131u;
+        float g1 = rand01(param_19, param_20);
+        int2 param_21 = gCoarse;
+        uint param_22 = 157u;
+        float g2 = rand01(param_21, param_22);
         float gBlend = lerp(0.0599999986588954925537109375f, lerp(0.0199999995529651641845703125f, 0.119999997317790985107421875f, (0.550000011920928955078125f * g1) + (0.449999988079071044921875f * g2)), granLod);
         float3 granularSrgb = clamp(lerp(lightCol, darkCol, (gBlend * lerp(0.75f, 1.0499999523162841796875f, 1.0f - growth)).xxx), 0.0f.xxx, 1.0f.xxx);
         turfSrgb = lerp(turfSrgb, granularSrgb, granularTerrain.xxx);
     }
-    float3 param_21 = turfSrgb;
-    color = float4(toLinear(param_21) * inTint.xyz, 1.0f);
+    float3 param_23 = turfSrgb;
+    color = float4(toLinear(param_23) * inTint.xyz, 1.0f);
 }
 
 SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)

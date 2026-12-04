@@ -267,6 +267,28 @@ internal static partial class SceneExporter
         public VoxelStamp[]? CachedVoxelStamps;
         public HashSet<short> DynamicShadowObjectIds = [];
         public Dictionary<short, (int X, int Y, int Height)> LastObjectPositions = [];
+        public IffFile? Lot;
+        public bool RoofsVisible;
+        public int? StoriesOverride;
+        public Dictionary<(ushort Pattern, IffFile? File, ushort SpriteBase, ushort BaseStyle, int Frame, bool Down, int Zoom, bool SealTop), int> WallTextures = [];
+        public Dictionary<(int Zoom, int Frame, bool LoweredSheet), int> WallJunctionTextures = [];
+        public Dictionary<(int Zoom, int Frame, bool LoweredSheet), int> WallJunctionDepthTextures = [];
+        public Dictionary<(int Configuration, int Width, int Height), int> WallDepthTextures = [];
+        public Dictionary<(int Texture, int Width, bool Right), int> WallStripTextures = [];
+        public Dictionary<(int Left, int Right), int> WallSplitTextures = [];
+        public List<TerrainVertex>? UnshiftedTerrain;
+        public TerrainVertex[]? ShiftedTerrainArray;
+        public Mesh[]? UnshiftedStaticMeshes;
+        public Mesh[]? ShiftedStaticMeshes;
+        public List<(Vertex Vertex, int TileX, int TileY)>? StaticMeshVertices;
+        public float StaticMinX;
+        public float StaticMaxX;
+        public float StaticMinY;
+        public float StaticMaxY;
+        public bool HasStaticBounds;
+        public bool HasCachedScenery;
+        public SceneSprite[][]? CachedScenery;
+        public SceneryType[]? CachedSceneryTypes;
     }
 
     private static bool VoxelStampsStructureEqual(VoxelStamp[]? left, List<VoxelStamp> right)

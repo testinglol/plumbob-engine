@@ -1,6 +1,6 @@
-static const float2 _1303[8] = { float2(1.0f, 0.0f), float2(0.92387950420379638671875f, 0.38268339633941650390625f), 0.7071068286895751953125f.xx, float2(0.38268339633941650390625f, 0.92387950420379638671875f), float2(0.0f, 1.0f), float2(-0.38268339633941650390625f, 0.92387950420379638671875f), float2(-0.7071068286895751953125f, 0.7071068286895751953125f), float2(-0.92387950420379638671875f, 0.38268339633941650390625f) };
-static const float _1326[4] = { 2.400000095367431640625f, 4.80000019073486328125f, 8.3999996185302734375f, 13.0f };
-static const float _1574[4] = { 1.0f, 0.89999997615814208984375f, 0.699999988079071044921875f, 0.4600000083446502685546875f };
+static const float2 _1507[8] = { float2(1.0f, 0.0f), float2(0.92387950420379638671875f, 0.38268339633941650390625f), 0.7071068286895751953125f.xx, float2(0.38268339633941650390625f, 0.92387950420379638671875f), float2(0.0f, 1.0f), float2(-0.38268339633941650390625f, 0.92387950420379638671875f), float2(-0.7071068286895751953125f, 0.7071068286895751953125f), float2(-0.92387950420379638671875f, 0.38268339633941650390625f) };
+static const float _1530[4] = { 2.400000095367431640625f, 4.80000019073486328125f, 8.3999996185302734375f, 13.0f };
+static const float _1805[4] = { 1.0f, 0.89999997615814208984375f, 0.699999988079071044921875f, 0.4600000083446502685546875f };
 
 cbuffer Ambient : register(b0, space3)
 {
@@ -98,26 +98,26 @@ float closePinholesDepth(int2 fullPx, float rawDepth, float scale, int2 limitPx)
     {
         float hMax = max(dL, dR);
         float vMax = max(dU, dD);
-        bool _260 = (hMax < 1.0f) && (vMax < 1.0f);
-        bool _269;
-        if (_260)
+        bool _266 = (hMax < 1.0f) && (vMax < 1.0f);
+        bool _275;
+        if (_266)
         {
-            _269 = abs(dL - dR) < 0.00200000009499490261077880859375f;
+            _275 = abs(dL - dR) < 0.00200000009499490261077880859375f;
         }
         else
         {
-            _269 = _260;
+            _275 = _266;
         }
-        bool _277;
-        if (_269)
+        bool _283;
+        if (_275)
         {
-            _277 = abs(dU - dD) < 0.00200000009499490261077880859375f;
+            _283 = abs(dU - dD) < 0.00200000009499490261077880859375f;
         }
         else
         {
-            _277 = _269;
+            _283 = _275;
         }
-        if (_277)
+        if (_283)
         {
             return 0.25f * (((dL + dR) + dU) + dD);
         }
@@ -128,17 +128,17 @@ float closePinholesDepth(int2 fullPx, float rawDepth, float scale, int2 limitPx)
     float dNE = min(depthMap.Load(int3(clamp(fullPx + int2(s1, -s1), int2(0, 0), limitPx), 0)).x, depthMap.Load(int3(clamp(fullPx + int2(s2, -s2), int2(0, 0), limitPx), 0)).x);
     float dSW = min(depthMap.Load(int3(clamp(fullPx + int2(-s1, s1), int2(0, 0), limitPx), 0)).x, depthMap.Load(int3(clamp(fullPx + int2(-s2, s2), int2(0, 0), limitPx), 0)).x);
     float bridge = min(min(max(dL, dR), max(dU, dD)), min(max(dNW, dSE), max(dNE, dSW)));
-    bool _411 = bridge < 1.0f;
-    bool _419;
-    if (_411)
+    bool _417 = bridge < 1.0f;
+    bool _425;
+    if (_417)
     {
-        _419 = (rawDepth - bridge) > 0.0005000000237487256526947021484375f;
+        _425 = (rawDepth - bridge) > 0.0005000000237487256526947021484375f;
     }
     else
     {
-        _419 = _411;
+        _425 = _417;
     }
-    return _419 ? bridge : rawDepth;
+    return _425 ? bridge : rawDepth;
 }
 
 float sampleSmoothSpriteKey(float2 samplePx, float scale, int2 limitPx, out float outValid)
@@ -172,46 +172,46 @@ float sampleSmoothSpriteKey(float2 samplePx, float scale, int2 limitPx, out floa
     float param_14 = scale;
     int2 param_15 = limitPx;
     float d11 = closePinholesDepth(param_12, param_13, param_14, param_15);
-    float _555;
+    float _561;
     if (d00 < 1.0f)
     {
-        _555 = (1.0f - u.x) * (1.0f - u.y);
+        _561 = (1.0f - u.x) * (1.0f - u.y);
     }
     else
     {
-        _555 = 0.0f;
+        _561 = 0.0f;
     }
-    float v00 = _555;
-    float _571;
+    float v00 = _561;
+    float _577;
     if (d10 < 1.0f)
     {
-        _571 = u.x * (1.0f - u.y);
+        _577 = u.x * (1.0f - u.y);
     }
     else
     {
-        _571 = 0.0f;
+        _577 = 0.0f;
     }
-    float v10 = _571;
-    float _585;
+    float v10 = _577;
+    float _591;
     if (d01 < 1.0f)
     {
-        _585 = (1.0f - u.x) * u.y;
+        _591 = (1.0f - u.x) * u.y;
     }
     else
     {
-        _585 = 0.0f;
+        _591 = 0.0f;
     }
-    float v01 = _585;
-    float _599;
+    float v01 = _591;
+    float _605;
     if (d11 < 1.0f)
     {
-        _599 = u.x * u.y;
+        _605 = u.x * u.y;
     }
     else
     {
-        _599 = 0.0f;
+        _605 = 0.0f;
     }
-    float v11 = _599;
+    float v11 = _605;
     float vSum = ((v00 + v10) + v01) + v11;
     if (vSum < 0.25f)
     {
@@ -226,72 +226,145 @@ float sampleSmoothSpriteKey(float2 samplePx, float scale, int2 limitPx, out floa
 float3 lotPoint(float2 scene, float key, bool terrain, float2 frame)
 {
     float2 local = scene - frame;
-    float _53;
+    float _59;
     if (terrain)
     {
-        _53 = ((16.0f * key) - local.y) / 40.0f;
+        _59 = ((16.0f * key) - local.y) / 40.0f;
     }
     else
     {
-        _53 = ((16.0f * key) - local.y) / 52.799999237060546875f;
+        _59 = ((16.0f * key) - local.y) / 52.799999237060546875f;
     }
-    float h = _53;
-    float _77;
+    float h = _59;
+    float _83;
     if (terrain)
     {
-        _77 = key;
+        _83 = key;
     }
     else
     {
-        _77 = key - (0.800000011920928955078125f * h);
+        _83 = key - (0.800000011920928955078125f * h);
     }
-    float s = _77;
+    float s = _83;
     float u = local.x / 32.0f;
     return float3(0.5f * (s + u), 0.5f * (s - u), h);
 }
 
+float sampleOuterSpriteKey(float2 samplePx, float scale, int2 limitPx, out float outValid)
+{
+    int2 fullPx = clamp(int2(floor(samplePx)), int2(0, 0), limitPx);
+    float rawDepth = depthMap.Load(int3(fullPx, 0)).x;
+    int s1 = max(1, int(round(scale * 0.550000011920928955078125f)));
+    int s2 = max((s1 + 1), int(round(scale * 1.14999997615814208984375f)));
+    float dL = min(depthMap.Load(int3(clamp(fullPx - int2(s1, 0), int2(0, 0), limitPx), 0)).x, depthMap.Load(int3(clamp(fullPx - int2(s2, 0), int2(0, 0), limitPx), 0)).x);
+    float dR = min(depthMap.Load(int3(clamp(fullPx + int2(s1, 0), int2(0, 0), limitPx), 0)).x, depthMap.Load(int3(clamp(fullPx + int2(s2, 0), int2(0, 0), limitPx), 0)).x);
+    float dU = min(depthMap.Load(int3(clamp(fullPx - int2(0, s1), int2(0, 0), limitPx), 0)).x, depthMap.Load(int3(clamp(fullPx - int2(0, s2), int2(0, 0), limitPx), 0)).x);
+    float dD = min(depthMap.Load(int3(clamp(fullPx + int2(0, s1), int2(0, 0), limitPx), 0)).x, depthMap.Load(int3(clamp(fullPx + int2(0, s2), int2(0, 0), limitPx), 0)).x);
+    float closed = rawDepth;
+    if (rawDepth >= 1.0f)
+    {
+        bool _781 = max(dL, dR) < 1.0f;
+        bool _788;
+        if (_781)
+        {
+            _788 = max(dU, dD) < 1.0f;
+        }
+        else
+        {
+            _788 = _781;
+        }
+        bool _796;
+        if (_788)
+        {
+            _796 = abs(dL - dR) < 0.00200000009499490261077880859375f;
+        }
+        else
+        {
+            _796 = _788;
+        }
+        bool _804;
+        if (_796)
+        {
+            _804 = abs(dU - dD) < 0.00200000009499490261077880859375f;
+        }
+        else
+        {
+            _804 = _796;
+        }
+        if (_804)
+        {
+            closed = 0.25f * (((dL + dR) + dU) + dD);
+        }
+    }
+    else
+    {
+        float bridge = min(max(dL, dR), max(dU, dD));
+        bool _825 = bridge < 1.0f;
+        bool _832;
+        if (_825)
+        {
+            _832 = (rawDepth - bridge) > 0.0005000000237487256526947021484375f;
+        }
+        else
+        {
+            _832 = _825;
+        }
+        if (_832)
+        {
+            closed = bridge;
+        }
+    }
+    if (closed >= 1.0f)
+    {
+        outValid = 0.0f;
+        return 0.0f;
+    }
+    outValid = 1.0f;
+    return (0.62000000476837158203125f - closed) / 0.0030000000260770320892333984375f;
+}
+
 void frag_main()
 {
-    float _662;
+    float _858;
     if (ambient_extent.w > 0.5f)
     {
-        _662 = ambient_extent.w;
+        _858 = ambient_extent.w;
     }
     else
     {
-        _662 = 1.0f;
+        _858 = 1.0f;
     }
-    float ambScale = _662;
+    float ambScale = _858;
     float2 rawPx = (floor(gl_FragCoord.xy) + 0.5f.xx) * ambScale;
-    bool _683 = rawPx.x >= ambient_extent.x;
-    bool _692;
-    if (!_683)
+    bool _879 = rawPx.x >= ambient_extent.x;
+    bool _888;
+    if (!_879)
     {
-        _692 = rawPx.y >= ambient_extent.y;
+        _888 = rawPx.y >= ambient_extent.y;
     }
     else
     {
-        _692 = _683;
+        _888 = _879;
     }
-    bool _700;
-    if (!_692)
+    bool _896;
+    if (!_888)
     {
-        _700 = ambient_params.y <= 0.001000000047497451305389404296875f;
+        _896 = ambient_params.y <= 0.001000000047497451305389404296875f;
     }
     else
     {
-        _700 = _692;
+        _896 = _888;
     }
-    bool _708;
-    if (!_700)
+    bool _904;
+    if (!_896)
     {
-        _708 = ambient_sunLot.w <= 0.0f;
+        _904 = ambient_sunLot.w <= 0.0f;
     }
     else
     {
-        _708 = _700;
+        _904 = _896;
     }
-    if (_708)
+    if (_904)
     {
         color = 1.0f.xxxx;
         return;
@@ -311,11 +384,21 @@ void frag_main()
         return;
     }
     float snowCap = 0.0f;
-    uint _760_dummy_parameter;
-    if (int2(spvTextureSize(liftMap, uint(0), _760_dummy_parameter)).x > 1)
+    uint _956_dummy_parameter;
+    if (int2(spvTextureSize(liftMap, uint(0), _956_dummy_parameter)).x > 1)
     {
         float4 lift = liftMap.Load(int3(fullPx, 0));
-        if (lift.z > 0.5f)
+        bool _969 = lift.z > 0.5f;
+        bool _977;
+        if (!_969)
+        {
+            _977 = lift.w >= 0.9900000095367431640625f;
+        }
+        else
+        {
+            _977 = _969;
+        }
+        if (_977)
         {
             color = 1.0f.xxxx;
             return;
@@ -326,18 +409,18 @@ void frag_main()
         }
     }
     float2 pixel = float2(fullPx) + 0.5f.xx;
-    uint _795_dummy_parameter;
-    bool _797 = int2(spvTextureSize(simMaskMap, uint(0), _795_dummy_parameter)).x > 1;
-    bool _809;
-    if (_797)
+    uint _999_dummy_parameter;
+    bool _1001 = int2(spvTextureSize(simMaskMap, uint(0), _999_dummy_parameter)).x > 1;
+    bool _1013;
+    if (_1001)
     {
-        _809 = simMaskMap.Sample(_simMaskMap_sampler, pixel / ambient_extent.xy).x > 0.449999988079071044921875f;
+        _1013 = simMaskMap.Sample(_simMaskMap_sampler, pixel / ambient_extent.xy).x > 0.449999988079071044921875f;
     }
     else
     {
-        _809 = _797;
+        _1013 = _1001;
     }
-    if (_809)
+    if (_1013)
     {
         color = 1.0f.xxxx;
         return;
@@ -348,20 +431,20 @@ void frag_main()
     float param_5 = scale;
     int2 param_6 = limitPx;
     float param_7;
-    float _829 = sampleSmoothSpriteKey(param_4, param_5, param_6, param_7);
+    float _1033 = sampleSmoothSpriteKey(param_4, param_5, param_6, param_7);
     float vC = param_7;
-    float kC = _829;
-    bool _832 = vC < 0.5f;
-    bool _840;
-    if (!_832)
+    float kC = _1033;
+    bool _1036 = vC < 0.5f;
+    bool _1044;
+    if (!_1036)
     {
-        _840 = (baseKey - kC) > 0.25f;
+        _1044 = (baseKey - kC) > 0.25f;
     }
     else
     {
-        _840 = _832;
+        _1044 = _1036;
     }
-    if (_840)
+    if (_1044)
     {
         kC = baseKey;
     }
@@ -370,30 +453,30 @@ void frag_main()
     float param_9 = scale;
     int2 param_10 = limitPx;
     float param_11;
-    float _860 = sampleSmoothSpriteKey(param_8, param_9, param_10, param_11);
+    float _1064 = sampleSmoothSpriteKey(param_8, param_9, param_10, param_11);
     float vE = param_11;
-    float kE = _860;
+    float kE = _1064;
     float2 param_12 = pixel - float2(mStep, 0.0f);
     float param_13 = scale;
     int2 param_14 = limitPx;
     float param_15;
-    float _874 = sampleSmoothSpriteKey(param_12, param_13, param_14, param_15);
+    float _1078 = sampleSmoothSpriteKey(param_12, param_13, param_14, param_15);
     float vW = param_15;
-    float kW = _874;
+    float kW = _1078;
     float2 param_16 = pixel + float2(0.0f, mStep);
     float param_17 = scale;
     int2 param_18 = limitPx;
     float param_19;
-    float _888 = sampleSmoothSpriteKey(param_16, param_17, param_18, param_19);
+    float _1092 = sampleSmoothSpriteKey(param_16, param_17, param_18, param_19);
     float vS = param_19;
-    float kS = _888;
+    float kS = _1092;
     float2 param_20 = pixel - float2(0.0f, mStep);
     float param_21 = scale;
     int2 param_22 = limitPx;
     float param_23;
-    float _902 = sampleSmoothSpriteKey(param_20, param_21, param_22, param_23);
+    float _1106 = sampleSmoothSpriteKey(param_20, param_21, param_22, param_23);
     float vN = param_23;
-    float kN = _902;
+    float kN = _1106;
     if ((((vE > 0.5f) && (vW > 0.5f)) && (vS > 0.5f)) && (vN > 0.5f))
     {
         float nMin = min(min(kE, kW), min(kS, kN));
@@ -405,62 +488,62 @@ void frag_main()
     }
     float kSum = kC * 1.7999999523162841796875f;
     float kWgt = 1.7999999523162841796875f;
-    bool _950 = vE > 0.5f;
-    bool _959;
-    if (_950)
+    bool _1154 = vE > 0.5f;
+    bool _1163;
+    if (_1154)
     {
-        _959 = abs(kE - kC) < 0.2599999904632568359375f;
+        _1163 = abs(kE - kC) < 0.2599999904632568359375f;
     }
     else
     {
-        _959 = _950;
+        _1163 = _1154;
     }
-    if (_959)
+    if (_1163)
     {
         kSum += kE;
         kWgt += 1.0f;
     }
-    bool _968 = vW > 0.5f;
-    bool _976;
-    if (_968)
+    bool _1172 = vW > 0.5f;
+    bool _1180;
+    if (_1172)
     {
-        _976 = abs(kW - kC) < 0.2599999904632568359375f;
+        _1180 = abs(kW - kC) < 0.2599999904632568359375f;
     }
     else
     {
-        _976 = _968;
+        _1180 = _1172;
     }
-    if (_976)
+    if (_1180)
     {
         kSum += kW;
         kWgt += 1.0f;
     }
-    bool _985 = vS > 0.5f;
-    bool _993;
-    if (_985)
+    bool _1189 = vS > 0.5f;
+    bool _1197;
+    if (_1189)
     {
-        _993 = abs(kS - kC) < 0.2599999904632568359375f;
+        _1197 = abs(kS - kC) < 0.2599999904632568359375f;
     }
     else
     {
-        _993 = _985;
+        _1197 = _1189;
     }
-    if (_993)
+    if (_1197)
     {
         kSum += kS;
         kWgt += 1.0f;
     }
-    bool _1002 = vN > 0.5f;
-    bool _1010;
-    if (_1002)
+    bool _1206 = vN > 0.5f;
+    bool _1214;
+    if (_1206)
     {
-        _1010 = abs(kN - kC) < 0.2599999904632568359375f;
+        _1214 = abs(kN - kC) < 0.2599999904632568359375f;
     }
     else
     {
-        _1010 = _1002;
+        _1214 = _1206;
     }
-    if (_1010)
+    if (_1214)
     {
         kSum += kN;
         kWgt += 1.0f;
@@ -479,30 +562,30 @@ void frag_main()
     float param_29 = scale;
     int2 param_30 = limitPx;
     float param_31;
-    float _1069 = sampleSmoothSpriteKey(param_28, param_29, param_30, param_31);
+    float _1273 = sampleSmoothSpriteKey(param_28, param_29, param_30, param_31);
     float vhE = param_31;
-    float khE = _1069;
+    float khE = _1273;
     float2 param_32 = pixel - float2(hSpanPx, 0.0f);
     float param_33 = scale;
     int2 param_34 = limitPx;
     float param_35;
-    float _1083 = sampleSmoothSpriteKey(param_32, param_33, param_34, param_35);
+    float _1287 = sampleSmoothSpriteKey(param_32, param_33, param_34, param_35);
     float vhW = param_35;
-    float khW = _1083;
+    float khW = _1287;
     float2 param_36 = pixel + float2(0.0f, hSpanPx);
     float param_37 = scale;
     int2 param_38 = limitPx;
     float param_39;
-    float _1097 = sampleSmoothSpriteKey(param_36, param_37, param_38, param_39);
+    float _1301 = sampleSmoothSpriteKey(param_36, param_37, param_38, param_39);
     float vhS = param_39;
-    float khS = _1097;
+    float khS = _1301;
     float2 param_40 = pixel - float2(0.0f, hSpanPx);
     float param_41 = scale;
     int2 param_42 = limitPx;
     float param_43;
-    float _1111 = sampleSmoothSpriteKey(param_40, param_41, param_42, param_43);
+    float _1315 = sampleSmoothSpriteKey(param_40, param_41, param_42, param_43);
     float vhN = param_43;
-    float khN = _1111;
+    float khN = _1315;
     float2 param_44 = scene0 + float2(hSpanScene, 0.0f);
     float param_45 = khE;
     bool param_46 = false;
@@ -533,49 +616,73 @@ void frag_main()
     float patchSupport = max(isHorizShelf, max(contE, contW) * max(contS, contN));
     float pairBias = lerp(3.150000095367431640625f, 2.349999904632568359375f, patchSupport);
     float dirAccum = 0.0f;
+    float kp;
+    float vp;
     float param_63;
+    float kn;
+    float vn;
     float param_67;
+    float param_71;
+    float param_75;
     for (int d = 0; d < 8; d++)
     {
-        float2 dir = _1303[d];
+        float2 dir = _1507[d];
         float radAccum = 0.0f;
         for (int s = 0; s < 4; s++)
         {
-            float stepPx = max(_1326[s] * scale, float(s + 1) * 1.25f);
+            float stepPx = max(_1530[s] * scale, float(s + 1) * 1.25f);
             float2 offPx = dir * stepPx;
             float rScene = stepPx * invScale;
-            float2 param_60 = pixel + offPx;
-            float param_61 = scale;
-            int2 param_62 = limitPx;
-            float _1358 = sampleSmoothSpriteKey(param_60, param_61, param_62, param_63);
-            float vp = param_63;
-            float kp = _1358;
-            float2 param_64 = pixel - offPx;
-            float param_65 = scale;
-            int2 param_66 = limitPx;
-            float _1371 = sampleSmoothSpriteKey(param_64, param_65, param_66, param_67);
-            float vn = param_67;
-            float kn = _1371;
+            if (s == 0)
+            {
+                float2 param_60 = pixel + offPx;
+                float param_61 = scale;
+                int2 param_62 = limitPx;
+                float _1566 = sampleSmoothSpriteKey(param_60, param_61, param_62, param_63);
+                vp = param_63;
+                kp = _1566;
+                float2 param_64 = pixel - offPx;
+                float param_65 = scale;
+                int2 param_66 = limitPx;
+                float _1579 = sampleSmoothSpriteKey(param_64, param_65, param_66, param_67);
+                vn = param_67;
+                kn = _1579;
+            }
+            else
+            {
+                float2 param_68 = pixel + offPx;
+                float param_69 = scale;
+                int2 param_70 = limitPx;
+                float _1591 = sampleOuterSpriteKey(param_68, param_69, param_70, param_71);
+                vp = param_71;
+                kp = _1591;
+                float2 param_72 = pixel - offPx;
+                float param_73 = scale;
+                int2 param_74 = limitPx;
+                float _1602 = sampleOuterSpriteKey(param_72, param_73, param_74, param_75);
+                vn = param_75;
+                kn = _1602;
+            }
             float3 lotP = lot0;
             float3 lotN = lot0;
             float wp = 0.0f;
             float wn = 0.0f;
             if (vp > 0.00999999977648258209228515625f)
             {
-                float2 param_68 = scene0 + (dir * rScene);
-                float param_69 = kp;
-                bool param_70 = false;
-                float2 param_71 = ambient_frame.xy;
-                lotP = lotPoint(param_68, param_69, param_70, param_71);
+                float2 param_76 = scene0 + (dir * rScene);
+                float param_77 = kp;
+                bool param_78 = false;
+                float2 param_79 = ambient_frame.xy;
+                lotP = lotPoint(param_76, param_77, param_78, param_79);
                 wp = vp * (1.0f - smoothstep(0.1500000059604644775390625f, 0.3499999940395355224609375f, length(lotP - lot0) - (0.0460000000894069671630859375f * rScene)));
             }
             if (vn > 0.00999999977648258209228515625f)
             {
-                float2 param_72 = scene0 - (dir * rScene);
-                float param_73 = kn;
-                bool param_74 = false;
-                float2 param_75 = ambient_frame.xy;
-                lotN = lotPoint(param_72, param_73, param_74, param_75);
+                float2 param_80 = scene0 - (dir * rScene);
+                float param_81 = kn;
+                bool param_82 = false;
+                float2 param_83 = ambient_frame.xy;
+                lotN = lotPoint(param_80, param_81, param_82, param_83);
                 wn = vn * (1.0f - smoothstep(0.1500000059604644775390625f, 0.3499999940395355224609375f, length(lotN - lot0) - (0.0460000000894069671630859375f * rScene)));
             }
             float wPair = wp * wn;
@@ -606,7 +713,7 @@ void frag_main()
                 }
                 shelfObs = pBest * isHorizShelf;
             }
-            radAccum += (max(pairObs, shelfObs) * _1574[s]);
+            radAccum += (max(pairObs, shelfObs) * _1805[s]);
         }
         float sliceNorm = radAccum / 1.480000019073486328125f;
         dirAccum += clamp(sliceNorm / (1.0f + (0.300000011920928955078125f * sliceNorm)), 0.0f, 1.0f);

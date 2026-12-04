@@ -365,9 +365,10 @@ internal sealed partial class SimulationServer
                 ApplyCutawayTarget(request);
                 if (world is null || lot is null || !SceneExporter.CutawayMaskMatches(world, animationState, revision, viewLevel, wallMode, cameraOrientation,
                         cutawayTile, cutawayRooms, CutawaySimTile(), cutawayZoom, raiseHoveredWalls: wallpaperBuildToolActive))
-                    Export();
-                result = State(includeArchitectureGrids: !streaming,
-                    includeObjects: !streaming || editingView || ComputeObjectsSignature() != lastStreamedObjectsSignature);
+                    Export(includeState: !streaming);
+                result = streaming
+                    ? new { applied = true }
+                    : State(includeArchitectureGrids: true, includeObjects: true);
                 break;
             case "cameraOrientation":
                 var previousCameraOrientation = cameraOrientation;

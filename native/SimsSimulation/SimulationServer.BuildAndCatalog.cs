@@ -1742,7 +1742,7 @@ internal sealed partial class SimulationServer
                             }
                         }
 
-                        if (cursor && existing is null && members.Count == 1 && level == viewLevel &&
+                        if (cursor && existing is null && members.Count == 1 && level <= viewLevel &&
                             SceneExporter.TryBuildCursorGhost(registry, current, house, animationState, revision, sceneDir,
                                 guid, item.Id, graphic, destination, direction, cameraOrientation, LotWidth,
                                 item.DynamicSpriteFlags, out ghost))
@@ -1776,7 +1776,7 @@ internal sealed partial class SimulationServer
                                 exportLot = previewWalls.WriteTo(lot);
 
                             scenePath = SceneExporter.Export(exportLot, current, registry, game, sceneDir, house,
-                                1_000_000 + ++previewRevision, level, wallMode, cameraOrientation, cutawayTile, roofsVisible,
+                                1_000_000 + ++previewRevision, Math.Max(level, viewLevel), wallMode, cameraOrientation, cutawayTile, roofsVisible,
                                 cutawayRooms: cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom,
                                 showLoweredPortals: true, raiseHoveredWalls: wallpaperBuildToolActive);
                             var referenceScenePath = Path.Combine(sceneDir, $"scene-{revision}.json");

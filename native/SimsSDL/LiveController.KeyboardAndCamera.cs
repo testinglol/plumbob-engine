@@ -184,7 +184,8 @@ internal sealed partial class LiveController
     private (int X, int Y)? ResolveCutawayTile(CGPoint point)
     {
         if (WallpaperToolActive
-            && Renderer.WallAt(Simd(point), SimdCanvas) is { EdgeBit: not null } wall)
+            && Renderer.WallAt(Simd(point), SimdCanvas) is { EdgeBit: not null } wall
+            && wall.Level == Renderer.ViewLevel)
         {
             return (wall.X, wall.Y);
         }

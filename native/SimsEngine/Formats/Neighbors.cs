@@ -97,7 +97,9 @@ public sealed class Neighbors
     {
         var writer = PersistWriter.Start(swap, Version, "SRBN");
         writer.Int32(SlotCount);
-        var entriesBySlot = Entries.ToDictionary(entry => entry.Slot);
+        var entriesBySlot = new Dictionary<int, Neighbor>(Entries.Count);
+        foreach (var entry in Entries)
+            entriesBySlot.TryAdd(entry.Slot, entry);
         for (var slot = 0; slot < SlotCount; slot++)
         {
             if (!entriesBySlot.TryGetValue(slot, out var entry))

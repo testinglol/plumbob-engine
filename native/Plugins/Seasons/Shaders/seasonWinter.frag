@@ -570,6 +570,7 @@ void main() {
         if (!sim && (!ground || !mapped)) {
             vec2 maxIdx = ambient.extent.xy - 1.0;
             float facing = 1.0;
+            bool smoothVertWall = false;
             if (!ground) {
                 vec3 p = centre.xyz;
                 float s1 = max(2.0, 2.0 * ambient.view.z);
@@ -656,6 +657,7 @@ void main() {
                         facing = clamp(dot(n, WORLD_UP), 0.0, 1.0);
                     }
                 }
+                smoothVertWall = lOk1 && rOk1 && uOk1 && dOk1 && facing < 0.22;
             }
             float macroWind = valueNoise(lot * 0.18 + 4.3) * 0.74 + valueNoise(lot * 0.42 + 13.1) * 0.26;
             float effDepth = max(0.0, amount * (1.0 - 0.32 * covered) + (macroWind - 0.5) * 0.05 * smoothstep(0.0, 0.16, amount));
@@ -670,7 +672,7 @@ void main() {
             float relZ = mapped ? here.z - roofBase : 0.0;
             int roofWedges = 0;
             float bestRoofFacing = 0.0;
-            if (!ground && mapped && relZ > STORY_HEIGHT + 0.08 && workGreen < 0.35) {
+            if (!ground && mapped && !smoothVertWall && relZ > STORY_HEIGHT + 0.08 && workGreen < 0.35) {
                 vec3 p0 = centre.xyz;
                 vec2 maxPx = ambient.extent.xy - 0.5;
                 float rP = max(3.0, 6.5 * ambient.view.z);
@@ -821,168 +823,178 @@ void main() {
                 } else {
                     bool blossomCand = (selfFol < 0.15) && (workLum > 0.08) && (workSrc.b > 0.08) && (workSrc.b > 0.68 * workSrc.g);
                     bool darkCreviceCand = (selfFol < 0.15) && (workLum < 0.025) && (workSrc.g > 1.20 * max(workSrc.r, workSrc.b));
-                    const vec3 RING_TAPS[14] = vec3[14](
-                        vec3(-3.5, -2.5, 1.0), vec3( 3.5, -2.5, 1.0),
-                        vec3(-3.5,  2.5, 1.0), vec3( 3.5,  2.5, 1.0),
-                        vec3( 0.0, -6.5, 1.3), vec3( 0.0,  6.5, 1.3),
-                        vec3(-6.5,  0.0, 1.0), vec3( 6.5,  0.0, 1.0),
-                        vec3(-9.5, -6.5, 0.8), vec3( 9.5, -6.5, 0.8),
-                        vec3(-9.5,  6.5, 0.8), vec3( 9.5,  6.5, 0.8),
-                        vec3( 0.0,-12.5, 0.75), vec3(0.0, 12.5, 0.75)
-                    );
-                    const vec3 UP_TAPS[9] = vec3[9](
-                        vec3( 0.0,  -4.5, 0.16), vec3(-3.5,  -5.5, 0.12), vec3( 3.5,  -5.5, 0.12),
-                        vec3( 0.0,  -9.5, 0.18), vec3(-5.5, -10.5, 0.11), vec3( 5.5, -10.5, 0.11),
-                        vec3( 0.0, -15.5, 0.10), vec3(-4.5, -15.5, 0.05), vec3( 4.5, -15.5, 0.05)
-                    );
-                    vec3 p = centre.xyz;
-                    float sc = max(ambient.view.z, 0.25);
-                    float wSum = 0.35;
-                    float folW = 0.35 * smoothstep(0.05, 0.25, selfFol);
-                    float mxSum = 0.0, mySum = 0.0, mzSum = 0.35 * p.z;
-                    float greenNbr = selfFol, greenW = 1.0;
-                    float rawFolNbr = selfFol, rawFolW = 1.0;
-                    float tightGreen = 0.0, tightW = 0.0;
-                    vec4 tapData[14];
-                    for (int i = 0; i < 14; i++) {
-                        vec2 qPx = floor(clamp(pixel + RING_TAPS[i].xy * sc, vec2(0.0), maxIdx)) + 0.5;
-                        vec4 q = positionAt(qPx);
-                        if (q.w < 0.25) {
-                            vec2 dxy = q.xy - p.xy;
-                            float dist = length(dxy);
-                            vec3 qCol = unlitOutdoor(texelFetch(source, ivec2(qPx), 0).rgb);
-                            float qFol = foliageOf(qCol);
-                            float qBlos = smoothstep(0.08, 0.16, qCol.b) * smoothstep(0.68, 0.92, qCol.b / max(qCol.g, 0.02));
-                            float qPlant = max(qFol, 0.60 * qBlos);
-                            float fw = RING_TAPS[i].z * (1.0 - smoothstep(12.0, 22.0, abs(q.z - p.z)));
-                            rawFolNbr += qFol * fw;
-                            rawFolW += fw;
-                            if (i < 4) {
-                                float tw = RING_TAPS[i].z * (1.0 - smoothstep(10.0, 18.0, abs(q.z - p.z)));
-                                tightGreen += qFol * tw;
-                                tightW += tw;
-                            }
-                            float dw;
-                            if (selfFol >= 0.15) {
-                                dw = (1.0 - smoothstep(20.0, 42.0, abs(q.z - p.z))) * smoothstep(0.06, 0.30, qPlant);
-                            } else if (blossomCand || darkCreviceCand) {
-                                dw = (1.0 - smoothstep(14.0, 28.0, abs(q.z - p.z))) * smoothstep(0.06, 0.30, qPlant);
-                            } else {
-                                dw = qFol > 0.35 ? 0.0 : (1.0 - smoothstep(1.8 * dist + 3.0, 2.2 * dist + 6.0, abs(q.z - p.z)));
-                                if (dw > 1e-4) {
-                                    vec2 mPx = floor(clamp(0.5 * (pixel + qPx), vec2(0.0), maxIdx)) + 0.5;
-                                    vec4 qm = positionAt(mPx);
-                                    if (qm.w >= 0.25 || abs(qm.z - 0.5 * (p.z + q.z)) >= 1.8 * (0.5 * dist) + 5.0 || foliageOf(unlitOutdoor(texelFetch(source, ivec2(mPx), 0).rgb)) > 0.35) {
-                                        dw = 0.0;
+                    if (smoothVertWall && selfFol <= 0.08 && !blossomCand && !darkCreviceCand) {
+                        isFoliage = 0.0;
+                        settle = 0.0;
+                    } else {
+                        const vec3 RING_TAPS[14] = vec3[14](
+                            vec3(-3.5, -2.5, 1.0), vec3( 3.5, -2.5, 1.0),
+                            vec3(-3.5,  2.5, 1.0), vec3( 3.5,  2.5, 1.0),
+                            vec3( 0.0, -6.5, 1.3), vec3( 0.0,  6.5, 1.3),
+                            vec3(-6.5,  0.0, 1.0), vec3( 6.5,  0.0, 1.0),
+                            vec3(-9.5, -6.5, 0.8), vec3( 9.5, -6.5, 0.8),
+                            vec3(-9.5,  6.5, 0.8), vec3( 9.5,  6.5, 0.8),
+                            vec3( 0.0,-12.5, 0.75), vec3(0.0, 12.5, 0.75)
+                        );
+                        const vec3 UP_TAPS[9] = vec3[9](
+                            vec3( 0.0,  -4.5, 0.16), vec3(-3.5,  -5.5, 0.12), vec3( 3.5,  -5.5, 0.12),
+                            vec3( 0.0,  -9.5, 0.18), vec3(-5.5, -10.5, 0.11), vec3( 5.5, -10.5, 0.11),
+                            vec3( 0.0, -15.5, 0.10), vec3(-4.5, -15.5, 0.05), vec3( 4.5, -15.5, 0.05)
+                        );
+                        vec3 p = centre.xyz;
+                        float sc = max(ambient.view.z, 0.25);
+                        float wSum = 0.35;
+                        float folW = 0.35 * smoothstep(0.05, 0.25, selfFol);
+                        float mxSum = 0.0, mySum = 0.0, mzSum = 0.35 * p.z;
+                        float greenNbr = selfFol, greenW = 1.0;
+                        float rawFolNbr = selfFol, rawFolW = 1.0;
+                        float tightGreen = 0.0, tightW = 0.0;
+                        vec4 tapData[14];
+                        for (int i = 0; i < 14; i++) {
+                            vec2 qPx = floor(clamp(pixel + RING_TAPS[i].xy * sc, vec2(0.0), maxIdx)) + 0.5;
+                            vec4 q = positionAt(qPx);
+                            if (q.w < 0.25) {
+                                vec2 dxy = q.xy - p.xy;
+                                float dist = length(dxy);
+                                vec3 qCol = unlitOutdoor(texelFetch(source, ivec2(qPx), 0).rgb);
+                                float qFol = foliageOf(qCol);
+                                float qBlos = smoothstep(0.08, 0.16, qCol.b) * smoothstep(0.68, 0.92, qCol.b / max(qCol.g, 0.02));
+                                float qPlant = max(qFol, 0.60 * qBlos);
+                                float fw = RING_TAPS[i].z * (1.0 - smoothstep(12.0, 22.0, abs(q.z - p.z)));
+                                rawFolNbr += qFol * fw;
+                                rawFolW += fw;
+                                if (i < 4) {
+                                    float tw = RING_TAPS[i].z * (1.0 - smoothstep(10.0, 18.0, abs(q.z - p.z)));
+                                    tightGreen += qFol * tw;
+                                    tightW += tw;
+                                }
+                                float dw;
+                                if (selfFol >= 0.15) {
+                                    dw = (1.0 - smoothstep(20.0, 42.0, abs(q.z - p.z))) * smoothstep(0.06, 0.30, qPlant);
+                                } else if (blossomCand || darkCreviceCand) {
+                                    dw = (1.0 - smoothstep(14.0, 28.0, abs(q.z - p.z))) * smoothstep(0.06, 0.30, qPlant);
+                                } else {
+                                    dw = qFol > 0.35 ? 0.0 : (1.0 - smoothstep(1.8 * dist + 3.0, 2.2 * dist + 6.0, abs(q.z - p.z)));
+                                    if (dw > 1e-4) {
+                                        vec2 mPx = floor(clamp(0.5 * (pixel + qPx), vec2(0.0), maxIdx)) + 0.5;
+                                        vec4 qm = positionAt(mPx);
+                                        if (qm.w >= 0.25 || abs(qm.z - 0.5 * (p.z + q.z)) >= 1.8 * (0.5 * dist) + 5.0 || foliageOf(unlitOutdoor(texelFetch(source, ivec2(mPx), 0).rgb)) > 0.35) {
+                                            dw = 0.0;
+                                        }
                                     }
                                 }
-                            }
-                            float wt = RING_TAPS[i].z * dw;
-                            if (wt > 1e-4) {
-                                wSum += wt;
-                                folW += wt * smoothstep(0.10, 0.45, qPlant);
-                                mxSum += wt * dxy.x;
-                                mySum += wt * dxy.y;
-                                mzSum += wt * q.z;
-                                greenNbr += qFol * wt;
-                                greenW += wt;
-                                tapData[i] = vec4(dxy.x, dxy.y, q.z, wt);
+                                float wt = RING_TAPS[i].z * dw;
+                                if (wt > 1e-4) {
+                                    wSum += wt;
+                                    folW += wt * smoothstep(0.10, 0.45, qPlant);
+                                    mxSum += wt * dxy.x;
+                                    mySum += wt * dxy.y;
+                                    mzSum += wt * q.z;
+                                    greenNbr += qFol * wt;
+                                    greenW += wt;
+                                    tapData[i] = vec4(dxy.x, dxy.y, q.z, wt);
+                                } else {
+                                    tapData[i] = vec4(0.0);
+                                }
                             } else {
                                 tapData[i] = vec4(0.0);
                             }
-                        } else {
-                            tapData[i] = vec4(0.0);
                         }
-                    }
-                    float mx = mxSum / wSum;
-                    float my = mySum / wSum;
-                    float zSmooth = mzSum / wSum;
-                    float sxx = 0.35 * mx * mx;
-                    float syy = 0.35 * my * my;
-                    float sxy = 0.35 * mx * my;
-                    float sxz = -0.35 * mx * (p.z - zSmooth);
-                    float syz = -0.35 * my * (p.z - zSmooth);
-                    for (int i = 0; i < 14; i++) {
-                        float wt = tapData[i].w;
-                        if (wt > 0.0) {
-                            float dx = tapData[i].x - mx;
-                            float dy = tapData[i].y - my;
-                            float dz = tapData[i].z - zSmooth;
-                            sxx += wt * dx * dx;
-                            syy += wt * dy * dy;
-                            sxy += wt * dx * dy;
-                            sxz += wt * dx * dz;
-                            syz += wt * dy * dz;
-                        }
-                    }
-                    float det = sxx * syy - sxy * sxy;
-                    float gx_m = 0.0, gy_m = 0.0;
-                    float facMacro = 0.0;
-                    float planeErr = 0.0;
-                    if (det > 32.0) {
-                        gx_m = (syy * sxz - sxy * syz) / det;
-                        gy_m = (sxx * syz - sxy * sxz) / det;
-                        vec3 nm = normalize(vec3(-gx_m, -gy_m, 1.0));
-                        facMacro = clamp(dot(nm, WORLD_UP), 0.0, 1.0);
-                        float errSum = 0.0, errW = 0.0;
+                        float mx = mxSum / wSum;
+                        float my = mySum / wSum;
+                        float zSmooth = mzSum / wSum;
+                        float sxx = 0.35 * mx * mx;
+                        float syy = 0.35 * my * my;
+                        float sxy = 0.35 * mx * my;
+                        float sxz = -0.35 * mx * (p.z - zSmooth);
+                        float syz = -0.35 * my * (p.z - zSmooth);
                         for (int i = 0; i < 14; i++) {
                             float wt = tapData[i].w;
                             if (wt > 0.0) {
-                                float pred = zSmooth + gx_m * (tapData[i].x - mx) + gy_m * (tapData[i].y - my);
-                                errSum += wt * abs(tapData[i].z - pred);
-                                errW += wt;
+                                float dx = tapData[i].x - mx;
+                                float dy = tapData[i].y - my;
+                                float dz = tapData[i].z - zSmooth;
+                                sxx += wt * dx * dx;
+                                syy += wt * dy * dy;
+                                sxy += wt * dx * dy;
+                                sxz += wt * dx * dz;
+                                syz += wt * dy * dz;
                             }
                         }
-                        planeErr = errW > 1e-4 ? errSum / errW : 0.0;
-                    }
-                    float topClear = 0.0, overhang = 0.0;
-                    for (int i = 0; i < 9; i++) {
-                        vec2 qPx = floor(clamp(pixel + UP_TAPS[i].xy * sc, vec2(0.0), maxIdx)) + 0.5;
-                        vec4 q = positionAt(qPx);
-                        float distY = max(p.y - q.y, 1.0);
-                        float openW = max(step(0.25, q.w), smoothstep(18.0, 36.0, zSmooth - q.z));
-                        float slopeOpen = smoothstep(-0.22, 0.52, (zSmooth - q.z) / distY);
-                        float overT = (1.0 - openW) * smoothstep(0.16, 0.85, (q.z - zSmooth) / distY);
-                        float wt = UP_TAPS[i].z;
-                        topClear += (openW + (1.0 - openW) * slopeOpen) * wt;
-                        overhang += overT * wt;
-                    }
-                    float greenLocal = greenNbr / max(greenW, 1e-4);
-                    float tg = tightW > 1e-4 ? tightGreen / tightW : 0.0;
-                    float selfFoliage = smoothstep(0.08, 0.28, selfFol);
-                    float blossom = smoothstep(0.08, 0.18, workLum)
-                                  * smoothstep(0.08, 0.16, workSrc.b)
-                                  * smoothstep(0.68, 0.92, workSrc.b / max(workSrc.g, 0.02))
-                                  * smoothstep(0.50, 0.80, tg);
-                    float darkCrevice = darkCreviceCand ? smoothstep(0.58, 0.82, tg) * smoothstep(2.6, 3.6, tightW) : 0.0;
-                    isFoliage = max(selfFoliage, max(blossom, darkCrevice));
-                    organic = isFoliage * smoothstep(0.24, 0.48, greenLocal) * smoothstep(0.95, 1.85, planeErr);
+                        float det = sxx * syy - sxy * sxy;
+                        float gx_m = 0.0, gy_m = 0.0;
+                        float facMacro = 0.0;
+                        float planeErr = 0.0;
+                        if (det > 32.0) {
+                            gx_m = (syy * sxz - sxy * syz) / det;
+                            gy_m = (sxx * syz - sxy * sxz) / det;
+                            vec3 nm = normalize(vec3(-gx_m, -gy_m, 1.0));
+                            facMacro = clamp(dot(nm, WORLD_UP), 0.0, 1.0);
+                            float errSum = 0.0, errW = 0.0;
+                            for (int i = 0; i < 14; i++) {
+                                float wt = tapData[i].w;
+                                if (wt > 0.0) {
+                                    float pred = zSmooth + gx_m * (tapData[i].x - mx) + gy_m * (tapData[i].y - my);
+                                    errSum += wt * abs(tapData[i].z - pred);
+                                    errW += wt;
+                                }
+                            }
+                            planeErr = errW > 1e-4 ? errSum / errW : 0.0;
+                        }
+                        float greenLocal = greenNbr / max(greenW, 1e-4);
+                        float tg = tightW > 1e-4 ? tightGreen / tightW : 0.0;
+                        float selfFoliage = smoothstep(0.08, 0.28, selfFol);
+                        float blossom = smoothstep(0.08, 0.18, workLum)
+                                      * smoothstep(0.08, 0.16, workSrc.b)
+                                      * smoothstep(0.68, 0.92, workSrc.b / max(workSrc.g, 0.02))
+                                      * smoothstep(0.50, 0.80, tg);
+                        float darkCrevice = darkCreviceCand ? smoothstep(0.58, 0.82, tg) * smoothstep(2.6, 3.6, tightW) : 0.0;
+                        isFoliage = max(selfFoliage, max(blossom, darkCrevice));
+                        organic = isFoliage * smoothstep(0.24, 0.48, greenLocal) * smoothstep(0.95, 1.85, planeErr);
 
-                    float planarFactor = det > 32.0 ? smoothstep(1.30, 0.45, planeErr) : 0.0;
-                    float solidSupport = smoothstep(2.2, 4.6, wSum) * smoothstep(28.0, 96.0, det);
-                    float nearFolFrac = rawFolNbr / max(rawFolW, 1e-4);
-                    float notBushRim = mix(1.0, 1.0 - smoothstep(0.14, 0.36, nearFolFrac) * (1.0 - isFoliage), smoothstep(0.05, 0.18, relZ));
-                    float solidFacing = max(mix(facing, facMacro, 0.65 * planarFactor), facMacro * planarFactor);
-                    float settleSolid = smoothstep(0.54, 0.84, solidFacing) * solidSupport * notBushRim * (1.0 - smoothstep(0.28, 0.55, overhang));
-
-                    vec3 hereSm = lotPoint(centre.xy, zSmooth / DEPTH_UNIT, false, ambient.frame.xy);
-                    vec2 lotSm = lotSource(hereSm.xy);
-                    float edgeSupport = smoothstep(1.6, 5.2, folW);
-                    float leafSoft = smoothstep(0.015, 0.13, workLum);
-                    float pillowNoise = valueNoise(lotSm * 1.4 + vec2(hereSm.z * 1.1, -hereSm.z * 0.9));
-                    float dome = facMacro * 0.46 + topClear * 0.54;
-                    pillowField = dome * (1.0 - smoothstep(0.20, 0.58, overhang)) + (pillowNoise - 0.5) * 0.08 + (leafSoft - 0.45) * 0.05;
-                    float folAmt = max(0.0, amount * (1.0 - 0.30 * covered));
-                    float snowGrow = clamp(folAmt / 1.15, 0.0, 1.0);
-                    float settleFoliage = smoothstep(0.54 - 0.18 * snowGrow, 0.86 - 0.10 * snowGrow, pillowField) * edgeSupport;
-                    settle = mix(settleSolid, settleFoliage, organic) * (1.0 - poolWater);
-                    if (organic > 0.01) {
-                        capLot = mix(lot, lotSm, organic);
-                        capCrust = snowCrust(capLot);
-                        float folDust = smoothstep(0.015, 0.28, folAmt);
-                        float folBlanket = smoothstep(0.20, 0.68, folAmt);
-                        float folLying = clamp(mix(0.46 * folDust, 1.0, folBlanket), 0.0, 1.0);
-                        capLying = mix(lying, folLying, organic);
+                        float planarFactor = det > 32.0 ? smoothstep(1.30, 0.45, planeErr) : 0.0;
+                        float solidSupport = smoothstep(2.2, 4.6, wSum) * smoothstep(28.0, 96.0, det);
+                        float nearFolFrac = rawFolNbr / max(rawFolW, 1e-4);
+                        float notBushRim = mix(1.0, 1.0 - smoothstep(0.14, 0.36, nearFolFrac) * (1.0 - isFoliage), smoothstep(0.05, 0.18, relZ));
+                        float solidFacing = max(mix(facing, facMacro, 0.65 * planarFactor), facMacro * planarFactor);
+                        bool needUpTaps = organic > 1e-4 || (solidFacing > 0.54 && solidSupport > 1e-4 && notBushRim > 1e-4);
+                        float topClear = 0.0, overhang = 0.0;
+                        if (needUpTaps) {
+                            for (int i = 0; i < 9; i++) {
+                                vec2 qPx = floor(clamp(pixel + UP_TAPS[i].xy * sc, vec2(0.0), maxIdx)) + 0.5;
+                                vec4 q = positionAt(qPx);
+                                float distY = max(p.y - q.y, 1.0);
+                                float openW = max(step(0.25, q.w), smoothstep(18.0, 36.0, zSmooth - q.z));
+                                float slopeOpen = smoothstep(-0.22, 0.52, (zSmooth - q.z) / distY);
+                                float overT = (1.0 - openW) * smoothstep(0.16, 0.85, (q.z - zSmooth) / distY);
+                                float wt = UP_TAPS[i].z;
+                                topClear += (openW + (1.0 - openW) * slopeOpen) * wt;
+                                overhang += overT * wt;
+                            }
+                        }
+                        float settleSolid = smoothstep(0.54, 0.84, solidFacing) * solidSupport * notBushRim * (1.0 - smoothstep(0.28, 0.55, overhang));
+                        float settleFoliage = 0.0;
+                        if (organic > 1e-4) {
+                            vec3 hereSm = lotPoint(centre.xy, zSmooth / DEPTH_UNIT, false, ambient.frame.xy);
+                            vec2 lotSm = lotSource(hereSm.xy);
+                            float edgeSupport = smoothstep(1.6, 5.2, folW);
+                            float leafSoft = smoothstep(0.015, 0.13, workLum);
+                            float pillowNoise = valueNoise(lotSm * 1.4 + vec2(hereSm.z * 1.1, -hereSm.z * 0.9));
+                            float dome = facMacro * 0.46 + topClear * 0.54;
+                            pillowField = dome * (1.0 - smoothstep(0.20, 0.58, overhang)) + (pillowNoise - 0.5) * 0.08 + (leafSoft - 0.45) * 0.05;
+                            float folAmt = max(0.0, amount * (1.0 - 0.30 * covered));
+                            float snowGrow = clamp(folAmt / 1.15, 0.0, 1.0);
+                            settleFoliage = smoothstep(0.54 - 0.18 * snowGrow, 0.86 - 0.10 * snowGrow, pillowField) * edgeSupport;
+                            if (organic > 0.01) {
+                                capLot = mix(lot, lotSm, organic);
+                                capCrust = snowCrust(capLot);
+                                float folDust = smoothstep(0.015, 0.28, folAmt);
+                                float folBlanket = smoothstep(0.20, 0.68, folAmt);
+                                float folLying = clamp(mix(0.46 * folDust, 1.0, folBlanket), 0.0, 1.0);
+                                capLying = mix(lying, folLying, organic);
+                            }
+                        }
+                        settle = mix(settleSolid, settleFoliage, organic) * (1.0 - poolWater);
                     }
                 }
             }

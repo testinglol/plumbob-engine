@@ -417,4 +417,71 @@ public sealed class Wave11CasAndFamilyBinTests
                 Directory.Delete(tempRoot, recursive: true);
         }
     }
+
+    [Fact]
+    public void NeighborhoodExport_ToleratesDuplicateFamsChunksAndNeighborSlots()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"sims-dup-fams-{Guid.NewGuid():N}");
+        try
+        {
+            var gameDir = Path.Combine(tempRoot, "game");
+            var profileDir = Path.Combine(tempRoot, "profile");
+            var userDir = Path.Combine(profileDir, "UserData");
+            Directory.CreateDirectory(userDir);
+            Directory.CreateDirectory(Path.Combine(userDir, "Characters"));
+            Directory.CreateDirectory(Path.Combine(gameDir, "GameData"));
+
+            const uint simGuid = 0x10000099u;
+            var neighbor = CreateNeighbor(0, "NewbieSim", simGuid, 0);
+            var duplicateSlotNeighbors = new Neighbors(73, 2, [neighbor, neighbor]);
+            var nbrsBytes = duplicateSlotNeighbors.WriteChunkData(swap: false);
+
+            var newbieFamily = Family.CreateNew(1, 0, [simGuid], 20_000).WithValue(0);
+            var nghPath = Path.Combine(userDir, "Neighborhood.iff");
+            var baseIff = CreateEmptyIff(nghPath)
+                .WithAddedOrReplacedChunk(ResourceType.Parse("NBRS"), 1, nbrsBytes)
+                .WithAddedOrReplacedChunk(ResourceType.Parse("FAMI"), 1, newbieFamily.Write(1), 0, "Newbie")
+                .WithAddedOrReplacedChunk(ResourceType.Parse("FAMs"), 1, StringTable.CreateLanguageValues(["Newbie"], 1), 0, "Newbie");
+
+            var duplicateFamsPayload = StringTable.CreateLanguageValues(["DuplicateNewbie"], 1);
+            var duplicateFamsChunk = new byte[IffFile.ChunkHeaderSize + duplicateFamsPayload.Length];
+            "FAMs"u8.CopyTo(duplicateFamsChunk);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(duplicateFamsChunk.AsSpan(4, 4), (uint)duplicateFamsChunk.Length);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(duplicateFamsChunk.AsSpan(8, 2), 1);
+            duplicateFamsPayload.CopyTo(duplicateFamsChunk.AsSpan(IffFile.ChunkHeaderSize));
+
+            var rawWithDuplicateFams = new byte[baseIff.Bytes.Length + duplicateFamsChunk.Length];
+            baseIff.Bytes.Span.CopyTo(rawWithDuplicateFams);
+            duplicateFamsChunk.CopyTo(rawWithDuplicateFams.AsSpan(baseIff.Bytes.Length));
+            File.WriteAllBytes(nghPath, rawWithDuplicateFams);
+
+            var locationsIff = CreateEmptyIff(Path.Combine(userDir, "LotLocations.iff"))
+                .WithAddedOrReplacedChunk(ResourceType.Str, 1, StringTable.CreateLanguageValues(["99, 0, 0"], 1));
+            File.WriteAllBytes(Path.Combine(userDir, "LotLocations.iff"), locationsIff.Bytes.ToArray());
+
+            var unhoused = NeighborhoodExport.UnhousedFamilies(userDir, gameDir, language: 1, existingRegistry: new ObjectRegistry());
+            Assert.Single(unhoused);
+            Assert.Equal("Newbie", unhoused[0].Name);
+
+            var sessionDir = Path.Combine(tempRoot, "session");
+            Directory.CreateDirectory(sessionDir);
+            var previousNeighborhood = Neighborhoods.Current;
+            try
+            {
+                Neighborhoods.Current = 1;
+                NeighborhoodExport.Export(sessionDir, 1, profileDir, language: 1, gameRoot: gameDir, existingRegistry: new ObjectRegistry());
+            }
+            finally
+            {
+                Neighborhoods.Current = previousNeighborhood;
+            }
+
+            Assert.True(File.Exists(Path.Combine(sessionDir, "neighborhood.json")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
 }

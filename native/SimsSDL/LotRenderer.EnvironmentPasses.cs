@@ -297,6 +297,7 @@ public sealed partial class LotRenderer
                 mask[index + catHalves] |= (byte)(half & 7);
         }
 
+        IReadOnlyList<LotScene.Texture> textures = scene.Textures ?? [];
         foreach (LotScene.Sprite sprite in scene.Sprites ?? [])
         {
             if (sprite.ArchitectureDepth is not { } arch || sprite.Width <= 8f)
@@ -304,25 +305,29 @@ public sealed partial class LotRenderer
             if (TryCell(arch.X, arch.Y, arch.Level) is not { } at)
                 continue;
 
-            int bandOffset = sprite.Wall is not null ? catWalls : catFences;
+            bool isWall = sprite.Wall is not null;
+            int bandOffset = isWall ? catWalls : catFences;
             int idx = at.Index + bandOffset;
+            // Bits 0x40 (X-aligned) and 0x80 (Y-aligned/diagonal) mark full-height walls so matchArchWall ignores cut-down stubs above stub height.
+            bool wallUp = isWall && ((uint)sprite.Texture >= (uint)textures.Count
+                || !textures[sprite.Texture].File.Contains("-down-", StringComparison.Ordinal));
             switch (arch.Configuration)
             {
                 case 4:
-                    mask[idx] |= 0x01;
+                    mask[idx] |= (byte)(wallUp ? 0x41 : 0x01);
                     if (at.X + margin > 0)
-                        mask[idx - 1] |= 0x02;
+                        mask[idx - 1] |= (byte)(wallUp ? 0x42 : 0x02);
                     break;
                 case 5:
-                    mask[idx] |= 0x04;
+                    mask[idx] |= (byte)(wallUp ? 0x84 : 0x04);
                     if (at.Y + margin > 0)
-                        mask[idx - columns] |= 0x08;
+                        mask[idx - columns] |= (byte)(wallUp ? 0x88 : 0x08);
                     break;
                 case 6:
-                    mask[idx] |= 0x20;
+                    mask[idx] |= (byte)(wallUp ? 0xA0 : 0x20);
                     break;
                 case 7:
-                    mask[idx] |= 0x10;
+                    mask[idx] |= (byte)(wallUp ? 0x90 : 0x10);
                     break;
             }
         }
@@ -969,7 +974,7 @@ public sealed partial class LotRenderer
 
         int scW = (int)scCanvas.X;
         int scH = (int)scCanvas.Y;
-        string key = $"{scene.House}:{_sceneRevision}:{scene.CameraOrientation}:{_surroundingsMargin}:{_surroundingsDecorations.Count}:{scViewport.Origin.X:0.#},{scViewport.Origin.Y:0.#}:{scViewport.Scale:0.####}:{scW}x{scH}";
+        string key = $"{scene.House}:{_surroundingsGeneration}:{scene.CameraOrientation}:{_surroundingsMargin}:{_surroundingsDecorations.Count}:{scViewport.Origin.X:0.#},{scViewport.Origin.Y:0.#}:{scViewport.Scale:0.####}:{scW}x{scH}";
         if (_sceneryShadowDepth is not null
             && ReferenceEquals(_sceneryShadowDecorations, _surroundingsDecorations)
             && string.Equals(_sceneryShadowKey, key, StringComparison.Ordinal))
@@ -1393,7 +1398,7 @@ public sealed partial class LotRenderer
         GPUBuffer? surBuf = _surroundingsTerrain;
         nint surHandleKey = surBuf is { Handle: not 0 } ? surBuf.Handle : nint.Zero;
         int surCountKey = surHandleKey != nint.Zero ? surBuf!.Count : 0;
-        var key = (groundBuf.Handle, groundBuf.Count, surHandleKey, surCountKey, depth.Handle, _sceneRevision, viewport.Origin.X, viewport.Origin.Y, viewport.Scale, canvas.X, canvas.Y);
+        var key = (groundBuf.Handle, groundBuf.Count, surHandleKey, surCountKey, depth.Handle, _surroundingsGeneration, viewport.Origin.X, viewport.Origin.Y, viewport.Scale, canvas.X, canvas.Y);
         if (_groundDepthCacheKey == key)
             return;
 

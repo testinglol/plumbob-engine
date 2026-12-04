@@ -298,8 +298,7 @@ internal sealed partial class SimulationServer
             !current.Neighbors.TryGetValue(owner[PersonData.NeighborId], out var caller))
             return Array.Empty<object>();
 
-        var familyStrings = neighborhood is null ? null : neighborhood.OfType(ResourceType.Parse("FAMs"))
-            .ToDictionary(chunk => chunk.Id, chunk => StringTable.Read(neighborhood, chunk).ForLanguage(language).FirstOrDefault() ?? "");
+        var familyStrings = neighborhood is null ? null : NeighborhoodExport.ReadFamilyStrings(neighborhood, language);
 
         if (neighborhood is not null)
         {
@@ -1393,7 +1392,7 @@ internal sealed partial class SimulationServer
         return stateWallsCache = result;
     }
 
-    private string Export()
+    private string Export(bool includeState = true)
     {
         if (world is not null && !ReferenceEquals(notifiedPluginWorld, world))
         {
@@ -1409,7 +1408,10 @@ internal sealed partial class SimulationServer
         var scenePath = world is not null && lot is not null && registry is not null
             ? SceneExporter.Export(lot, world, registry, game, sceneDirectory, house, revision, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, animationState, cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom, showLoweredPortals: doorWindowBuildToolActive, raiseHoveredWalls: wallpaperBuildToolActive, updates: updates, spriteModifier: spriteModifier, storiesOverride: Stories)
             : PlaceholderScene();
-        Write(new { type = "frame", revision, scene = scenePath, state = State() });
+        if (includeState)
+            Write(new { type = "frame", revision, scene = scenePath, state = State() });
+        else
+            Write(new { type = "frame", revision, scene = scenePath });
         return scenePath;
     }
 

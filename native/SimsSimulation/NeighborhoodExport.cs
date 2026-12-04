@@ -550,8 +550,7 @@ internal static class NeighborhoodExport
             .Where(c => c.Id != 0)
             .Select(c => (ChunkId: c.Id, Family: Family.Read(nghFile, c)))
             .ToArray();
-        var familyStrings = nghFile.OfType(ResourceType.Parse("FAMs"))
-            .ToDictionary(c => c.Id, c => StringTable.Read(nghFile, c).GetString(0, language));
+        var familyStrings = ReadFamilyStrings(nghFile, language);
         var nbrsChunk = nghFile.OfType(ResourceType.Parse("NBRS")).FirstOrDefault();
         var neighbors = nbrsChunk is not null ? Neighbors.ReadRecoveringSupportedPrefix(nghFile, nbrsChunk).Entries : [];
         var neighborsByGuid = neighbors.GroupBy(n => n.Guid).ToDictionary(g => g.Key, g => g.First());
@@ -862,6 +861,18 @@ internal static class NeighborhoodExport
         return total;
     }
 
+    internal static Dictionary<ushort, string> ReadFamilyStrings(IffFile nghFile, byte language)
+    {
+        var result = new Dictionary<ushort, string>();
+        foreach (var chunk in nghFile.OfType(ResourceType.Parse("FAMs")))
+        {
+            var name = StringTable.Read(nghFile, chunk).GetString(0, language);
+            if (!result.TryGetValue(chunk.Id, out var existing) || string.IsNullOrWhiteSpace(existing))
+                result[chunk.Id] = name;
+        }
+        return result;
+    }
+
     internal static FamilyChoice[] UnhousedFamilies(string userPath, string gameRoot, byte language = 1,
         ObjectRegistry? existingRegistry = null, CareerCatalog? existingCareers = null)
     {
@@ -873,8 +884,7 @@ internal static class NeighborhoodExport
         var neighborsByGuid = neighbors.GroupBy(n => n.Guid).ToDictionary(g => g.Key, g => g.First());
         var ngbhChunk = nghFile.Find(ResourceType.Parse("NGBH"), 1);
         var ngbhData = ngbhChunk is not null ? NeighborhoodData.Read(nghFile, ngbhChunk) : null;
-        var familyStrings = nghFile.OfType(ResourceType.Parse("FAMs"))
-            .ToDictionary(c => c.Id, c => StringTable.Read(nghFile, c).GetString(0, language));
+        var familyStrings = ReadFamilyStrings(nghFile, language);
         var registry = existingRegistry ?? ObjectRegistry.ScanPeopleOnly(gameRoot, Path.Combine(userPath, "Characters"));
         var careerCatalog = existingCareers ?? WorldBootstrap.GetOrLoadCareers(gameRoot);
 

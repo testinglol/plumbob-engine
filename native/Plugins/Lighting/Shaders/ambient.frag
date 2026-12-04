@@ -1077,7 +1077,12 @@ float matchArchWall(vec3 rawHere, vec2 sceneXY, float rawKey, float nSurfX, out 
                 int rowCode = r == 0 ? baseCode : maskCatFast(cell, 1, r, mSize, bandH, stories);
                 float floorZ = rowCode == 0 ? base0 + float(r) * STORY_HEIGHT : ambient.contact.w + float(r) * STORY_HEIGHT + float(rowCode - 1) / 8.0;
                 if (shifted.z < floorZ - 0.16 || shifted.z > floorZ + STORY_HEIGHT + 0.08) continue;
-                wBits |= maskCatFast(cell, 3, r, mSize, bandH, stories);
+                int cellW = maskCatFast(cell, 3, r, mSize, bandH, stories);
+                if (shifted.z > floorZ + 0.32) {
+                    int upMask = ((cellW & 0x40) != 0 ? 0x03 : 0) | ((cellW & 0x80) != 0 ? 0x3C : 0);
+                    cellW &= upMask;
+                }
+                wBits |= (cellW & 0x3F);
             }
             if (wBits == 0) continue;
 

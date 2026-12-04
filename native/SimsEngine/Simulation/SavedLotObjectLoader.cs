@@ -975,7 +975,9 @@ public static class SavedLotObjectLoader
     {
         world.NeighborRosterComplete = savedNeighbors.IsComplete;
         world.CompleteNeighborSlotPrefix = savedNeighbors.CompleteSlotPrefix;
-        var bySlot = savedNeighbors.Entries.ToDictionary(neighbor => neighbor.Slot);
+        var bySlot = new Dictionary<int, Neighbor>(savedNeighbors.Entries.Count);
+        foreach (var savedNeighbor in savedNeighbors.Entries)
+            bySlot.TryAdd(savedNeighbor.Slot, savedNeighbor);
         for (var slot = 0; slot < savedNeighbors.SlotCount; slot++)
         {
             if (!bySlot.TryGetValue(slot, out var saved))

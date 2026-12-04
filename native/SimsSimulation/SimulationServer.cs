@@ -1011,7 +1011,7 @@ internal sealed partial class SimulationServer
                 {
                     if (!SceneExporter.CutawayMaskMatches(world, animationState, revision, viewLevel, wallMode, cameraOrientation,
                             cutawayTile, cutawayRooms, CutawaySimTile(), cutawayZoom, raiseHoveredWalls: wallpaperBuildToolActive))
-                        Export();
+                        Export(includeState: false);
                     else
                         exportedCutawaySimKey = currentCutawaySimKey;
                 }

@@ -79,23 +79,51 @@ internal static partial class SceneExporter
             lapText.Append($" {name}={lapWatch.ElapsedMilliseconds}");
             lapWatch.Restart();
         }
+        var prevStatic = !animating && !lotThumbnail && !roofsVisible && revision < 1_000_000 &&
+            retain?.Kept is Kept candidateStatic &&
+            ReferenceEquals(candidateStatic.Lot, lot) &&
+            candidateStatic.CachedLightingHouse == house &&
+            candidateStatic.ViewLevel == viewLevel &&
+            candidateStatic.CameraOrientation == cameraOrientation &&
+            !candidateStatic.RoofsVisible &&
+            candidateStatic.StoriesOverride == storiesOverride &&
+            candidateStatic.SpriteVariant == (spriteModifier?.SpriteVariant ?? 0) &&
+            ReferenceEquals(candidateStatic.SpriteModifier, spriteModifier) &&
+            candidateStatic.Textures.Count < 2048 &&
+            candidateStatic.UnshiftedTerrain is not null &&
+            candidateStatic.UnshiftedStaticMeshes is not null &&
+            candidateStatic.StaticMeshVertices is not null
+            ? candidateStatic
+            : null;
         var kept = animating ? (Kept)retain!.Kept! : new Kept();
-        var heights = animating ? kept.Heights : ReadHeights(lot);
-        var baseHeight = animating ? kept.BaseHeight : heights[0];
+        var heights = animating ? kept.Heights : prevStatic is not null ? prevStatic.Heights : ReadHeights(lot);
+        var baseHeight = animating ? kept.BaseHeight : prevStatic is not null ? prevStatic.BaseHeight : heights[0];
         var rooms = world.LotRoomMaps.TryGetValue(viewLevel, out var roomMap) ? roomMap : null;
         var camera = new LotCamera(cameraOrientation, lotSize, lotSize);
         var stamp = LightingStamp(world);
         SceneLighting.State? baseLighting;
-        if (animating &&
-            kept.CachedLightingHouse == house &&
-            kept.CachedLightingXor == stamp.Xor &&
-            kept.CachedLightingSum == stamp.Sum &&
-            kept.CachedLightingRoomCount == stamp.RoomCount &&
-            kept.CachedLightingMapRooms == stamp.MapRooms &&
-            kept.CachedLightingMinute == stamp.Minute &&
-            kept.CachedLightingPhase == stamp.Phase)
+        var lightingCacheSource = animating ? kept : prevStatic;
+        if (lightingCacheSource is not null &&
+            lightingCacheSource.CachedLightingHouse == house &&
+            lightingCacheSource.CachedLightingXor == stamp.Xor &&
+            lightingCacheSource.CachedLightingSum == stamp.Sum &&
+            lightingCacheSource.CachedLightingRoomCount == stamp.RoomCount &&
+            lightingCacheSource.CachedLightingMapRooms == stamp.MapRooms &&
+            lightingCacheSource.CachedLightingMinute == stamp.Minute &&
+            lightingCacheSource.CachedLightingPhase == stamp.Phase)
         {
-            baseLighting = kept.CachedLighting;
+            baseLighting = lightingCacheSource.CachedLighting;
+            if (!animating)
+            {
+                kept.CachedLighting = baseLighting;
+                kept.CachedLightingHouse = house;
+                kept.CachedLightingXor = stamp.Xor;
+                kept.CachedLightingSum = stamp.Sum;
+                kept.CachedLightingRoomCount = stamp.RoomCount;
+                kept.CachedLightingMapRooms = stamp.MapRooms;
+                kept.CachedLightingMinute = stamp.Minute;
+                kept.CachedLightingPhase = stamp.Phase;
+            }
         }
         else
         {
@@ -124,9 +152,9 @@ internal static partial class SceneExporter
             Elevation(Math.Clamp(x, 1f, Math.Max(1f, lotSize - 1.001f)), Math.Clamp(y, 1f, Math.Max(1f, lotSize - 1.001f)));
         HashSet<int> nonInteractiveIds = [];
 
-        var terrain = animating ? null! : new List<TerrainVertex>();
-        var meshVertices = animating ? null! : new List<(Vertex Vertex, int TileX, int TileY)>();
-        var textures = animating ? kept.Textures : new List<Texture>();
+        var terrain = animating ? null! : prevStatic is not null ? prevStatic.UnshiftedTerrain! : new List<TerrainVertex>();
+        var meshVertices = animating ? null! : prevStatic is not null ? prevStatic.StaticMeshVertices! : new List<(Vertex Vertex, int TileX, int TileY)>();
+        var textures = animating ? kept.Textures : prevStatic is not null ? new List<Texture>(prevStatic.Textures) : new List<Texture>();
         var animationStart = animating ? textures.Count : 0;
         var files = new Dictionary<string, byte[]>();
         var meshes = new List<Mesh>();
@@ -137,6 +165,12 @@ internal static partial class SceneExporter
         {
             floorArtwork = kept.FloorArtwork;
         }
+        else if (prevStatic is { HasFloorArtwork: true })
+        {
+            floorArtwork = prevStatic.FloorArtwork;
+            kept.FloorArtwork = floorArtwork;
+            kept.HasFloorArtwork = true;
+        }
         else
         {
             floorArtwork = FloorCatalog.TryOpenCoreIff(gameRoot, "floors.iff");
@@ -145,10 +179,29 @@ internal static partial class SceneExporter
         }
         var floorShadowTextures = animating
             ? kept.FloorShadowTextures
-            : new Dictionary<(int Shadow, int Attenuation, int Zoom), int?>();
-        var spriteTextures = animating ? kept.SpriteTextures : new Dictionary<(uint Guid, int SpriteId, int Frame), int>();
-        var speechImageTextures = animating ? kept.SpeechImageTextures : new Dictionary<(uint Guid, int BitmapId), (int Texture, int Width, int Height)>();
-        var spriteDepthTextures = animating ? kept.SpriteDepthTextures : new Dictionary<(uint Guid, int SpriteId, int Frame), int>();
+            : prevStatic is not null
+                ? new Dictionary<(int Shadow, int Attenuation, int Zoom), int?>(prevStatic.FloorShadowTextures)
+                : new Dictionary<(int Shadow, int Attenuation, int Zoom), int?>();
+        var spriteTextures = animating
+            ? kept.SpriteTextures
+            : prevStatic is not null
+                ? new Dictionary<(uint Guid, int SpriteId, int Frame), int>(prevStatic.SpriteTextures)
+                : new Dictionary<(uint Guid, int SpriteId, int Frame), int>();
+        var speechImageTextures = animating
+            ? kept.SpeechImageTextures
+            : prevStatic is not null
+                ? new Dictionary<(uint Guid, int BitmapId), (int Texture, int Width, int Height)>(prevStatic.SpeechImageTextures)
+                : new Dictionary<(uint Guid, int BitmapId), (int Texture, int Width, int Height)>();
+        var spriteDepthTextures = animating
+            ? kept.SpriteDepthTextures
+            : prevStatic is not null
+                ? new Dictionary<(uint Guid, int SpriteId, int Frame), int>(prevStatic.SpriteDepthTextures)
+                : new Dictionary<(uint Guid, int SpriteId, int Frame), int>();
+        if (prevStatic is not null)
+        {
+            kept.ObjectSprites = new Dictionary<short, CachedObjectSprites>(prevStatic.ObjectSprites);
+            kept.AvatarTextures = new Dictionary<string, int>(prevStatic.AvatarTextures, StringComparer.Ordinal);
+        }
 
         int? FloorShadowTexture(int shadowId, int attenuation, int zoom)
         {
@@ -308,24 +361,45 @@ internal static partial class SceneExporter
         float thumbFootprintMinY = float.MaxValue;
         float thumbFootprintMaxY = float.MinValue;
 
+        Dictionary<(ushort Pattern, IffFile? File, ushort SpriteBase, ushort BaseStyle, int Frame, bool Down, int Zoom, bool SealTop), int>? exportedWallTextures = null;
+        Dictionary<(int Zoom, int Frame, bool LoweredSheet), int>? exportedWallJunctionTextures = null;
+        Dictionary<(int Zoom, int Frame, bool LoweredSheet), int>? exportedWallJunctionDepthTextures = null;
+        Dictionary<(int Configuration, int Width, int Height), int>? exportedWallDepthTextures = null;
+        Dictionary<(int Texture, int Width, bool Right), int>? exportedWallStripTextures = null;
+        Dictionary<(int Left, int Right), int>? exportedWallSplitTextures = null;
+        Mesh[]? exportedStaticMeshes = null;
+
         if (!animating)
         {
-        var grass = ReadGrass(lot);
         var wallArtwork = FloorCatalog.TryOpenCoreIff(gameRoot, "walls.iff");
-        var dynamicFloorFiles = DynamicFloorEntries(gameRoot);
         var dynamicWallFiles = DynamicWallEntries(gameRoot);
-        var lotFloorMap = ReadLotMaterialMap(lot, FlrmType);
         var lotWallMap = ReadLotMaterialMap(lot, WalmType);
-        var floorTextures = new Dictionary<(ushort Pattern, int Zoom), int>();
-        var waterTextures = new Dictionary<(ushort Sprite, int CornerMask, int Zoom), int>();
         var wallSprites = new Dictionary<ushort, Sprite>();
         var wallPalettes = new Dictionary<(IffFile File, int Id), PaletteColor[]>();
-        var wallTextures = new Dictionary<(ushort Pattern, IffFile? File, ushort SpriteBase, ushort BaseStyle, int Frame, bool Down, int Zoom, bool SealTop), int>();
-        var wallJunctionTextures = new Dictionary<(int Zoom, int Frame, bool LoweredSheet), int>();
-        var wallJunctionDepthTextures = new Dictionary<(int Zoom, int Frame, bool LoweredSheet), int>();
-        var wallDepthTextures = new Dictionary<(int Configuration, int Width, int Height), int>();
-        var wallStripTextures = new Dictionary<(int Texture, int Width, bool Right), int>();
-        var wallSplitTextures = new Dictionary<(int Left, int Right), int>();
+        var wallTextures = prevStatic is not null
+            ? new Dictionary<(ushort Pattern, IffFile? File, ushort SpriteBase, ushort BaseStyle, int Frame, bool Down, int Zoom, bool SealTop), int>(prevStatic.WallTextures)
+            : new Dictionary<(ushort Pattern, IffFile? File, ushort SpriteBase, ushort BaseStyle, int Frame, bool Down, int Zoom, bool SealTop), int>();
+        var wallJunctionTextures = prevStatic is not null
+            ? new Dictionary<(int Zoom, int Frame, bool LoweredSheet), int>(prevStatic.WallJunctionTextures)
+            : new Dictionary<(int Zoom, int Frame, bool LoweredSheet), int>();
+        var wallJunctionDepthTextures = prevStatic is not null
+            ? new Dictionary<(int Zoom, int Frame, bool LoweredSheet), int>(prevStatic.WallJunctionDepthTextures)
+            : new Dictionary<(int Zoom, int Frame, bool LoweredSheet), int>();
+        var wallDepthTextures = prevStatic is not null
+            ? new Dictionary<(int Configuration, int Width, int Height), int>(prevStatic.WallDepthTextures)
+            : new Dictionary<(int Configuration, int Width, int Height), int>();
+        var wallStripTextures = prevStatic is not null
+            ? new Dictionary<(int Texture, int Width, bool Right), int>(prevStatic.WallStripTextures)
+            : new Dictionary<(int Texture, int Width, bool Right), int>();
+        var wallSplitTextures = prevStatic is not null
+            ? new Dictionary<(int Left, int Right), int>(prevStatic.WallSplitTextures)
+            : new Dictionary<(int Left, int Right), int>();
+        exportedWallTextures = wallTextures;
+        exportedWallJunctionTextures = wallJunctionTextures;
+        exportedWallJunctionDepthTextures = wallJunctionDepthTextures;
+        exportedWallDepthTextures = wallDepthTextures;
+        exportedWallStripTextures = wallStripTextures;
+        exportedWallSplitTextures = wallSplitTextures;
 
         int WallStrip(int texture, int width, bool right)
         {
@@ -335,7 +409,7 @@ internal static partial class SceneExporter
             width = Math.Min(width, source.Width);
             var channels = source.Encoding == "depth8" ? 1 : 4;
             var bytes = new byte[width * source.Height * channels];
-            var sourceBytes = files[source.File];
+            var sourceBytes = ReadGeneratedOrStoredTextureBytes(files, directory, source.File);
             var sourceX = right ? source.Width - width : 0;
             for (var row = 0; row < source.Height; row++)
                 Array.Copy(sourceBytes, (row * source.Width + sourceX) * channels, bytes,
@@ -438,6 +512,18 @@ internal static partial class SceneExporter
             wallJunctionDepthTextures[key] = result;
             return result;
         }
+        if (prevStatic is not null)
+        {
+            meshes.AddRange(prevStatic.UnshiftedStaticMeshes!);
+            exportedStaticMeshes = prevStatic.UnshiftedStaticMeshes;
+        }
+        else
+        {
+        var grass = ReadGrass(lot);
+        var dynamicFloorFiles = DynamicFloorEntries(gameRoot);
+        var lotFloorMap = ReadLotMaterialMap(lot, FlrmType);
+        var floorTextures = new Dictionary<(ushort Pattern, int Zoom), int>();
+        var waterTextures = new Dictionary<(ushort Sprite, int CornerMask, int Zoom), int>();
         var terrainType = TerrainType(house);
         const float sunLatitude = 0.31415927f;
         var sunLongitude = (camera.Orientation & 3) switch
@@ -1048,6 +1134,8 @@ internal static partial class SceneExporter
             waterTextures.Add(key, waterResult);
             return waterResult;
         }
+        exportedStaticMeshes = meshes.Count == 0 ? Array.Empty<Mesh>() : meshes.ToArray();
+        }
 
         var typeTable = ObjectTypeTable.Read(lot, lot.OfType(ResourceType.Parse("objt")).First());
         var savedDoorsList = new List<SavedDoor>();
@@ -1467,7 +1555,7 @@ internal static partial class SceneExporter
                     : ResolveWallStyle(style, objectStyle);
                 int DiagTexture(int zoom) => face == 3 && leftPattern != pattern
                     ? SplitVerticalWallTexture(WallTexture(leftPattern, wallStyle, face, diagDown, zoom, sealTop),
-                        WallTexture(pattern, wallStyle, face, diagDown, zoom, sealTop), textures, files, wallSplitTextures)
+                        WallTexture(pattern, wallStyle, face, diagDown, zoom, sealTop), textures, files, wallSplitTextures, directory)
                     : WallTexture(pattern, wallStyle, face, diagDown, zoom, sealTop);
                 ZoomImage? DiagZoom(int zoom, float scale, (int X, int Y, int Width, int Height)[] rectangles, int configuration)
                 {
@@ -1930,7 +2018,8 @@ internal static partial class SceneExporter
         }
         void EmitObject(ObjectEntry entry, uint guid, short id, float tileX, float tileY, int level, int direction,
             short graphic = 0, short[]? dynamicSpriteFlags = null, XObject? source = null,
-            bool isDynamicShadow = false, bool suppressVoxelStamp = false, Vector3? explicitOrigin = null)
+            bool isDynamicShadow = false, bool suppressVoxelStamp = false, Vector3? explicitOrigin = null,
+            bool visualHidden = false)
         {
             var origin = explicitOrigin ?? (source is null
                 ? new Vector3(tileX, tileY,
@@ -1961,6 +2050,7 @@ internal static partial class SceneExporter
                 var groundAoScale = isBuildFoliage ? 0.90f : isBuyPlant ? 0.65f : 1f;
                 voxelStamps.Add(new VoxelStamp(entry.File, selGraphic, entry.Definition, direction, dynamicSpriteFlags, origin.X, origin.Y, origin.Z, level, groundAoScale, isBuildFoliage));
             }
+            if (visualHidden) return;
             var litLightSource = source is not null && source[ObjectData.LightingContribution0100] != 0;
             ObjectSpriteCacheKey cacheKey = default;
             var canCacheObject = source is not null && explicitOrigin is null && traceSpriteGuid == 0 && (animating || retain is not null);
@@ -1968,7 +2058,7 @@ internal static partial class SceneExporter
             {
                 cacheKey = new ObjectSpriteCacheKey(guid, origin.X, origin.Y, origin.Z, level, direction, graphic,
                     contained, shadowHidden, litLightSource, subtileRoom ?? -1, shadowLightByte, camera.Orientation, effectiveSpriteVariant, isDynamicShadow);
-                if (animating && kept.ObjectSprites.TryGetValue(id, out var cachedObj) &&
+                if (kept.ObjectSprites.TryGetValue(id, out var cachedObj) &&
                     cachedObj.Key == cacheKey &&
                     DynamicFlagsSequenceEqual(cachedObj.DynamicFlags, dynamicSpriteFlags))
                 {
@@ -2488,22 +2578,23 @@ internal static partial class SceneExporter
             if (carrier is null && world.OffLotTransit.IsApproachingVehicleMember(item.Id)) return;
             if (item.Definition[(int)ObjdField.SubIndex] < 0 && item.Definition[(int)ObjdField.MasterId] != 0) return;
             var guid = (uint)(item.TypeRecord?.Key ?? 0);
+            var lowered = false;
             if (wallMode == "down" || wallMode == "cutaway")
             {
-                var lowered = animating
+                lowered = animating
                     ? item.Position.Height >= 1 && item.Position.Height <= viewLevel &&
                       IsWallObjectLowered(item.Position.Height, item.Position.X >> 4, item.Position.Y >> 4,
                           unchecked((ushort)item[ObjectData.Flags]), unchecked((ushort)item[ObjectData.FlagField2]),
                           item[ObjectData.WallPlacementFlags], item[ObjectData.Direction],
                           unresetPortalFallback: world.ChangedCodeTypeGuids.Contains(guid))
                     : wallObjectIds.Contains(item.Id);
-                if (lowered) return;
             }
             if (guid == 2179383033u) return; // Pedestrian portal (no visible artwork).
             var entry = registry.Find(guid);
             if (entry is null) return;
             if (lotThumbnail)
             {
+                if (lowered) return;
                 XObject rootObj = item;
                 for (var guard = 0; guard < 8; guard++)
                 {
@@ -2525,7 +2616,7 @@ internal static partial class SceneExporter
             var staticDynamicShadow = carrier is not null ||
                 string.Equals(entry.SemiGlobal, "CarGlobals", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(entry.SemiGlobal, "DragonGlobals", StringComparison.OrdinalIgnoreCase);
-            if (carrier is null && nextObjectPositions is not null)
+            if (!lowered && carrier is null && nextObjectPositions is not null)
             {
                 var posTuple = (item.Position.X, item.Position.Y, item.Position.Height);
                 if (animating && prevObjectPositions is not null &&
@@ -2539,8 +2630,9 @@ internal static partial class SceneExporter
             var isDynamicShadow = !isFireFlame && (staticDynamicShadow || dynamicShadowIds.Contains(item.Id));
             EmitObject(entry, guid, item.Id, item.Position.X / 16f, item.Position.Y / 16f, itemLevel,
                 item[ObjectData.Direction], item[ObjectData.Graphic], item.DynamicSpriteFlags, item,
-                isDynamicShadow: isDynamicShadow, suppressVoxelStamp: lotThumbnail || isDynamicShadow || isFireFlame);
-            if (!lotThumbnail)
+                isDynamicShadow: isDynamicShadow, suppressVoxelStamp: lotThumbnail || isDynamicShadow || isFireFlame,
+                visualHidden: lowered);
+            if (!lowered && !lotThumbnail)
                 EmitRuntimeSlotSprites(item);
         }
 
@@ -3263,58 +3355,145 @@ internal static partial class SceneExporter
 
         var (scenery, sceneryTypes) = lotThumbnail
             ? (null, null)
-            : BuildSceneryPrototypes(
-                world,
-                registry,
-                camera,
-                house,
-                TerrainType(house),
-                255,
-                shadowParts,
-                spriteModifier,
-                spriteVariant,
-                textures,
-                files,
-                spriteTextures,
-                spriteDepthTextures,
-                FloorShadowAt);
+            : prevStatic is { HasCachedScenery: true }
+                ? (prevStatic.CachedScenery, prevStatic.CachedSceneryTypes)
+                : BuildSceneryPrototypes(
+                    world,
+                    registry,
+                    camera,
+                    house,
+                    TerrainType(house),
+                    255,
+                    shadowParts,
+                    spriteModifier,
+                    spriteVariant,
+                    textures,
+                    files,
+                    spriteTextures,
+                    spriteDepthTextures,
+                    FloorShadowAt);
 
         var placementLift = (viewLevel - 1) * EntityTransform.StoryHeight * 40;
         bool IsOnLotBoundsItem(int objectId) =>
             objectId < OffLotTransitManager.SyntheticIdBase && !nonInteractiveIds.Contains(objectId);
-        var onLotMeshes = meshes.Where(mesh => IsOnLotBoundsItem(mesh.ObjectID)).ToArray();
-        var onLotSprites = sprites.Where(sprite => IsOnLotBoundsItem(sprite.ObjectID)).ToArray();
-        var meshShadows = onLotMeshes.SelectMany(mesh => new[] { mesh.FloorShadow, mesh.FloorShadowNear, mesh.FloorShadowFar })
-            .OfType<ZoomImage>()
-            .ToArray();
-        var allMeshVertices = onLotMeshes.SelectMany(mesh => mesh.Vertices).ToArray();
+
+        var unshiftedTerrain = terrain;
+        var staticMeshCount = exportedStaticMeshes?.Length ?? 0;
+        float staticMinX, staticMaxX, staticMinY, staticMaxY;
+        if (prevStatic is { HasStaticBounds: true })
+        {
+            staticMinX = prevStatic.StaticMinX;
+            staticMaxX = prevStatic.StaticMaxX;
+            staticMinY = prevStatic.StaticMinY;
+            staticMaxY = prevStatic.StaticMaxY;
+        }
+        else
+        {
+            staticMinX = float.MaxValue;
+            staticMaxX = float.MinValue;
+            staticMinY = float.MaxValue;
+            staticMaxY = float.MinValue;
+            for (var i = 0; i < unshiftedTerrain.Count; i++)
+            {
+                var v = unshiftedTerrain[i];
+                if (v.X < staticMinX) staticMinX = v.X;
+                if (v.X > staticMaxX) staticMaxX = v.X;
+                var liftedY = v.Y - placementLift;
+                if (liftedY < staticMinY) staticMinY = liftedY;
+                if (v.Y < staticMinY) staticMinY = v.Y;
+                if (v.Y > staticMaxY) staticMaxY = v.Y;
+                if (liftedY > staticMaxY) staticMaxY = liftedY;
+            }
+            for (var i = 0; i < meshVertices.Count; i++)
+            {
+                var v = meshVertices[i].Vertex;
+                if (v.X < staticMinX) staticMinX = v.X;
+                if (v.X > staticMaxX) staticMaxX = v.X;
+                if (v.Y < staticMinY) staticMinY = v.Y;
+                if (v.Y > staticMaxY) staticMaxY = v.Y;
+            }
+            for (var i = 0; i < staticMeshCount; i++)
+            {
+                var verts = meshes[i].Vertices;
+                for (var j = 0; j < verts.Length; j++)
+                {
+                    var v = verts[j];
+                    if (v.X < staticMinX) staticMinX = v.X;
+                    if (v.X > staticMaxX) staticMaxX = v.X;
+                    if (v.Y < staticMinY) staticMinY = v.Y;
+                    if (v.Y > staticMaxY) staticMaxY = v.Y;
+                }
+            }
+        }
+
+        var minX = staticMinX;
+        var maxX = staticMaxX;
+        var minY = staticMinY;
+        var maxY = staticMaxY;
         bool hasThumbFootprint = lotThumbnail && thumbFootprintMinX <= thumbFootprintMaxX && thumbFootprintMinY <= thumbFootprintMaxY;
-        float[] footprintXs = hasThumbFootprint ? [thumbFootprintMinX, thumbFootprintMaxX] : [];
-        float[] footprintYs = hasThumbFootprint ? [thumbFootprintMinY, thumbFootprintMaxY] : [];
-        var allX = terrain.Select(vertex => vertex.X)
-            .Concat(footprintXs)
-            .Concat(meshVertices.Select(item => item.Vertex.X))
-            .Concat(allMeshVertices.Select(vertex => vertex.X))
-            .Concat(onLotSprites.Select(sprite => sprite.X))
-            .Concat(onLotSprites.Select(sprite => sprite.X + sprite.Width))
-            .ToArray();
-        var allY = terrain.Select(vertex => vertex.Y)
-            .Concat(footprintYs)
-            .Concat(terrain.Select(vertex => vertex.Y - placementLift))
-            .Concat(meshVertices.Select(item => item.Vertex.Y))
-            .Concat(allMeshVertices.Select(vertex => vertex.Y))
-            .Concat(onLotSprites.Select(sprite => sprite.Y))
-            .Concat(onLotSprites.Select(sprite => sprite.Y + sprite.Height))
-            .ToArray();
-        var minX = allX.Min();
-        var minY = allY.Min();
+        if (hasThumbFootprint)
+        {
+            if (thumbFootprintMinX < minX) minX = thumbFootprintMinX;
+            if (thumbFootprintMaxX > maxX) maxX = thumbFootprintMaxX;
+            if (thumbFootprintMinY < minY) minY = thumbFootprintMinY;
+            if (thumbFootprintMaxY > maxY) maxY = thumbFootprintMaxY;
+        }
+        void IncludeShadowMax(ZoomImage? shadow)
+        {
+            if (shadow is null) return;
+            var sx = shadow.X + shadow.Width;
+            var sy = shadow.Y + shadow.Height;
+            if (sx > maxX) maxX = sx;
+            if (sy > maxY) maxY = sy;
+        }
+        for (var i = staticMeshCount; i < meshes.Count; i++)
+        {
+            var m = meshes[i];
+            if (!IsOnLotBoundsItem(m.ObjectID)) continue;
+            var verts = m.Vertices;
+            for (var j = 0; j < verts.Length; j++)
+            {
+                var v = verts[j];
+                if (v.X < minX) minX = v.X;
+                if (v.X > maxX) maxX = v.X;
+                if (v.Y < minY) minY = v.Y;
+                if (v.Y > maxY) maxY = v.Y;
+            }
+            IncludeShadowMax(m.FloorShadow);
+            IncludeShadowMax(m.FloorShadowNear);
+            IncludeShadowMax(m.FloorShadowFar);
+        }
+        for (var i = 0; i < sprites.Count; i++)
+        {
+            var s = sprites[i];
+            if (!IsOnLotBoundsItem(s.ObjectID)) continue;
+            if (s.X < minX) minX = s.X;
+            var sx2 = s.X + s.Width;
+            if (sx2 > maxX) maxX = sx2;
+            if (s.Y < minY) minY = s.Y;
+            var sy2 = s.Y + s.Height;
+            if (sy2 > maxY) maxY = sy2;
+        }
+
         var shiftX = 2 - minX;
         var shiftY = 2 - minY;
-        var maxX = allX.Concat(meshShadows.Select(shadow => shadow.X + shadow.Width)).Max();
-        var maxY = allY.Concat(meshShadows.Select(shadow => shadow.Y + shadow.Height)).Max();
         var sceneWidth = maxX - minX + 4;
         var sceneHeight = maxY - minY + 4;
-        terrain = terrain.Select(vertex => vertex with { X = vertex.X + shiftX, Y = vertex.Y + shiftY }).ToList();
+        TerrainVertex[] shiftedTerrainArray;
+        if (prevStatic is { ShiftedTerrainArray: { } cachedShiftedTerrain } &&
+            shiftX == prevStatic.ShiftX && shiftY == prevStatic.ShiftY)
+        {
+            shiftedTerrainArray = cachedShiftedTerrain;
+        }
+        else
+        {
+            shiftedTerrainArray = new TerrainVertex[unshiftedTerrain.Count];
+            for (var i = 0; i < unshiftedTerrain.Count; i++)
+            {
+                var v = unshiftedTerrain[i];
+                shiftedTerrainArray[i] = v with { X = v.X + shiftX, Y = v.Y + shiftY };
+            }
+        }
         var viewWalls = viewLevelWalls;
         var floorDiagonals = new int[lotSize * lotSize];
         if (viewWalls is not null)
@@ -3329,15 +3508,72 @@ internal static partial class SceneExporter
         ZoomImage? ShiftShadow(ZoomImage? shadow) => shadow is null
             ? null
             : shadow with { X = shadow.X + shiftX, Y = shadow.Y + shiftY };
-        meshes = meshes.Select(mesh => mesh with
+        var shiftedMeshesArray = new Mesh[meshes.Count];
+        Mesh[]? shiftedStaticMeshesArray = null;
+        if (staticMeshCount > 0 &&
+            prevStatic is { ShiftedStaticMeshes: { } cachedShiftedStatic } &&
+            cachedShiftedStatic.Length == staticMeshCount &&
+            shiftX == prevStatic.ShiftX && shiftY == prevStatic.ShiftY)
         {
-            Vertices = mesh.Vertices.Select(vertex => vertex with { X = vertex.X + shiftX, Y = vertex.Y + shiftY }).ToArray(),
-            FloorShadow = ShiftShadow(mesh.FloorShadow),
-            FloorShadowNear = ShiftShadow(mesh.FloorShadowNear),
-            FloorShadowFar = ShiftShadow(mesh.FloorShadowFar),
-        }).ToList();
-        sprites = sprites.Select(sprite => sprite with { X = sprite.X + shiftX, Y = sprite.Y + shiftY }).ToList();
-        censorRects = censorRects.Select(rect => rect with { X = rect.X + shiftX, Y = rect.Y + shiftY }).ToList();
+            Array.Copy(cachedShiftedStatic, 0, shiftedMeshesArray, 0, staticMeshCount);
+            shiftedStaticMeshesArray = cachedShiftedStatic;
+        }
+        else
+        {
+            for (var i = 0; i < staticMeshCount; i++)
+            {
+                var mesh = meshes[i];
+                var srcVerts = mesh.Vertices;
+                var dstVerts = new Vertex[srcVerts.Length];
+                for (var j = 0; j < srcVerts.Length; j++)
+                {
+                    var vertex = srcVerts[j];
+                    dstVerts[j] = vertex with { X = vertex.X + shiftX, Y = vertex.Y + shiftY };
+                }
+                shiftedMeshesArray[i] = mesh with
+                {
+                    Vertices = dstVerts,
+                    FloorShadow = ShiftShadow(mesh.FloorShadow),
+                    FloorShadowNear = ShiftShadow(mesh.FloorShadowNear),
+                    FloorShadowFar = ShiftShadow(mesh.FloorShadowFar),
+                };
+            }
+            if (staticMeshCount > 0)
+            {
+                shiftedStaticMeshesArray = new Mesh[staticMeshCount];
+                Array.Copy(shiftedMeshesArray, 0, shiftedStaticMeshesArray, 0, staticMeshCount);
+            }
+        }
+        for (var i = staticMeshCount; i < meshes.Count; i++)
+        {
+            var mesh = meshes[i];
+            var srcVerts = mesh.Vertices;
+            var dstVerts = new Vertex[srcVerts.Length];
+            for (var j = 0; j < srcVerts.Length; j++)
+            {
+                var vertex = srcVerts[j];
+                dstVerts[j] = vertex with { X = vertex.X + shiftX, Y = vertex.Y + shiftY };
+            }
+            shiftedMeshesArray[i] = mesh with
+            {
+                Vertices = dstVerts,
+                FloorShadow = ShiftShadow(mesh.FloorShadow),
+                FloorShadowNear = ShiftShadow(mesh.FloorShadowNear),
+                FloorShadowFar = ShiftShadow(mesh.FloorShadowFar),
+            };
+        }
+        var shiftedSpritesArray = new SceneSprite[sprites.Count];
+        for (var i = 0; i < sprites.Count; i++)
+        {
+            var sprite = sprites[i];
+            shiftedSpritesArray[i] = sprite with { X = sprite.X + shiftX, Y = sprite.Y + shiftY };
+        }
+        var shiftedCensorsArray = censorRects.Count == 0 ? Array.Empty<CensorRect>() : new CensorRect[censorRects.Count];
+        for (var i = 0; i < censorRects.Count; i++)
+        {
+            var rect = censorRects[i];
+            shiftedCensorsArray[i] = rect with { X = rect.X + shiftX, Y = rect.Y + shiftY };
+        }
         var shiftedOverhead = overheadFeedback.Count == 0
             ? null
             : overheadFeedback.Select(o => o with { X = o.X + shiftX, Y = o.Y + shiftY }).ToArray();
@@ -3626,12 +3862,12 @@ internal static partial class SceneExporter
             Math.Clamp(Math.Max(storiesOverride ?? Stories(lot, world), viewLevel), 1, LotGeometry.MaxSupportedStories),
             lighting,
             textures.ToArray(),
-            sprites.ToArray(),
+            shiftedSpritesArray,
             soundSources,
-            terrain.ToArray(),
+            shiftedTerrainArray,
             placementLift,
-            meshes.ToArray(),
-            censorRects.ToArray(),
+            shiftedMeshesArray,
+            shiftedCensorsArray,
             ["native engine scene"],
             missingResources.Order().ToArray(),
             overheadMap,
@@ -3744,6 +3980,28 @@ internal static partial class SceneExporter
             kept.ShiftY = shiftY;
             kept.DynamicShadowObjectIds = dynamicShadowIds;
             kept.LastObjectPositions = nextObjectPositions ?? [];
+            kept.Lot = lot;
+            kept.RoofsVisible = roofsVisible;
+            kept.StoriesOverride = storiesOverride;
+            kept.WallTextures = exportedWallTextures ?? [];
+            kept.WallJunctionTextures = exportedWallJunctionTextures ?? [];
+            kept.WallJunctionDepthTextures = exportedWallJunctionDepthTextures ?? [];
+            kept.WallDepthTextures = exportedWallDepthTextures ?? [];
+            kept.WallStripTextures = exportedWallStripTextures ?? [];
+            kept.WallSplitTextures = exportedWallSplitTextures ?? [];
+            kept.UnshiftedTerrain = unshiftedTerrain;
+            kept.ShiftedTerrainArray = shiftedTerrainArray;
+            kept.UnshiftedStaticMeshes = exportedStaticMeshes;
+            kept.ShiftedStaticMeshes = shiftedStaticMeshesArray;
+            kept.StaticMeshVertices = meshVertices;
+            kept.StaticMinX = staticMinX;
+            kept.StaticMaxX = staticMaxX;
+            kept.StaticMinY = staticMinY;
+            kept.StaticMaxY = staticMaxY;
+            kept.HasStaticBounds = true;
+            kept.HasCachedScenery = !lotThumbnail;
+            kept.CachedScenery = scenery;
+            kept.CachedSceneryTypes = sceneryTypes;
             retain.Revision = revision;
             retain.Kept = kept;
         }
@@ -3751,7 +4009,10 @@ internal static partial class SceneExporter
         {
             SimsSimulation.InMemorySessionAssets.StoreScene(path, exported,
                 () => JsonSerializer.SerializeToUtf8Bytes(BuildJsonScene(exported), Json));
-            SimsSimulation.InMemorySessionAssets.PruneOldScenes(directory, revision - 3);
+            if (revision < 1_000_000)
+            {
+                SimsSimulation.InMemorySessionAssets.PruneOldScenes(directory, revision - 3);
+            }
         }
         else
         {
@@ -3759,7 +4020,7 @@ internal static partial class SceneExporter
             {
                 JsonSerializer.Serialize(stream, BuildJsonScene(exported), Json);
             }
-            if (revision > 3)
+            if (revision is > 3 and < 1_000_000)
             {
                 var stale = Path.Combine(directory, $"scene-{revision - 4}.json");
                 if (File.Exists(stale))

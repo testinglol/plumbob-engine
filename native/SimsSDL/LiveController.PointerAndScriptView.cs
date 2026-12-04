@@ -1864,6 +1864,7 @@ internal sealed partial class LiveController
                 _selectedSim = sim;
                 RecordButton(person: sim);
                 RequestAutoCenterOnSelection();
+                _ = Send("selectSim", new Dictionary<string, object?> { ["objectID"] = sim });
                 return;
             }
 

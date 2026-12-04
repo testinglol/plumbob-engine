@@ -1821,7 +1821,12 @@ public sealed partial class SimulationWorld
         var resetEntityIds = new HashSet<short>();
         var totalRefund = 0;
 
-        var typeIndexByObjectId = SavedLotObjects?.Objects.ToDictionary(o => o.ObjectId, o => o.TypeIndex) ?? [];
+        var typeIndexByObjectId = new Dictionary<short, short>();
+        if (SavedLotObjects is not null)
+        {
+            foreach (var o in SavedLotObjects.Objects)
+                typeIndexByObjectId.TryAdd(o.ObjectId, o.TypeIndex);
+        }
 
         bool FrameReferencesSubject(short stackObject, short codeOwner, XObject subject)
         {

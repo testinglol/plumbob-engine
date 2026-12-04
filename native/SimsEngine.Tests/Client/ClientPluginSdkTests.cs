@@ -500,13 +500,25 @@ public sealed class ClientPluginSdkTests
     {
         private readonly Dictionary<string, PluginTextureHandle> _shared = new(StringComparer.Ordinal);
 
+        private readonly int _bufW = Math.Max(64, (int)MathF.Round(scene.CanvasSize.X));
+        private readonly int _bufH = Math.Max(64, (int)MathF.Round(scene.CanvasSize.Y));
+
         public PluginRenderStage Stage => stage;
         public PluginLotRenderState Scene => scene;
         public List<(string Shader, Vector4[] Uniforms)> Passes { get; } = [];
+        public List<(string Shader, PluginPixelRect[] Scissors, bool LoadTarget)> PassScissors { get; } = [];
+        public List<PluginPixelRect[]> DepthSpriteColorScissors { get; } = [];
 
-        public PluginTextureHandle AcquireSceneBuffer(SceneBufferKind kind) => new(nextId.Next(), 64, 64);
+        public PluginTextureHandle AcquireSceneBuffer(SceneBufferKind kind) =>
+            kind is SceneBufferKind.EmptyTransparent or SceneBufferKind.EmptyFloat16 or SceneBufferKind.EmptyIndoorMask
+                ? new(nextId.Next(), 1, 1)
+                : new(nextId.Next(), _bufW, _bufH);
 
-        public PluginTextureHandle AcquireDepthSpriteColor(ReadOnlySpan<PluginPixelRect> scissors = default) => new(nextId.Next(), 64, 64);
+        public PluginTextureHandle AcquireDepthSpriteColor(ReadOnlySpan<PluginPixelRect> scissors = default)
+        {
+            DepthSpriteColorScissors.Add(scissors.ToArray());
+            return new(nextId.Next(), _bufW, _bufH);
+        }
 
         public PluginTextureHandle GetOrCreateTarget(string key, int width, int height, PluginTextureFormat format, out bool wasCreated)
         {
@@ -547,6 +559,7 @@ public sealed class ClientPluginSdkTests
             ReadOnlySpan<PluginPixelRect> scissors = default)
         {
             Passes.Add((fragmentShaderResource, MemoryMarshal.Cast<byte, Vector4>(uniformBytes).ToArray()));
+            PassScissors.Add((fragmentShaderResource, scissors.ToArray(), loadTarget));
         }
     }
 
@@ -670,6 +683,175 @@ public sealed class ClientPluginSdkTests
             Assert.Equal(0f, atmosPass.Uniforms[1].Y, 4);
             Assert.InRange(atmosPass.Uniforms[10].W, 0.95f, 1.0f);
             Assert.Equal(nightTint.X, atmosPass.Uniforms[49].X, 4);
+        }
+        finally
+        {
+            if (Directory.Exists(temp))
+                Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void WinterNearZoomScissoredUpdatesScissorSpriteLayerAndTightenAoAndSunRegions()
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "plumbob-winter-near-scissors-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string gameRoot = CreateMinimalGameRoot(temp);
+            string dataRoot = Path.Combine(temp, "data");
+            Directory.CreateDirectory(dataRoot);
+
+            string lightingPack = Path.Combine(RepoRoot, "packs", "lighting");
+            string seasonsPack = Path.Combine(RepoRoot, "packs", "seasons");
+            var content = new GameContent(gameRoot, [lightingPack, seasonsPack]);
+            ModManager.TrustAllPlugins(content, dataRoot);
+
+            using var host = new ClientPluginHost(content, dataRoot);
+            byte[] enabledLighting = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                enabled = true,
+                shadows = true,
+                ao = true,
+                cycle = true,
+                minutes = 720,
+            });
+            byte[] winterDay = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                active = true,
+                house = 5,
+                season = 3,
+                surfaceMode = 2,
+                surfaceAmount = 1.15f,
+                precipitation = 0.35f,
+                cloudCover = 0.45f,
+                snowfall = 1f,
+                atmosphere = true,
+                displacedSurface = true,
+                seasonalTerrain = true,
+                nightGlow = 0f,
+                sunUp = 0.32f,
+                sunToward = 0.68f,
+                sunRight = 0.66f,
+            });
+            using (var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                states = new[]
+                {
+                    new { packId = "local.lighting", data = Convert.ToBase64String(enabledLighting) },
+                    new { packId = "local.seasons", data = Convert.ToBase64String(winterDay) },
+                },
+                blackboard = new Dictionary<string, float>
+                {
+                    ["sky.sunrise"] = 7f,
+                    ["sky.sunset"] = 17f,
+                    ["sky.cloudCover"] = 0.45f,
+                    ["sky.precipitation"] = 0.35f,
+                    ["sky.snowPack"] = 1f,
+                    ["sky.snowfall"] = 1f,
+                    ["sky.elevationScale"] = 0.55f,
+                },
+            })))
+            {
+                host.ApplyServerStates(doc.RootElement);
+            }
+
+            const int w = 3456;
+            const int h = 2160;
+            const float scale = 4.64f;
+            var origin = new Vector2(1200f, 800f);
+            PluginLotRenderState MakeScene(long animSeq, long prevAnimSeq, IReadOnlyList<Vector4>? dirtyBoxes) =>
+                new(
+                    House: 5,
+                    SceneRevision: 1,
+                    CameraOrientation: 0,
+                    ViewLevel: 1,
+                    RoofsVisible: false,
+                    LotWidth: 64,
+                    LotHeight: 64,
+                    ViewportOrigin: origin,
+                    ViewportScale: scale,
+                    CanvasSize: new Vector2(w, h),
+                    LotHeightFrame: new Vector4(0f, 0f, 8f, 4f),
+                    IndoorBaseAltitude: 0f,
+                    WorldShadowViewport: new Vector4(0f, 0f, 1f, 1f),
+                    Speed: 2,
+                    DeltaSeconds: 1.0 / 60.0,
+                    DebugViewMode: 0,
+                    ShadowsEnabled: true,
+                    SunDirectionOverride: null,
+                    TimeOverrideSeconds: null,
+                    Lights: [])
+                {
+                    HostRenderSignature = 77UL,
+                    VanillaLightingSuppressed = true,
+                    OutdoorLightTint = Vector3.One,
+                    AnimationSequence = animSeq,
+                    PreviousAnimationSequence = prevAnimSeq,
+                    DynamicSpriteSequence = animSeq,
+                    PreviousDynamicSpriteSequence = prevAnimSeq,
+                    AnimationDirtySceneBoxes = dirtyBoxes,
+                };
+
+            var targets = new Dictionary<string, PluginTextureHandle>(StringComparer.Ordinal);
+            var ids = new RefInt();
+
+            void RenderBothStages(PluginLotRenderState s, out RecordingPluginRenderContext preCtx, out RecordingPluginRenderContext litCtx)
+            {
+                RecordingPluginRenderContext? capturedPre = null;
+                RecordingPluginRenderContext? capturedLit = null;
+                var shared = new Dictionary<string, PluginTextureHandle>(StringComparer.Ordinal);
+                host.RenderStage(PluginRenderStage.PreLighting, _ =>
+                {
+                    capturedPre = new RecordingPluginRenderContext(PluginRenderStage.PreLighting, s, targets, ids);
+                    return capturedPre;
+                });
+                if (capturedPre is not null && capturedPre.TryGetSharedTexture("surface.lift", out var lift))
+                {
+                    host.RenderStage(PluginRenderStage.Lighting, _ =>
+                    {
+                        capturedLit = new RecordingPluginRenderContext(PluginRenderStage.Lighting, s, targets, ids);
+                        capturedLit.ShareTexture("surface.lift", lift);
+                        return capturedLit;
+                    });
+                }
+                else
+                {
+                    host.RenderStage(PluginRenderStage.Lighting, _ =>
+                    {
+                        capturedLit = new RecordingPluginRenderContext(PluginRenderStage.Lighting, s, targets, ids);
+                        return capturedLit;
+                    });
+                }
+                preCtx = capturedPre!;
+                litCtx = capturedLit!;
+            }
+
+            RenderBothStages(MakeScene(1, 1, null), out _, out _);
+            RenderBothStages(MakeScene(1, 1, null), out _, out _);
+
+            Vector4[] threeSims =
+            [
+                new(-140f, -80f, -72f, 48f),
+                new(20f, -40f, 88f, 88f),
+                new(160f, 10f, 228f, 138f),
+            ];
+            RenderBothStages(MakeScene(2, 1, threeSims), out var animPre, out var animLit);
+
+            var spriteScissors = Assert.Single(animPre.DepthSpriteColorScissors);
+            Assert.NotEmpty(spriteScissors);
+
+            var winterPass = Assert.Single(animPre.PassScissors, p => p.Shader.EndsWith("seasonWinter.frag", StringComparison.Ordinal));
+            Assert.NotEmpty(winterPass.Scissors);
+            long winterArea = winterPass.Scissors.Sum(r => (long)r.Width * r.Height);
+            Assert.True(winterArea < (long)w * h * 30 / 100, $"Expected compact winter scissor area, got {winterArea} of {(long)w * h}");
+
+            var aoFilterPass = Assert.Single(animLit.PassScissors, p => p.Shader.EndsWith("objectAoFilter.frag", StringComparison.Ordinal));
+            var ambPass = Assert.Single(animLit.PassScissors, p => p.Shader.EndsWith("ambient.frag", StringComparison.Ordinal));
+            Assert.NotEmpty(aoFilterPass.Scissors);
+            Assert.True(aoFilterPass.LoadTarget);
+            long aoArea = aoFilterPass.Scissors.Sum(r => (long)r.Width * r.Height);
+            long ambArea = ambPass.Scissors.Sum(r => (long)r.Width * r.Height);
+            Assert.True(aoArea * 2 < ambArea, $"Expected objectAo scissor area ({aoArea}) to be less than half of shadow-expanded ambient area ({ambArea})");
         }
         finally
         {

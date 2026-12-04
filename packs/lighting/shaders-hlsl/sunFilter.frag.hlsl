@@ -597,6 +597,10 @@ void frag_main()
         return;
     }
     float2 pFullCenter = float2(fullCenter) + 0.5f.xx;
+    int2 prevTapSun = int2(-99999, -99999);
+    float prevExpDz = 0.0f;
+    float3 prevTapRgb = 0.0f.xxx;
+    bool prevValid = false;
     for (int k_1 = 0; k_1 < 20; k_1++)
     {
         float rNorm2_1 = (float(k_1) + 0.5f) * 0.0500000007450580596923828125f;
@@ -604,27 +608,42 @@ void frag_main()
         float theta_1 = baseAng + (float(k_1) * 2.3999631404876708984375f);
         float2 off_1 = float2(cos(theta_1), sin(theta_1)) * (rNorm_1 * radTexels);
         int2 tapSun = clamp(int2(floor(centerSunPos + off_1)), int2(0, 0), sunLimit);
-        int2 tapFull = clamp(int2(floor((float2(tapSun) + 0.5f.xx) * ambScale)), int2(0, 0), fullLimit);
-        int2 param_58 = tapFull;
-        bool param_59 = hasLift;
-        bool param_60 = hasSimMask;
-        SurfaceSample tap = surfaceSampleAt(param_58, param_59, param_60);
-        if (tap.cls < 0)
+        if (any(bool2(tapSun.x != prevTapSun.x, tapSun.y != prevTapSun.y)))
         {
-            continue;
+            prevTapSun = tapSun;
+            int2 tapFull = clamp(int2(floor((float2(tapSun) + 0.5f.xx) * ambScale)), int2(0, 0), fullLimit);
+            int2 param_58 = tapFull;
+            bool param_59 = hasLift;
+            bool param_60 = hasSimMask;
+            SurfaceSample tap = surfaceSampleAt(param_58, param_59, param_60);
+            if (tap.cls < 0)
+            {
+                prevValid = false;
+                continue;
+            }
+            float2 deltaFull = (float2(tapFull) + 0.5f.xx) - pFullCenter;
+            float localTol = tolerance + (22.0f * smoothstep(0.100000001490116119384765625f, 0.64999997615814208984375f, min(here.soft, tap.soft)));
+            SurfaceSample param_61 = here;
+            SurfaceSample param_62 = tap;
+            bool param_63 = isPlanar;
+            float3 param_64 = nLot;
+            float2 param_65 = deltaFull;
+            float param_66 = scale;
+            float param_67 = localTol;
+            float dz = effectiveDepthDelta(param_61, param_62, param_63, param_64, param_65, param_66, param_67);
+            prevExpDz = exp((-dz) / localTol);
+            prevTapRgb = sunRawMap.Load(int3(tapSun, 0)).xyz;
+            prevValid = true;
         }
-        float2 deltaFull = (float2(tapFull) + 0.5f.xx) - pFullCenter;
-        float localTol = tolerance + (22.0f * smoothstep(0.100000001490116119384765625f, 0.64999997615814208984375f, min(here.soft, tap.soft)));
-        SurfaceSample param_61 = here;
-        SurfaceSample param_62 = tap;
-        bool param_63 = isPlanar;
-        float3 param_64 = nLot;
-        float2 param_65 = deltaFull;
-        float param_66 = scale;
-        float param_67 = localTol;
-        float dz = effectiveDepthDelta(param_61, param_62, param_63, param_64, param_65, param_66, param_67);
-        float w_1 = exp((-2.099999904632568359375f) * rNorm2_1) * exp((-dz) / localTol);
-        total += (sunRawMap.Load(int3(tapSun, 0)).xyz * w_1);
+        else
+        {
+            if (!prevValid)
+            {
+                continue;
+            }
+        }
+        float w_1 = exp((-2.099999904632568359375f) * rNorm2_1) * prevExpDz;
+        total += (prevTapRgb * w_1);
         weight += w_1;
     }
     color = float4(total / max(weight, 9.9999997473787516355514526367188e-05f).xxx, 1.0f);

@@ -13,6 +13,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
     private const int CacheSlots = 6;
     private static readonly string[] TermSlotKeys = ["term0", "term1", "term2", "term3", "term4", "term5"];
     private static readonly string[] SunSlotKeys = ["sun0", "sun1", "sun2", "sun3", "sun4", "sun5"];
+    private static readonly string[] AoSlotKeys = ["ao0", "ao1", "ao2", "ao3", "ao4", "ao5"];
     private static readonly PluginRenderStage[] ActiveStages = [PluginRenderStage.Lighting];
     private static readonly PluginRenderStage[] EmptyStages = [];
 
@@ -40,6 +41,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
         public long PrintSeq;
         public long UseStamp;
         public int DirtyCount;
+        public byte DirtyPrintMask;
         public Vector4 Dirty0;
         public Vector4 Dirty1;
         public Vector4 Dirty2;
@@ -66,7 +68,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
             }
         }
 
-        public void AddDirtyBox(Vector4 box)
+        public void AddDirtyBox(Vector4 box, bool isPrint = false)
         {
             static float Area(Vector4 b) => MathF.Max(0f, b.Z - b.X) * MathF.Max(0f, b.W - b.Y);
             static Vector4 Union(Vector4 a, Vector4 b) => new(
@@ -78,20 +80,32 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                 if (cur.Z + 24f >= box.X && box.Z + 24f >= cur.X && cur.W + 24f >= box.Y && box.W + 24f >= cur.Y)
                 {
                     SetDirty(i, Union(cur, box));
+                    if (!isPrint)
+                        DirtyPrintMask &= (byte)~(1 << i);
                     return;
                 }
             }
 
             if (DirtyCount < 4)
             {
-                SetDirty(DirtyCount++, box);
+                int idx = DirtyCount++;
+                SetDirty(idx, box);
+                if (isPrint)
+                    DirtyPrintMask |= (byte)(1 << idx);
+                else
+                    DirtyPrintMask &= (byte)~(1 << idx);
                 return;
             }
 
             Span<Vector4> tmp = stackalloc Vector4[5];
+            Span<bool> tmpPrint = stackalloc bool[5];
             for (int i = 0; i < 4; i++)
+            {
                 tmp[i] = GetDirty(i);
+                tmpPrint[i] = (DirtyPrintMask & (1 << i)) != 0;
+            }
             tmp[4] = box;
+            tmpPrint[4] = isPrint;
 
             int bestI = 0, bestJ = 1;
             float bestPenalty = float.MaxValue;
@@ -111,12 +125,19 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
             }
 
             tmp[bestI] = Union(tmp[bestI], tmp[bestJ]);
+            tmpPrint[bestI] = tmpPrint[bestI] && tmpPrint[bestJ];
             int outIdx = 0;
+            byte nextMask = 0;
             for (int i = 0; i < 5; i++)
             {
                 if (i != bestJ)
+                {
+                    if (tmpPrint[i])
+                        nextMask |= (byte)(1 << outIdx);
                     SetDirty(outIdx++, tmp[i]);
+                }
             }
+            DirtyPrintMask = nextMask;
             DirtyCount = 4;
         }
     }
@@ -136,8 +157,10 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
     private bool _hasBounceCache;
     private readonly CacheSlotState[] _ambSlots = new CacheSlotState[CacheSlots];
     private readonly CacheSlotState[] _sunSlots = new CacheSlotState[CacheSlots];
+    private readonly CacheSlotState[] _aoSlots = new CacheSlotState[CacheSlots];
     private int _activeAmbSlot;
     private int _activeSunSlot;
+    private int _activeAoSlot;
     private long _cacheUseClock;
     private double _runningClockSeconds;
     private int _lastPanHouse;
@@ -507,6 +530,14 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
         sunUniformSlice[13] = Vector4.Zero;
         ulong sunUniformHash = HashVectors(sunUniformSlice);
 
+        Span<Vector4> aoUniformSlice = stackalloc Vector4[5];
+        aoUniformSlice[0] = new Vector4(0f, 0f, scene.ViewportScale, 0f);
+        aoUniformSlice[1] = new Vector4(0f, aoVal > 0.001f ? 1f : 0f, scene.VanillaLightingSuppressed ? 1f : 0f, 0f);
+        aoUniformSlice[2] = uniforms[3];
+        aoUniformSlice[3] = uniforms[6];
+        aoUniformSlice[4] = new Vector4(0f, 0f, 0f, hasHeightFrame ? 1f : 0f);
+        ulong aoUniformHash = HashVectors(aoUniformSlice);
+
         int liftVersion = sharedLift.Id != 0 ? (int)MathF.Round(Sky("seasons.liftVersion", 0f)) : 0;
         long printDirtySeq = sharedLift.Id != 0 ? (long)Math.Round(Sky("seasons.printDirtySeq", 0f)) : 0L;
         var nextAmbientStaticKey = new StaticLightCacheKey(
@@ -524,6 +555,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
             liftVersion,
             ambientUniformHash);
         var nextSunStaticKey = nextAmbientStaticKey with { UniformHash = sunUniformHash };
+        var nextAoStaticKey = nextAmbientStaticKey with { UniformHash = aoUniformHash };
         var nextBounceKey = (
             scene.House,
             scene.SceneRevision,
@@ -635,25 +667,34 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                 if (printBox is { } pb && curPrint == slots[i].PrintSeq + 1)
                 {
                     slots[i].PrintSeq = curPrint;
-                    slots[i].AddDirtyBox(pb);
+                    slots[i].AddDirtyBox(pb, isPrint: true);
                 }
             }
         }
 
         PluginTextureHandle term;
         bool skipAmbientCompute = false;
-        Span<PluginPixelRect> termScissorsBuf = stackalloc PluginPixelRect[10];
-        Span<PluginPixelRect> sunFilterScissorsBuf = stackalloc PluginPixelRect[10];
+        Span<PluginPixelRect> termScissorsBuf = stackalloc PluginPixelRect[14];
+        Span<PluginPixelRect> sunFilterScissorsBuf = stackalloc PluginPixelRect[14];
+        Span<PluginPixelRect> aoFilterScissorsBuf = stackalloc PluginPixelRect[12];
         int termScissorCount = 0;
         int sunFilterScissorCount = 0;
+        int aoFilterScissorCount = 0;
         bool useAmbientScissor = false;
         bool useSunScissor = false;
+        bool useAoScissor = false;
         int inPlaceSunSlot = -1;
         int panSunDonor = -1;
         int panSunDx = 0;
         int panSunDy = 0;
+        int inPlaceAoSlot = -1;
+        int panAoDonor = -1;
+        int panAoDx = 0;
+        int panAoDy = 0;
         Span<PluginTextureHandle> sunPool = stackalloc PluginTextureHandle[CacheSlots];
         bool sunPoolReady = false;
+        Span<PluginTextureHandle> aoPool = stackalloc PluginTextureHandle[CacheSlots];
+        bool aoPoolReady = false;
 
         if (scene.DebugViewMode > 0)
         {
@@ -664,6 +705,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
             _convergedStaticFrames = 0;
             Array.Clear(_ambSlots);
             Array.Clear(_sunSlots);
+            Array.Clear(_aoSlots);
         }
         else
         {
@@ -696,6 +738,17 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                 sunPoolReady = true;
             }
 
+            if (aoOn && hasHeightFrame)
+            {
+                for (int i = 0; i < CacheSlots; i++)
+                {
+                    aoPool[i] = render.GetOrCreateTarget(AoSlotKeys[i], termW, termH, PluginTextureFormat.MaskR8, out bool ac);
+                    if (ac)
+                        _aoSlots[i].Valid = false;
+                }
+                aoPoolReady = true;
+            }
+
             if (!scene.HasBuildOverlay)
             {
                 Vector4? curPrintBox = printDirtySeq > 0
@@ -723,6 +776,15 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                     scene.AnimationDirtySceneBoxes,
                     printDirtySeq,
                     curPrintBox);
+                RollForwardSlotDirty(
+                    _aoSlots,
+                    scene.PreviousAnimationSequence,
+                    scene.AnimationSequence,
+                    scene.PreviousDynamicSpriteSequence,
+                    scene.DynamicSpriteSequence,
+                    scene.AnimationDirtySceneBoxes,
+                    0L,
+                    null);
                 if (fireTicked && hasFireBox)
                 {
                     for (int i = 0; i < CacheSlots; i++)
@@ -824,13 +886,18 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                 {
                     ref CacheSlotState donor = ref _ambSlots[chosenDonor];
                     Span<Vector4> rawBoxes = stackalloc Vector4[6];
+                    Span<bool> rawPrintOnly = stackalloc bool[6];
                     int rawCount = 0;
                     for (int i = 0; i < donor.DirtyCount && rawCount < rawBoxes.Length; i++)
+                    {
+                        rawPrintOnly[rawCount] = (donor.DirtyPrintMask & (1 << i)) != 0;
                         rawBoxes[rawCount++] = donor.GetDirty(i);
+                    }
 
                     if (!isPanDonor && rawCount == 0)
                     {
                         donor.DirtyCount = 0;
+                        donor.DirtyPrintMask = 0;
                         donor.UseStamp = ++_cacheUseClock;
                         _activeAmbSlot = chosenDonor;
                         term = termPool[chosenDonor];
@@ -839,7 +906,14 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                             if (_sunSlots[s].Valid && _sunSlots[s].Key == nextSunStaticKey)
                             {
                                 _sunSlots[s].DirtyCount = 0;
+                                _sunSlots[s].DirtyPrintMask = 0;
                                 _sunSlots[s].UseStamp = _cacheUseClock;
+                            }
+                            if (_aoSlots[s].Valid && _aoSlots[s].Key == nextAoStaticKey)
+                            {
+                                _aoSlots[s].DirtyCount = 0;
+                                _aoSlots[s].DirtyPrintMask = 0;
+                                _aoSlots[s].UseStamp = _cacheUseClock;
                             }
                         }
                         skipAmbientCompute = true;
@@ -861,6 +935,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                                     var r = new PluginPixelRect(0, 0, termW, yh1);
                                     termScissorsBuf[termScissorCount++] = r;
                                     sunFilterScissorsBuf[sunFilterScissorCount++] = r;
+                                    aoFilterScissorsBuf[aoFilterScissorCount++] = r;
                                 }
                                 remY0 = yh1;
                             }
@@ -872,6 +947,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                                     var r = new PluginPixelRect(0, yh0, termW, termH - yh0);
                                     termScissorsBuf[termScissorCount++] = r;
                                     sunFilterScissorsBuf[sunFilterScissorCount++] = r;
+                                    aoFilterScissorsBuf[aoFilterScissorCount++] = r;
                                 }
                                 remY1 = yh0;
                             }
@@ -885,6 +961,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                                         var r = new PluginPixelRect(0, remY0, xw, remY1 - remY0);
                                         termScissorsBuf[termScissorCount++] = r;
                                         sunFilterScissorsBuf[sunFilterScissorCount++] = r;
+                                        aoFilterScissorsBuf[aoFilterScissorCount++] = r;
                                     }
                                     remX0 = xw;
                                 }
@@ -896,6 +973,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                                         var r = new PluginPixelRect(rx0, remY0, termW - rx0, remY1 - remY0);
                                         termScissorsBuf[termScissorCount++] = r;
                                         sunFilterScissorsBuf[sunFilterScissorCount++] = r;
+                                        aoFilterScissorsBuf[aoFilterScissorCount++] = r;
                                     }
                                     remX1 = rx0;
                                 }
@@ -911,66 +989,155 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                             for (int i = 0; i < rawCount && termScissorCount < termScissorsBuf.Length; i++)
                             {
                                 Vector4 b = rawBoxes[i];
+                                bool printOnly = rawPrintOnly[i];
+                                if (!printOnly && aoFilterScissorCount < aoFilterScissorsBuf.Length)
+                                {
+                                    const float aoScenePad = 16f;
+                                    int ax0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.X + (b.X - aoScenePad) * scene.ViewportScale) * invAmb) - 4, remX0, remX1);
+                                    int ay0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.Y + (b.Y - aoScenePad) * scene.ViewportScale) * invAmb) - 4, remY0, remY1);
+                                    int ax1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.X + (b.Z + aoScenePad) * scene.ViewportScale) * invAmb) + 4, ax0, remX1);
+                                    int ay1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.Y + (b.W + aoScenePad) * scene.ViewportScale) * invAmb) + 4, ay0, remY1);
+                                    if (ax1 > ax0 && ay1 > ay0)
+                                        aoFilterScissorsBuf[aoFilterScissorCount++] = new PluginPixelRect(ax0, ay0, ax1 - ax0, ay1 - ay0);
+                                }
+
                                 float bw = MathF.Max(0f, b.Z - b.X);
                                 float bh = MathF.Max(0f, b.W - b.Y);
                                 float casterH = Math.Clamp((bh - 0.32f * bw) / 40f + 0.30f, 0.40f, 2.05f);
-                                float tGround = shadowOut > 0.001f ? MathF.Min(reach, (dropStoriesZ + casterH) * invSunZ) : 0f;
-                                Vector2 groundSweep = new(
-                                    -32f * (sunTiles.X - sunTiles.Y) * tGround,
-                                    -16f * (sunTiles.X + sunTiles.Y) * tGround + 40f * dropStoriesZ);
+                                float tGround = (!printOnly && shadowOut > 0.001f) ? MathF.Min(reach, (dropStoriesZ + casterH) * invSunZ) : 0f;
+                                Vector2 groundSweep = printOnly
+                                    ? Vector2.Zero
+                                    : new(
+                                        -32f * (sunTiles.X - sunTiles.Y) * tGround,
+                                        -16f * (sunTiles.X + sunTiles.Y) * tGround + 40f * dropStoriesZ);
 
                                 float sbx0 = b.X - 18f, sby0 = b.Y - 18f, sbx1 = b.Z + 18f, sby1 = b.W + 18f;
                                 float footY0 = MathF.Max(sby0, b.W - 32f);
-                                float sunX0 = MathF.Min(sbx0, sbx0 + groundSweep.X);
-                                float sunY0 = MathF.Min(sby0, footY0 + groundSweep.Y);
-                                float sunX1 = MathF.Max(sbx1, sbx1 + groundSweep.X);
-                                float sunY1 = MathF.Max(sby1, sby1 + groundSweep.Y);
-                                int stx0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.X + sunX0 * scene.ViewportScale) * invAmb) - 6, remX0, remX1);
-                                int sty0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.Y + sunY0 * scene.ViewportScale) * invAmb) - 6, remY0, remY1);
-                                int stx1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.X + sunX1 * scene.ViewportScale) * invAmb) + 6, stx0, remX1);
-                                int sty1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.Y + sunY1 * scene.ViewportScale) * invAmb) + 6, sty0, remY1);
-                                if (stx1 > stx0 && sty1 > sty0 && sunFilterScissorCount < sunFilterScissorsBuf.Length)
-                                    sunFilterScissorsBuf[sunFilterScissorCount++] = new PluginPixelRect(stx0, sty0, stx1 - stx0, sty1 - sty0);
+                                bool splitSweep = !printOnly
+                                    && MathF.Abs(groundSweep.X) * scene.ViewportScale * invAmb > 64f
+                                    && MathF.Abs(groundSweep.Y) * scene.ViewportScale * invAmb > 48f;
 
-                                float bx0 = b.X - 26f, by0 = b.Y - 26f, bx1 = b.Z + 26f, by1 = b.W + 26f;
-                                float sx0 = MathF.Min(bx0, sunX0);
-                                float sy0 = MathF.Min(by0, sunY0);
-                                float sx1 = MathF.Max(bx1, sunX1);
-                                float sy1 = MathF.Max(by1, sunY1);
-
-                                if (boundLamps > 0 && lampGain > 0.08f && bw < 360f)
+                                if (splitSweep)
                                 {
-                                    float cx0 = b.X - 6f, cy0 = b.Y - 6f, cx1 = b.Z + 6f, cy1 = b.W + 6f;
-                                    float lampVisRadius = 95f + 125f * glow;
-                                    float maxLampSimDist = 72f + 108f * glow;
-                                    float maxShadowThrow = 24f + 80f * glow;
-                                    for (int li = 0; li < boundLamps; li++)
-                                    {
-                                        var l = scene.Lights[li];
-                                        float effPower = MathF.Abs(l.SignedIntensity) * lampGain;
-                                        if (effPower < 0.06f)
-                                            continue;
-                                        if (cx1 < l.X - maxLampSimDist || cx0 > l.X + maxLampSimDist || cy1 < l.Y - maxLampSimDist || cy0 > l.Y + maxLampSimDist)
-                                            continue;
-                                        if (l.X <= cx1) sx1 = MathF.Max(sx1, MathF.Min(l.X + lampVisRadius, MathF.Min(cx1 + maxShadowThrow, l.X + (cx1 - l.X) * 2.0f)));
-                                        if (l.X >= cx0) sx0 = MathF.Min(sx0, MathF.Max(l.X - lampVisRadius, MathF.Max(cx0 - maxShadowThrow, l.X + (cx0 - l.X) * 2.0f)));
-                                        if (l.Y <= cy1) sy1 = MathF.Max(sy1, MathF.Min(l.Y + lampVisRadius, MathF.Min(cy1 + maxShadowThrow, l.Y + (cy1 - l.Y) * 2.0f)));
-                                        if (l.Y >= cy0) sy0 = MathF.Min(sy0, MathF.Max(l.Y - lampVisRadius, MathF.Max(cy0 - maxShadowThrow, l.Y + (cy0 - l.Y) * 2.0f)));
-                                    }
-                                }
+                                    Vector2 swMidA = groundSweep * 0.56f;
+                                    Vector2 swMidB = groundSweep * 0.44f;
+                                    float saX0 = MathF.Min(sbx0, sbx0 + swMidA.X);
+                                    float saY0 = MathF.Min(sby0, footY0 + swMidA.Y);
+                                    float saX1 = MathF.Max(sbx1, sbx1 + swMidA.X);
+                                    float saY1 = MathF.Max(sby1, sby1 + swMidA.Y);
+                                    float sbX0 = MathF.Min(sbx0 + swMidB.X, sbx0 + groundSweep.X);
+                                    float sbY0 = MathF.Min(footY0 + swMidB.Y, footY0 + groundSweep.Y);
+                                    float sbX1 = MathF.Max(sbx1 + swMidB.X, sbx1 + groundSweep.X);
+                                    float sbY1 = MathF.Max(sby1 + swMidB.Y, sby1 + groundSweep.Y);
 
-                                int tx0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.X + sx0 * scene.ViewportScale) * invAmb) - 8, remX0, remX1);
-                                int ty0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.Y + sy0 * scene.ViewportScale) * invAmb) - 8, remY0, remY1);
-                                int tx1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.X + sx1 * scene.ViewportScale) * invAmb) + 8, tx0, remX1);
-                                int ty1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.Y + sy1 * scene.ViewportScale) * invAmb) + 8, ty0, remY1);
-                                if (tx1 > tx0 && ty1 > ty0)
-                                    termScissorsBuf[termScissorCount++] = new PluginPixelRect(tx0, ty0, tx1 - tx0, ty1 - ty0);
+                                    int stAx0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.X + saX0 * scene.ViewportScale) * invAmb) - 6, remX0, remX1);
+                                    int stAy0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.Y + saY0 * scene.ViewportScale) * invAmb) - 6, remY0, remY1);
+                                    int stAx1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.X + saX1 * scene.ViewportScale) * invAmb) + 6, stAx0, remX1);
+                                    int stAy1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.Y + saY1 * scene.ViewportScale) * invAmb) + 6, stAy0, remY1);
+                                    if (stAx1 > stAx0 && stAy1 > stAy0 && sunFilterScissorCount < sunFilterScissorsBuf.Length)
+                                        sunFilterScissorsBuf[sunFilterScissorCount++] = new PluginPixelRect(stAx0, stAy0, stAx1 - stAx0, stAy1 - stAy0);
+
+                                    int stBx0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.X + sbX0 * scene.ViewportScale) * invAmb) - 6, remX0, remX1);
+                                    int stBy0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.Y + sbY0 * scene.ViewportScale) * invAmb) - 6, remY0, remY1);
+                                    int stBx1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.X + sbX1 * scene.ViewportScale) * invAmb) + 6, stBx0, remX1);
+                                    int stBy1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.Y + sbY1 * scene.ViewportScale) * invAmb) + 6, stBy0, remY1);
+                                    if (stBx1 > stBx0 && stBy1 > stBy0 && sunFilterScissorCount < sunFilterScissorsBuf.Length)
+                                        sunFilterScissorsBuf[sunFilterScissorCount++] = new PluginPixelRect(stBx0, stBy0, stBx1 - stBx0, stBy1 - stBy0);
+
+                                    float bx0 = b.X - 26f, by0 = b.Y - 26f, bx1 = b.Z + 26f, by1 = b.W + 26f;
+                                    float sx0 = MathF.Min(bx0, saX0);
+                                    float sy0 = MathF.Min(by0, saY0);
+                                    float sx1 = MathF.Max(bx1, saX1);
+                                    float sy1 = MathF.Max(by1, saY1);
+                                    if (boundLamps > 0 && lampGain > 0.08f && bw < 360f)
+                                    {
+                                        float cx0 = b.X - 6f, cy0 = b.Y - 6f, cx1 = b.Z + 6f, cy1 = b.W + 6f;
+                                        float lampVisRadius = 95f + 125f * glow;
+                                        float maxLampSimDist = 72f + 108f * glow;
+                                        float maxShadowThrow = 24f + 80f * glow;
+                                        for (int li = 0; li < boundLamps; li++)
+                                        {
+                                            var l = scene.Lights[li];
+                                            float effPower = MathF.Abs(l.SignedIntensity) * lampGain;
+                                            if (effPower < 0.06f)
+                                                continue;
+                                            if (cx1 < l.X - maxLampSimDist || cx0 > l.X + maxLampSimDist || cy1 < l.Y - maxLampSimDist || cy0 > l.Y + maxLampSimDist)
+                                                continue;
+                                            if (l.X <= cx1) sx1 = MathF.Max(sx1, MathF.Min(l.X + lampVisRadius, MathF.Min(cx1 + maxShadowThrow, l.X + (cx1 - l.X) * 2.0f)));
+                                            if (l.X >= cx0) sx0 = MathF.Min(sx0, MathF.Max(l.X - lampVisRadius, MathF.Max(cx0 - maxShadowThrow, l.X + (cx0 - l.X) * 2.0f)));
+                                            if (l.Y <= cy1) sy1 = MathF.Max(sy1, MathF.Min(l.Y + lampVisRadius, MathF.Min(cy1 + maxShadowThrow, l.Y + (cy1 - l.Y) * 2.0f)));
+                                            if (l.Y >= cy0) sy0 = MathF.Min(sy0, MathF.Max(l.Y - lampVisRadius, MathF.Max(cy0 - maxShadowThrow, l.Y + (cy0 - l.Y) * 2.0f)));
+                                        }
+                                    }
+
+                                    int tAx0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.X + sx0 * scene.ViewportScale) * invAmb) - 8, remX0, remX1);
+                                    int tAy0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.Y + sy0 * scene.ViewportScale) * invAmb) - 8, remY0, remY1);
+                                    int tAx1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.X + sx1 * scene.ViewportScale) * invAmb) + 8, tAx0, remX1);
+                                    int tAy1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.Y + sy1 * scene.ViewportScale) * invAmb) + 8, tAy0, remY1);
+                                    if (tAx1 > tAx0 && tAy1 > tAy0 && termScissorCount < termScissorsBuf.Length)
+                                        termScissorsBuf[termScissorCount++] = new PluginPixelRect(tAx0, tAy0, tAx1 - tAx0, tAy1 - tAy0);
+
+                                    int tBx0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.X + sbX0 * scene.ViewportScale) * invAmb) - 8, remX0, remX1);
+                                    int tBy0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.Y + sbY0 * scene.ViewportScale) * invAmb) - 8, remY0, remY1);
+                                    int tBx1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.X + sbX1 * scene.ViewportScale) * invAmb) + 8, tBx0, remX1);
+                                    int tBy1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.Y + sbY1 * scene.ViewportScale) * invAmb) + 8, tBy0, remY1);
+                                    if (tBx1 > tBx0 && tBy1 > tBy0 && termScissorCount < termScissorsBuf.Length)
+                                        termScissorsBuf[termScissorCount++] = new PluginPixelRect(tBx0, tBy0, tBx1 - tBx0, tBy1 - tBy0);
+                                }
+                                else
+                                {
+                                    float sunX0 = MathF.Min(sbx0, sbx0 + groundSweep.X);
+                                    float sunY0 = MathF.Min(sby0, footY0 + groundSweep.Y);
+                                    float sunX1 = MathF.Max(sbx1, sbx1 + groundSweep.X);
+                                    float sunY1 = MathF.Max(sby1, sby1 + groundSweep.Y);
+                                    int stx0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.X + sunX0 * scene.ViewportScale) * invAmb) - 6, remX0, remX1);
+                                    int sty0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.Y + sunY0 * scene.ViewportScale) * invAmb) - 6, remY0, remY1);
+                                    int stx1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.X + sunX1 * scene.ViewportScale) * invAmb) + 6, stx0, remX1);
+                                    int sty1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.Y + sunY1 * scene.ViewportScale) * invAmb) + 6, sty0, remY1);
+                                    if (stx1 > stx0 && sty1 > sty0 && sunFilterScissorCount < sunFilterScissorsBuf.Length)
+                                        sunFilterScissorsBuf[sunFilterScissorCount++] = new PluginPixelRect(stx0, sty0, stx1 - stx0, sty1 - sty0);
+
+                                    float bx0 = b.X - 26f, by0 = b.Y - 26f, bx1 = b.Z + 26f, by1 = b.W + 26f;
+                                    float sx0 = MathF.Min(bx0, sunX0);
+                                    float sy0 = MathF.Min(by0, sunY0);
+                                    float sx1 = MathF.Max(bx1, sunX1);
+                                    float sy1 = MathF.Max(by1, sunY1);
+
+                                    if (!printOnly && boundLamps > 0 && lampGain > 0.08f && bw < 360f)
+                                    {
+                                        float cx0 = b.X - 6f, cy0 = b.Y - 6f, cx1 = b.Z + 6f, cy1 = b.W + 6f;
+                                        float lampVisRadius = 95f + 125f * glow;
+                                        float maxLampSimDist = 72f + 108f * glow;
+                                        float maxShadowThrow = 24f + 80f * glow;
+                                        for (int li = 0; li < boundLamps; li++)
+                                        {
+                                            var l = scene.Lights[li];
+                                            float effPower = MathF.Abs(l.SignedIntensity) * lampGain;
+                                            if (effPower < 0.06f)
+                                                continue;
+                                            if (cx1 < l.X - maxLampSimDist || cx0 > l.X + maxLampSimDist || cy1 < l.Y - maxLampSimDist || cy0 > l.Y + maxLampSimDist)
+                                                continue;
+                                            if (l.X <= cx1) sx1 = MathF.Max(sx1, MathF.Min(l.X + lampVisRadius, MathF.Min(cx1 + maxShadowThrow, l.X + (cx1 - l.X) * 2.0f)));
+                                            if (l.X >= cx0) sx0 = MathF.Min(sx0, MathF.Max(l.X - lampVisRadius, MathF.Max(cx0 - maxShadowThrow, l.X + (cx0 - l.X) * 2.0f)));
+                                            if (l.Y <= cy1) sy1 = MathF.Max(sy1, MathF.Min(l.Y + lampVisRadius, MathF.Min(cy1 + maxShadowThrow, l.Y + (cy1 - l.Y) * 2.0f)));
+                                            if (l.Y >= cy0) sy0 = MathF.Min(sy0, MathF.Max(l.Y - lampVisRadius, MathF.Max(cy0 - maxShadowThrow, l.Y + (cy0 - l.Y) * 2.0f)));
+                                        }
+                                    }
+
+                                    int tx0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.X + sx0 * scene.ViewportScale) * invAmb) - 8, remX0, remX1);
+                                    int ty0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.Y + sy0 * scene.ViewportScale) * invAmb) - 8, remY0, remY1);
+                                    int tx1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.X + sx1 * scene.ViewportScale) * invAmb) + 8, tx0, remX1);
+                                    int ty1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.Y + sy1 * scene.ViewportScale) * invAmb) + 8, ty0, remY1);
+                                    if (tx1 > tx0 && ty1 > ty0)
+                                        termScissorsBuf[termScissorCount++] = new PluginPixelRect(tx0, ty0, tx1 - tx0, ty1 - ty0);
+                                }
                             }
                         }
 
                         if (!isPanDonor && termScissorCount == 0)
                         {
                             donor.DirtyCount = 0;
+                            donor.DirtyPrintMask = 0;
                             donor.UseStamp = ++_cacheUseClock;
                             _activeAmbSlot = chosenDonor;
                             term = termPool[chosenDonor];
@@ -979,7 +1146,14 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                                 if (_sunSlots[s].Valid && _sunSlots[s].Key == nextSunStaticKey)
                                 {
                                     _sunSlots[s].DirtyCount = 0;
+                                    _sunSlots[s].DirtyPrintMask = 0;
                                     _sunSlots[s].UseStamp = _cacheUseClock;
+                                }
+                                if (_aoSlots[s].Valid && _aoSlots[s].Key == nextAoStaticKey)
+                                {
+                                    _aoSlots[s].DirtyCount = 0;
+                                    _aoSlots[s].DirtyPrintMask = 0;
+                                    _aoSlots[s].UseStamp = _cacheUseClock;
                                 }
                             }
                             skipAmbientCompute = true;
@@ -1002,6 +1176,74 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                                     sunFilterScissorsBuf[sunFilterScissorCount - 2] = UnionRect(sunFilterScissorsBuf[sunFilterScissorCount - 2], sunFilterScissorsBuf[sunFilterScissorCount - 1]);
                                     sunFilterScissorCount--;
                                     sunFilterScissorCount = MergeRects(sunFilterScissorsBuf[..sunFilterScissorCount], maxMergeWaste);
+                                }
+                            }
+                            if (aoFilterScissorCount > 0)
+                            {
+                                aoFilterScissorCount = MergeRects(aoFilterScissorsBuf[..aoFilterScissorCount], maxMergeWaste);
+                                while (aoFilterScissorCount > 6)
+                                {
+                                    aoFilterScissorsBuf[aoFilterScissorCount - 2] = UnionRect(aoFilterScissorsBuf[aoFilterScissorCount - 2], aoFilterScissorsBuf[aoFilterScissorCount - 1]);
+                                    aoFilterScissorCount--;
+                                    aoFilterScissorCount = MergeRects(aoFilterScissorsBuf[..aoFilterScissorCount], maxMergeWaste);
+                                }
+                            }
+
+                            long aoArea = 0;
+                            for (int i = 0; i < aoFilterScissorCount; i++)
+                                aoArea += (long)aoFilterScissorsBuf[i].Width * aoFilterScissorsBuf[i].Height;
+                            if (aoPoolReady && aoFilterScissorCount > 0 && aoArea < (long)termW * termH * 78 / 100)
+                            {
+                                if (isPanDonor)
+                                {
+                                    long bestAoStamp = -1;
+                                    for (int s = 0; s < CacheSlots; s++)
+                                    {
+                                        if (!_aoSlots[s].Valid
+                                            || _aoSlots[s].AnimSeq != scene.AnimationSequence
+                                            || _aoSlots[s].DynSpriteSeq != scene.DynamicSpriteSequence)
+                                        {
+                                            continue;
+                                        }
+                                        if (_aoSlots[s].Key == (nextAoStaticKey with { ViewportOrigin = _aoSlots[s].Key.ViewportOrigin }))
+                                        {
+                                            float afx = scene.ViewportOrigin.X - _aoSlots[s].Key.ViewportOrigin.X;
+                                            float afy = scene.ViewportOrigin.Y - _aoSlots[s].Key.ViewportOrigin.Y;
+                                            int adxFull = (int)MathF.Round(afx);
+                                            int adyFull = (int)MathF.Round(afy);
+                                            if (MathF.Abs(afx - adxFull) <= 1e-3f
+                                                && MathF.Abs(afy - adyFull) <= 1e-3f
+                                                && (adxFull % scaleFactor == 0)
+                                                && (adyFull % scaleFactor == 0))
+                                            {
+                                                int adxt = adxFull / scaleFactor;
+                                                int adyt = adyFull / scaleFactor;
+                                                if (adxt == panDxTerm && adyt == panDyTerm && _aoSlots[s].UseStamp > bestAoStamp)
+                                                {
+                                                    bestAoStamp = _aoSlots[s].UseStamp;
+                                                    panAoDonor = s;
+                                                    panAoDx = adxt;
+                                                    panAoDy = adyt;
+                                                    useAoScissor = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                else
+                                {
+                                    for (int s = 0; s < CacheSlots; s++)
+                                    {
+                                        if (_aoSlots[s].Valid
+                                            && _aoSlots[s].Key == nextAoStaticKey
+                                            && _aoSlots[s].AnimSeq == scene.AnimationSequence
+                                            && _aoSlots[s].DynSpriteSeq == scene.DynamicSpriteSequence)
+                                        {
+                                            inPlaceAoSlot = s;
+                                            useAoScissor = true;
+                                            break;
+                                        }
+                                    }
                                 }
                             }
 
@@ -1116,13 +1358,16 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                                 for (int bi = 0; bi < _sunSlots[s].DirtyCount && sunFilterScissorCount < sunFilterScissorsBuf.Length; bi++)
                                 {
                                     Vector4 b = _sunSlots[s].GetDirty(bi);
+                                    bool printOnly = (_sunSlots[s].DirtyPrintMask & (1 << bi)) != 0;
                                     float bw = MathF.Max(0f, b.Z - b.X);
                                     float bh = MathF.Max(0f, b.W - b.Y);
                                     float casterH = Math.Clamp((bh - 0.32f * bw) / 40f + 0.30f, 0.40f, 2.05f);
-                                    float tGround = shadowOut > 0.001f ? MathF.Min(reach, (dropStoriesZ + casterH) * invSunZ) : 0f;
-                                    Vector2 groundSweep = new(
-                                        -32f * (sunTiles.X - sunTiles.Y) * tGround,
-                                        -16f * (sunTiles.X + sunTiles.Y) * tGround + 40f * dropStoriesZ);
+                                    float tGround = (!printOnly && shadowOut > 0.001f) ? MathF.Min(reach, (dropStoriesZ + casterH) * invSunZ) : 0f;
+                                    Vector2 groundSweep = printOnly
+                                        ? Vector2.Zero
+                                        : new(
+                                            -32f * (sunTiles.X - sunTiles.Y) * tGround,
+                                            -16f * (sunTiles.X + sunTiles.Y) * tGround + 40f * dropStoriesZ);
                                     float sbx0 = b.X - 18f, sby0 = b.Y - 18f, sbx1 = b.Z + 18f, sby1 = b.W + 18f;
                                     float footY0 = MathF.Max(sby0, b.W - 32f);
                                     float sunX0 = MathF.Min(sbx0, sbx0 + groundSweep.X);
@@ -1145,6 +1390,142 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                                     useSunScissor = true;
                                 }
                                 break;
+                            }
+                        }
+                    }
+                    if (aoPoolReady && !scene.HasBuildOverlay)
+                    {
+                        int bestAoSlot = -1;
+                        long bestAoStamp = -1;
+                        bool bestAoIsPan = false;
+                        int bestAoDx = 0;
+                        int bestAoDy = 0;
+                        for (int s = 0; s < CacheSlots; s++)
+                        {
+                            if (!_aoSlots[s].Valid
+                                || _aoSlots[s].AnimSeq != scene.AnimationSequence
+                                || _aoSlots[s].DynSpriteSeq != scene.DynamicSpriteSequence)
+                            {
+                                continue;
+                            }
+                            if (_aoSlots[s].Key == nextAoStaticKey)
+                            {
+                                if (_aoSlots[s].HasPendingDirty)
+                                {
+                                    bestAoSlot = s;
+                                    bestAoIsPan = false;
+                                }
+                                break;
+                            }
+                            if (_aoSlots[s].Key == (nextAoStaticKey with { ViewportOrigin = _aoSlots[s].Key.ViewportOrigin }))
+                            {
+                                float afx = scene.ViewportOrigin.X - _aoSlots[s].Key.ViewportOrigin.X;
+                                float afy = scene.ViewportOrigin.Y - _aoSlots[s].Key.ViewportOrigin.Y;
+                                int adxFull = (int)MathF.Round(afx);
+                                int adyFull = (int)MathF.Round(afy);
+                                if (MathF.Abs(afx - adxFull) <= 1e-3f
+                                    && MathF.Abs(afy - adyFull) <= 1e-3f
+                                    && (adxFull % scaleFactor == 0)
+                                    && (adyFull % scaleFactor == 0))
+                                {
+                                    int adxt = adxFull / scaleFactor;
+                                    int adyt = adyFull / scaleFactor;
+                                    if ((adxt != 0 || adyt != 0)
+                                        && Math.Abs(adxt) < termW / 2
+                                        && Math.Abs(adyt) < termH / 2
+                                        && _aoSlots[s].UseStamp > bestAoStamp)
+                                    {
+                                        bestAoStamp = _aoSlots[s].UseStamp;
+                                        bestAoSlot = s;
+                                        bestAoIsPan = true;
+                                        bestAoDx = adxt;
+                                        bestAoDy = adyt;
+                                    }
+                                }
+                            }
+                        }
+                        if (bestAoSlot >= 0)
+                        {
+                            int remX0 = 0, remX1 = termW, remY0 = 0, remY1 = termH;
+                            if (bestAoIsPan)
+                            {
+                                int borderHalo = (int)MathF.Ceiling(MathF.Max(16f, 36f * scene.ViewportScale / ambScale));
+                                if (bestAoDy > 0)
+                                {
+                                    int yh1 = Math.Min(termH, bestAoDy + borderHalo);
+                                    if (yh1 > 0)
+                                        aoFilterScissorsBuf[aoFilterScissorCount++] = new PluginPixelRect(0, 0, termW, yh1);
+                                    remY0 = yh1;
+                                }
+                                else if (bestAoDy < 0)
+                                {
+                                    int yh0 = Math.Max(0, termH + bestAoDy - borderHalo);
+                                    if (termH > yh0)
+                                        aoFilterScissorsBuf[aoFilterScissorCount++] = new PluginPixelRect(0, yh0, termW, termH - yh0);
+                                    remY1 = yh0;
+                                }
+                                if (remY1 > remY0)
+                                {
+                                    if (bestAoDx > 0)
+                                    {
+                                        int xw = Math.Min(termW, bestAoDx + borderHalo);
+                                        if (xw > 0)
+                                            aoFilterScissorsBuf[aoFilterScissorCount++] = new PluginPixelRect(0, remY0, xw, remY1 - remY0);
+                                        remX0 = xw;
+                                    }
+                                    else if (bestAoDx < 0)
+                                    {
+                                        int rx0 = Math.Max(0, termW + bestAoDx - borderHalo);
+                                        if (termW > rx0)
+                                            aoFilterScissorsBuf[aoFilterScissorCount++] = new PluginPixelRect(rx0, remY0, termW - rx0, remY1 - remY0);
+                                        remX1 = rx0;
+                                    }
+                                }
+                            }
+                            float invAmb = 1f / ambScale;
+                            const float aoScenePad = 16f;
+                            if (remX1 > remX0 && remY1 > remY0)
+                            {
+                                for (int bi = 0; bi < _aoSlots[bestAoSlot].DirtyCount && aoFilterScissorCount < aoFilterScissorsBuf.Length; bi++)
+                                {
+                                    if ((_aoSlots[bestAoSlot].DirtyPrintMask & (1 << bi)) != 0)
+                                        continue;
+                                    Vector4 b = _aoSlots[bestAoSlot].GetDirty(bi);
+                                    int ax0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.X + (b.X - aoScenePad) * scene.ViewportScale) * invAmb) - 4, remX0, remX1);
+                                    int ay0 = Math.Clamp((int)MathF.Floor((scene.ViewportOrigin.Y + (b.Y - aoScenePad) * scene.ViewportScale) * invAmb) - 4, remY0, remY1);
+                                    int ax1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.X + (b.Z + aoScenePad) * scene.ViewportScale) * invAmb) + 4, ax0, remX1);
+                                    int ay1 = Math.Clamp((int)MathF.Ceiling((scene.ViewportOrigin.Y + (b.W + aoScenePad) * scene.ViewportScale) * invAmb) + 4, ay0, remY1);
+                                    if (ax1 > ax0 && ay1 > ay0)
+                                        aoFilterScissorsBuf[aoFilterScissorCount++] = new PluginPixelRect(ax0, ay0, ax1 - ax0, ay1 - ay0);
+                                }
+                            }
+                            if (aoFilterScissorCount > 0)
+                            {
+                                long maxMergeWaste = (long)termW * termH / 64;
+                                aoFilterScissorCount = MergeRects(aoFilterScissorsBuf[..aoFilterScissorCount], maxMergeWaste);
+                                while (aoFilterScissorCount > 6)
+                                {
+                                    aoFilterScissorsBuf[aoFilterScissorCount - 2] = UnionRect(aoFilterScissorsBuf[aoFilterScissorCount - 2], aoFilterScissorsBuf[aoFilterScissorCount - 1]);
+                                    aoFilterScissorCount--;
+                                    aoFilterScissorCount = MergeRects(aoFilterScissorsBuf[..aoFilterScissorCount], maxMergeWaste);
+                                }
+                            }
+                            long aoArea = 0;
+                            for (int bi = 0; bi < aoFilterScissorCount; bi++)
+                                aoArea += (long)aoFilterScissorsBuf[bi].Width * aoFilterScissorsBuf[bi].Height;
+                            if (aoFilterScissorCount > 0 && aoArea < (long)termW * termH * 78 / 100)
+                            {
+                                if (bestAoIsPan)
+                                {
+                                    panAoDonor = bestAoSlot;
+                                    panAoDx = bestAoDx;
+                                    panAoDy = bestAoDy;
+                                }
+                                else
+                                {
+                                    inPlaceAoSlot = bestAoSlot;
+                                }
+                                useAoScissor = true;
                             }
                         }
                     }
@@ -1359,56 +1740,117 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
             {
                 int aoW = scene.DebugViewMode > 0 ? sceneColor.Width : termW;
                 int aoH = scene.DebugViewMode > 0 ? sceneColor.Height : termH;
-                var aoRawMap = render.GetOrCreateTarget("objAoRaw0", aoW, aoH, PluginTextureFormat.MaskR8, out _);
-                objectAoMap = render.GetOrCreateTarget("objAo0", aoW, aoH, PluginTextureFormat.MaskR8, out _);
-                bool aoScissored = useAmbientScissor && scene.DebugViewMode == 0;
-
-                Span<PluginPixelRect> aoFilterScissorsBuf = stackalloc PluginPixelRect[10];
-                Span<PluginPixelRect> aoRawScissorsBuf = stackalloc PluginPixelRect[10];
-                int aoFilterCount = 0;
-                int aoRawCount = 0;
-                if (aoScissored)
+                var aoRawMap = render.GetOrCreateTarget("objAoRaw0", aoW, aoH, PluginTextureFormat.MaskR8, out bool aoRawCreated);
+                int exactAoSlot = -1;
+                if (scene.DebugViewMode == 0 && !scene.HasBuildOverlay && aoPoolReady)
                 {
-                    for (int i = 0; i < termScissorCount && aoFilterCount < aoFilterScissorsBuf.Length; i++)
+                    for (int s = 0; s < CacheSlots; s++)
                     {
-                        var r = termScissorsBuf[i];
-                        int fx0 = Math.Max(0, r.X - 3);
-                        int fy0 = Math.Max(0, r.Y - 3);
-                        int fx1 = Math.Min(aoW, r.X + r.Width + 3);
-                        int fy1 = Math.Min(aoH, r.Y + r.Height + 3);
-                        if (fx1 > fx0 && fy1 > fy0)
-                            aoFilterScissorsBuf[aoFilterCount++] = new PluginPixelRect(fx0, fy0, fx1 - fx0, fy1 - fy0);
-
-                        int rx0 = Math.Max(0, r.X - 8);
-                        int ry0 = Math.Max(0, r.Y - 8);
-                        int rx1 = Math.Min(aoW, r.X + r.Width + 8);
-                        int ry1 = Math.Min(aoH, r.Y + r.Height + 8);
-                        if (rx1 > rx0 && ry1 > ry0)
-                            aoRawScissorsBuf[aoRawCount++] = new PluginPixelRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
+                        if (_aoSlots[s].Valid
+                            && !_aoSlots[s].HasPendingDirty
+                            && _aoSlots[s].Key == nextAoStaticKey
+                            && _aoSlots[s].AnimSeq == scene.AnimationSequence
+                            && _aoSlots[s].DynSpriteSeq == scene.DynamicSpriteSequence)
+                        {
+                            exactAoSlot = s;
+                            break;
+                        }
                     }
                 }
 
-                ReadOnlySpan<PluginTextureHandle> aoRawInputs = [sceneDepth, liftMap, simMask];
-                render.DrawFullscreenPass(
-                    Assets + "objectAo.frag",
-                    aoRawMap,
-                    PluginBlendMode.Opaque,
-                    loadTarget: false,
-                    aoRawInputs,
-                    uniformBytes,
-                    linearSamplerMask: 1u << 2,
-                    scissors: aoScissored ? aoRawScissorsBuf[..aoRawCount] : default);
+                if (exactAoSlot >= 0)
+                {
+                    _activeAoSlot = exactAoSlot;
+                    _aoSlots[exactAoSlot].UseStamp = ++_cacheUseClock;
+                    objectAoMap = aoPool[exactAoSlot];
+                }
+                else
+                {
+                    bool aoScissored = useAoScissor && !aoRawCreated && scene.DebugViewMode == 0 && aoPoolReady;
+                    if (aoScissored)
+                    {
+                        if (panAoDonor >= 0)
+                        {
+                            int aoDst = PickReplacementSlot(_aoSlots, scene.ViewportOrigin, scaleFactor, forbiddenSlot: panAoDonor);
+                            render.CopyTextureShifted(aoPool[panAoDonor], aoPool[aoDst], panAoDx, panAoDy);
+                            _activeAoSlot = aoDst;
+                        }
+                        else
+                        {
+                            _activeAoSlot = inPlaceAoSlot;
+                        }
+                        objectAoMap = aoPool[_activeAoSlot];
+                    }
+                    else if (scene.DebugViewMode == 0 && aoPoolReady)
+                    {
+                        _activeAoSlot = PickReplacementSlot(_aoSlots, scene.ViewportOrigin, scaleFactor);
+                        objectAoMap = aoPool[_activeAoSlot];
+                    }
+                    else
+                    {
+                        objectAoMap = render.GetOrCreateTarget("objAo0", aoW, aoH, PluginTextureFormat.MaskR8, out _);
+                    }
 
-                ReadOnlySpan<PluginTextureHandle> aoFilterInputs = [aoRawMap, sceneDepth, sceneColor];
-                render.DrawFullscreenPass(
-                    Assets + "objectAoFilter.frag",
-                    objectAoMap,
-                    PluginBlendMode.Opaque,
-                    loadTarget: false,
-                    aoFilterInputs,
-                    uniformBytes,
-                    linearSamplerMask: 1u << 0,
-                    scissors: aoScissored ? aoFilterScissorsBuf[..aoFilterCount] : default);
+                    ReadOnlySpan<PluginPixelRect> aoScissors = aoScissored ? aoFilterScissorsBuf[..aoFilterScissorCount] : default;
+                    Span<PluginPixelRect> aoRawScissorsBuf = stackalloc PluginPixelRect[8];
+                    int aoRawCount = 0;
+                    if (aoScissored)
+                    {
+                        int rawPad = Math.Max(8, (int)MathF.Ceiling(3.4f * MathF.Max(1f, scene.ViewportScale / ambScale)) + 2);
+                        for (int i = 0; i < aoFilterScissorCount && aoRawCount < aoRawScissorsBuf.Length; i++)
+                        {
+                            var r = aoFilterScissorsBuf[i];
+                            int rx0 = Math.Max(0, r.X - rawPad);
+                            int ry0 = Math.Max(0, r.Y - rawPad);
+                            int rx1 = Math.Min(aoW, r.X + r.Width + rawPad);
+                            int ry1 = Math.Min(aoH, r.Y + r.Height + rawPad);
+                            if (aoRawCount > 0 && aoRawScissorsBuf[0].X == 0 && aoRawScissorsBuf[0].Width == aoW)
+                            {
+                                if (aoRawScissorsBuf[0].Y == 0)
+                                    ry0 = Math.Max(ry0, aoRawScissorsBuf[0].Height);
+                                else if (aoRawScissorsBuf[0].Y + aoRawScissorsBuf[0].Height == aoH)
+                                    ry1 = Math.Min(ry1, aoRawScissorsBuf[0].Y);
+                            }
+                            if (rx1 > rx0 && ry1 > ry0)
+                                aoRawScissorsBuf[aoRawCount++] = new PluginPixelRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
+                        }
+                    }
+
+                    ReadOnlySpan<PluginTextureHandle> aoRawInputs = [sceneDepth, liftMap, simMask];
+                    render.DrawFullscreenPass(
+                        Assets + "objectAo.frag",
+                        aoRawMap,
+                        PluginBlendMode.Opaque,
+                        loadTarget: false,
+                        aoRawInputs,
+                        uniformBytes,
+                        linearSamplerMask: 1u << 2,
+                        scissors: aoScissored ? aoRawScissorsBuf[..aoRawCount] : default);
+
+                    ReadOnlySpan<PluginTextureHandle> aoFilterInputs = [aoRawMap, sceneDepth, sceneColor];
+                    render.DrawFullscreenPass(
+                        Assets + "objectAoFilter.frag",
+                        objectAoMap,
+                        PluginBlendMode.Opaque,
+                        loadTarget: aoScissored,
+                        aoFilterInputs,
+                        uniformBytes,
+                        linearSamplerMask: 1u << 0,
+                        scissors: aoScissors);
+
+                    if (scene.DebugViewMode == 0 && !scene.HasBuildOverlay && aoPoolReady)
+                    {
+                        _aoSlots[_activeAoSlot] = new CacheSlotState
+                        {
+                            Valid = true,
+                            Key = nextAoStaticKey,
+                            AnimSeq = scene.AnimationSequence,
+                            DynSpriteSeq = scene.DynamicSpriteSequence,
+                            PrintSeq = 0,
+                            UseStamp = ++_cacheUseClock,
+                        };
+                    }
+                }
             }
             else
             {

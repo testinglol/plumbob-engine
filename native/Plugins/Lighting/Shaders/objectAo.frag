@@ -79,6 +79,40 @@ float sampleSmoothSpriteKey(vec2 samplePx, float scale, ivec2 limitPx, out float
     return (0.62 - dSmooth) / 0.003;
 }
 
+float sampleOuterSpriteKey(vec2 samplePx, float scale, ivec2 limitPx, out float outValid) {
+    ivec2 fullPx = clamp(ivec2(floor(samplePx)), ivec2(0), limitPx);
+    float rawDepth = texelFetch(depthMap, fullPx, 0).r;
+    int s1 = max(1, int(round(scale * 0.55)));
+    int s2 = max(s1 + 1, int(round(scale * 1.15)));
+    float dL = min(
+        texelFetch(depthMap, clamp(fullPx - ivec2(s1, 0), ivec2(0), limitPx), 0).r,
+        texelFetch(depthMap, clamp(fullPx - ivec2(s2, 0), ivec2(0), limitPx), 0).r);
+    float dR = min(
+        texelFetch(depthMap, clamp(fullPx + ivec2(s1, 0), ivec2(0), limitPx), 0).r,
+        texelFetch(depthMap, clamp(fullPx + ivec2(s2, 0), ivec2(0), limitPx), 0).r);
+    float dU = min(
+        texelFetch(depthMap, clamp(fullPx - ivec2(0, s1), ivec2(0), limitPx), 0).r,
+        texelFetch(depthMap, clamp(fullPx - ivec2(0, s2), ivec2(0), limitPx), 0).r);
+    float dD = min(
+        texelFetch(depthMap, clamp(fullPx + ivec2(0, s1), ivec2(0), limitPx), 0).r,
+        texelFetch(depthMap, clamp(fullPx + ivec2(0, s2), ivec2(0), limitPx), 0).r);
+    float closed = rawDepth;
+    if (rawDepth >= 1.0) {
+        if (max(dL, dR) < 1.0 && max(dU, dD) < 1.0 && abs(dL - dR) < 0.0020 && abs(dU - dD) < 0.0020) {
+            closed = 0.25 * (dL + dR + dU + dD);
+        }
+    } else {
+        float bridge = min(max(dL, dR), max(dU, dD));
+        if (bridge < 1.0 && rawDepth - bridge > 0.00050) closed = bridge;
+    }
+    if (closed >= 1.0) {
+        outValid = 0.0;
+        return 0.0;
+    }
+    outValid = 1.0;
+    return (0.62 - closed) / 0.003;
+}
+
 void main() {
     float ambScale = ambient.extent.w > 0.5 ? ambient.extent.w : 1.0;
     vec2 rawPx = (floor(gl_FragCoord.xy) + 0.5) * ambScale;
@@ -100,7 +134,7 @@ void main() {
     float snowCap = 0.0;
     if (textureSize(liftMap, 0).x > 1) {
         vec4 lift = texelFetch(liftMap, fullPx, 0);
-        if (lift.z > 0.5) {
+        if (lift.z > 0.5 || lift.w >= 0.99) {
             color = vec4(1.0);
             return;
         }
@@ -191,8 +225,14 @@ void main() {
             vec2 offPx = dir * stepPx;
             float rScene = stepPx * invScale;
             float vp, vn;
-            float kp = sampleSmoothSpriteKey(pixel + offPx, scale, limitPx, vp);
-            float kn = sampleSmoothSpriteKey(pixel - offPx, scale, limitPx, vn);
+            float kp, kn;
+            if (s == 0) {
+                kp = sampleSmoothSpriteKey(pixel + offPx, scale, limitPx, vp);
+                kn = sampleSmoothSpriteKey(pixel - offPx, scale, limitPx, vn);
+            } else {
+                kp = sampleOuterSpriteKey(pixel + offPx, scale, limitPx, vp);
+                kn = sampleOuterSpriteKey(pixel - offPx, scale, limitPx, vn);
+            }
             vec3 lotP = lot0;
             vec3 lotN = lot0;
             float wp = 0.0;

@@ -56,10 +56,12 @@ internal static class InMemorySessionAssets
     private static readonly Lock RootsLock = new();
     private static readonly List<string> EnabledRoots = [];
     private static readonly ConcurrentDictionary<string, Entry> Files = new(PathComparer);
+    private static readonly ConcurrentDictionary<string, (string Resolved, bool ExistsOnDisk)> CanonicalDirectories = new(PathComparer);
 
     public static void EnableRoot(string rootDirectory)
     {
         ArgumentException.ThrowIfNullOrEmpty(rootDirectory);
+        CanonicalDirectories.Clear();
         var normalized = NormalizeDirectoryPrefix(rootDirectory);
         lock (RootsLock)
         {
@@ -82,6 +84,8 @@ internal static class InMemorySessionAssets
         {
             EnabledRoots.RemoveAll(existing => string.Equals(existing, normalized, PathComparison));
         }
+
+        CanonicalDirectories.Clear();
 
         foreach (var key in Files.Keys)
         {
@@ -333,6 +337,75 @@ internal static class InMemorySessionAssets
             return Path.DirectorySeparatorChar.ToString();
         }
 
+        var parent = Path.GetDirectoryName(full);
+        var leaf = Path.GetFileName(full);
+        if (!string.IsNullOrEmpty(parent) && !string.IsNullOrEmpty(leaf))
+        {
+            var parentKey = parent.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!CanonicalDirectories.TryGetValue(parentKey, out var cachedParent))
+            {
+                var resolvedParent = CanonicalizeUncached(parentKey);
+                var existsOnDisk = Directory.Exists(resolvedParent) || File.Exists(resolvedParent);
+                if (CanonicalDirectories.Count > 4096)
+                {
+                    CanonicalDirectories.Clear();
+                }
+
+                cachedParent = (resolvedParent, existsOnDisk);
+                CanonicalDirectories[parentKey] = cachedParent;
+            }
+
+            var combined = Path.Combine(cachedParent.Resolved, leaf);
+            if (!cachedParent.ExistsOnDisk)
+            {
+                return combined;
+            }
+
+            return ResolveLeafPathIfExistingLink(combined);
+        }
+
+        return CanonicalizeUncached(full);
+    }
+
+    private static string ResolveLeafPathIfExistingLink(string fullPath)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var attrs = File.GetAttributes(fullPath);
+                if (attrs == (FileAttributes)(-1) || (attrs & FileAttributes.ReparsePoint) == 0)
+                {
+                    return fullPath;
+                }
+
+                var link = (attrs & FileAttributes.Directory) != 0
+                    ? Directory.ResolveLinkTarget(fullPath, returnFinalTarget: true)
+                    : File.ResolveLinkTarget(fullPath, returnFinalTarget: true);
+                return Path.TrimEndingDirectorySeparator(link?.FullName ?? fullPath);
+            }
+
+            if (File.Exists(fullPath))
+            {
+                return Path.TrimEndingDirectorySeparator(
+                    File.ResolveLinkTarget(fullPath, returnFinalTarget: true)?.FullName ?? fullPath);
+            }
+
+            if (Directory.Exists(fullPath))
+            {
+                return Path.TrimEndingDirectorySeparator(
+                    Directory.ResolveLinkTarget(fullPath, returnFinalTarget: true)?.FullName ?? fullPath);
+            }
+        }
+        catch
+        {
+        }
+
+        return fullPath;
+    }
+
+    private static string CanonicalizeUncached(string full)
+    {
         try
         {
             var stack = new Stack<string>();

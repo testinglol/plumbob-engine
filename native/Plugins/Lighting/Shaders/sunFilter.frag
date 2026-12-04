@@ -223,20 +223,35 @@ void main() {
     }
 
     vec2 pFullCenter = vec2(fullCenter) + 0.5;
+    ivec2 prevTapSun = ivec2(-99999);
+    float prevExpDz = 0.0;
+    vec3 prevTapRgb = vec3(0.0);
+    bool prevValid = false;
     for (int k = 0; k < 20; k++) {
         float rNorm2 = (float(k) + 0.5) * (1.0 / 20.0);
         float rNorm = sqrt(rNorm2);
         float theta = baseAng + float(k) * 2.3999632;
         vec2 off = vec2(cos(theta), sin(theta)) * (rNorm * radTexels);
         ivec2 tapSun = clamp(ivec2(floor(centerSunPos + off)), ivec2(0), sunLimit);
-        ivec2 tapFull = clamp(ivec2(floor((vec2(tapSun) + 0.5) * ambScale)), ivec2(0), fullLimit);
-        SurfaceSample tap = surfaceSampleAt(tapFull, hasLift, hasSimMask);
-        if (tap.cls < 0) continue;
-        vec2 deltaFull = (vec2(tapFull) + 0.5) - pFullCenter;
-        float localTol = tolerance + 22.0 * smoothstep(0.10, 0.65, min(here.soft, tap.soft));
-        float dz = effectiveDepthDelta(here, tap, isPlanar, nLot, deltaFull, scale, localTol);
-        float w = exp(-2.10 * rNorm2) * exp(-dz / localTol);
-        total += texelFetch(sunRawMap, tapSun, 0).rgb * w;
+        if (tapSun != prevTapSun) {
+            prevTapSun = tapSun;
+            ivec2 tapFull = clamp(ivec2(floor((vec2(tapSun) + 0.5) * ambScale)), ivec2(0), fullLimit);
+            SurfaceSample tap = surfaceSampleAt(tapFull, hasLift, hasSimMask);
+            if (tap.cls < 0) {
+                prevValid = false;
+                continue;
+            }
+            vec2 deltaFull = (vec2(tapFull) + 0.5) - pFullCenter;
+            float localTol = tolerance + 22.0 * smoothstep(0.10, 0.65, min(here.soft, tap.soft));
+            float dz = effectiveDepthDelta(here, tap, isPlanar, nLot, deltaFull, scale, localTol);
+            prevExpDz = exp(-dz / localTol);
+            prevTapRgb = texelFetch(sunRawMap, tapSun, 0).rgb;
+            prevValid = true;
+        } else if (!prevValid) {
+            continue;
+        }
+        float w = exp(-2.10 * rNorm2) * prevExpDz;
+        total += prevTapRgb * w;
         weight += w;
     }
 

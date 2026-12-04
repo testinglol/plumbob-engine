@@ -438,7 +438,7 @@ public sealed class SeasonsClientPlugin : ISimsClientPlugin
             _trailFill += s.TrailRecovery * clampedDt;
             _trailRecoveryWallElapsed += realDt;
             _printFlushElapsed += clampedDt;
-            float fill = (_trailFill >= 0.04f && (_trailRecoveryWallElapsed >= 0.75f || _trailFill >= 0.12f)) ? _trailFill : 0f;
+            float fill = (_trailFill >= 0.05f && (_trailRecoveryWallElapsed >= 1.5f || _trailFill >= 0.12f)) ? _trailFill : 0f;
             if (fill > 0f)
             {
                 _trailFill = 0f;
@@ -487,7 +487,7 @@ public sealed class SeasonsClientPlugin : ISimsClientPlugin
                     };
                     float sx = 32f * (camTile.X - camTile.Y) + hf.X;
                     float sy = 16f * (camTile.X + camTile.Y) - 40f * scene.IndoorBaseAltitude + hf.Y;
-                    _stampedPrintBoxes.Add(new Vector4(sx - 48f, sy - 110f, sx + 48f, sy + 80f));
+                    _stampedPrintBoxes.Add(new Vector4(sx - 28f, sy - 48f, sx + 28f, sy + 28f));
                 }
 
                 int take = Math.Min(MaxPrints, _pendingPrints.Count);
@@ -759,6 +759,7 @@ public sealed class SeasonsClientPlugin : ISimsClientPlugin
                 for (int i = 0; i < animBoxes.Count && boxCount < rawBoxes.Length; i++)
                     rawBoxes[boxCount++] = animBoxes[i];
             }
+            int animBoxCount = boxCount;
             for (int i = 0; i < _stampedPrintBoxes.Count && boxCount < rawBoxes.Length; i++)
                 rawBoxes[boxCount++] = _stampedPrintBoxes[i];
 
@@ -772,21 +773,23 @@ public sealed class SeasonsClientPlugin : ISimsClientPlugin
                 return;
             }
 
-            int padCore = (int)MathF.Ceiling(MathF.Max(12f, 22f * scene.ViewportScale)) + 10;
+            int padPanTop = (int)MathF.Ceiling(12f * scene.ViewportScale) + 6;
+            int padPanBot = (int)MathF.Ceiling(10f * scene.ViewportScale) + 6;
+            int padPanX = (int)MathF.Ceiling(10f * scene.ViewportScale) + 6;
             if (canPanScroll)
             {
                 int remY0 = 0;
                 int remY1 = hMax;
                 if (panDy > 0)
                 {
-                    int yh1 = Math.Min(hMax, panDy + padCore);
+                    int yh1 = Math.Min(hMax, panDy + padPanTop);
                     if (yh1 > 0)
                         scCoreBuf[scCount++] = new PluginPixelRect(0, 0, wMax, yh1);
                     remY0 = yh1;
                 }
                 else if (panDy < 0)
                 {
-                    int yh0 = Math.Max(0, hMax + panDy - padCore);
+                    int yh0 = Math.Max(0, hMax + panDy - padPanBot);
                     if (hMax > yh0)
                         scCoreBuf[scCount++] = new PluginPixelRect(0, yh0, wMax, hMax - yh0);
                     remY1 = yh0;
@@ -796,26 +799,34 @@ public sealed class SeasonsClientPlugin : ISimsClientPlugin
                 {
                     if (panDx > 0)
                     {
-                        int xw = Math.Min(wMax, panDx + padCore);
+                        int xw = Math.Min(wMax, panDx + padPanX);
                         if (xw > 0)
                             scCoreBuf[scCount++] = new PluginPixelRect(0, remY0, xw, remY1 - remY0);
                     }
                     else if (panDx < 0)
                     {
-                        int rx0 = Math.Max(0, wMax + panDx - padCore);
+                        int rx0 = Math.Max(0, wMax + panDx - padPanX);
                         if (wMax > rx0)
                             scCoreBuf[scCount++] = new PluginPixelRect(rx0, remY0, wMax - rx0, remY1 - remY0);
                     }
                 }
             }
 
+            int padAnimX = (int)MathF.Ceiling(12f * scene.ViewportScale) + 4;
+            int padAnimTop = (int)MathF.Ceiling(13f * scene.ViewportScale) + 4;
+            int padAnimBot = (int)MathF.Ceiling(16f * scene.ViewportScale) + 4;
+            const int padPrint = 6;
             for (int i = 0; i < boxCount && scCount < scCoreBuf.Length; i++)
             {
                 Vector4 b = rawBoxes[i];
-                int x0 = Math.Clamp((int)MathF.Floor(scene.ViewportOrigin.X + b.X * scene.ViewportScale) - padCore, 0, wMax);
-                int y0 = Math.Clamp((int)MathF.Floor(scene.ViewportOrigin.Y + b.Y * scene.ViewportScale) - padCore, 0, hMax);
-                int x1 = Math.Clamp((int)MathF.Ceiling(scene.ViewportOrigin.X + b.Z * scene.ViewportScale) + padCore, x0, wMax);
-                int y1 = Math.Clamp((int)MathF.Ceiling(scene.ViewportOrigin.Y + b.W * scene.ViewportScale) + padCore, y0, hMax);
+                bool isAnim = i < animBoxCount;
+                int px = isAnim ? padAnimX : padPrint;
+                int pyTop = isAnim ? padAnimTop : padPrint;
+                int pyBot = isAnim ? padAnimBot : padPrint;
+                int x0 = Math.Clamp((int)MathF.Floor(scene.ViewportOrigin.X + b.X * scene.ViewportScale) - px, 0, wMax);
+                int y0 = Math.Clamp((int)MathF.Floor(scene.ViewportOrigin.Y + b.Y * scene.ViewportScale) - pyTop, 0, hMax);
+                int x1 = Math.Clamp((int)MathF.Ceiling(scene.ViewportOrigin.X + b.Z * scene.ViewportScale) + px, x0, wMax);
+                int y1 = Math.Clamp((int)MathF.Ceiling(scene.ViewportOrigin.Y + b.W * scene.ViewportScale) + pyBot, y0, hMax);
                 if (x1 > x0 && y1 > y0)
                     scCoreBuf[scCount++] = new PluginPixelRect(x0, y0, x1 - x0, y1 - y0);
             }
@@ -830,7 +841,7 @@ public sealed class SeasonsClientPlugin : ISimsClientPlugin
                 return;
             }
 
-            long maxMergeWaste = (long)wMax * hMax / 16;
+            long maxMergeWaste = (long)wMax * hMax / 32;
             scCount = MergeIntersectingRects(scCoreBuf[..scCount], maxMergeWaste);
             while (scCount > 6)
             {
@@ -839,13 +850,14 @@ public sealed class SeasonsClientPlugin : ISimsClientPlugin
                 scCount = MergeIntersectingRects(scCoreBuf[..scCount], maxMergeWaste);
             }
 
-            int resolveCount = ExpandDisjointRects(scCoreBuf[..scCount], scResolveBuf, 8, wMax, hMax);
-            int pass1Count = ExpandDisjointRects(scCoreBuf[..scCount], scPass1Buf, 16, wMax, hMax);
-            int outerCount = ExpandDisjointRects(scCoreBuf[..scCount], scOuterBuf, 38, wMax, hMax);
+            int outerPad = Math.Max(16, (int)MathF.Ceiling(13f * scene.ViewportScale) + 4);
+            int resolveCount = ExpandDisjointRects(scCoreBuf[..scCount], scResolveBuf, 6, wMax, hMax);
+            int pass1Count = ExpandDisjointRects(scCoreBuf[..scCount], scPass1Buf, 8, wMax, hMax);
+            int outerCount = ExpandDisjointRects(scCoreBuf[..scCount], scOuterBuf, outerPad, wMax, hMax);
             long outerArea = 0;
             for (int i = 0; i < outerCount; i++)
                 outerArea += (long)scOuterBuf[i].Width * scOuterBuf[i].Height;
-            if (scCount <= 6 && outerArea < (long)wMax * hMax * 55 / 100)
+            if (scCount <= 6 && outerArea < (long)wMax * hMax * 78 / 100)
             {
                 if (canPanScroll)
                 {
@@ -909,12 +921,20 @@ public sealed class SeasonsClientPlugin : ISimsClientPlugin
             }
         }
 
-        var sourceCopy = render.GetOrCreateTarget("source", sceneColor.Width, sceneColor.Height, PluginTextureFormat.ColorSrgb8, out _);
-        render.CopyTexture(sceneColor, sourceCopy, scOuter);
+        PluginTextureHandle sourceCopy;
+        if (useScissor)
+        {
+            sourceCopy = sceneColor;
+        }
+        else
+        {
+            sourceCopy = render.GetOrCreateTarget("source", sceneColor.Width, sceneColor.Height, PluginTextureFormat.ColorSrgb8, out _);
+            render.CopyTexture(sceneColor, sourceCopy);
+        }
         ReadOnlySpan<byte> uniformBytes = MemoryMarshal.AsBytes(uniforms);
         PluginTextureHandle finalTarget = useScissor ? preLitCache : sceneColor;
 
-        ReadOnlySpan<PluginPixelRect> scSpriteLayer = useScissor && canPanScroll ? scPass1 : default;
+        ReadOnlySpan<PluginPixelRect> scSpriteLayer = useScissor ? scPass1 : default;
         if (s.SurfaceMode == 1)
         {
             var heightMap = render.AcquireSceneBuffer(SceneBufferKind.LotHeightMap);

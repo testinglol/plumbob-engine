@@ -47,16 +47,16 @@ public sealed class ClientUpdaterTests
         {
             const string releaseJson = """
                 {
-                  "tag_name": "v0.9.2",
+                  "tag_name": "v0.9.3",
                   "draft": false,
                   "prerelease": false,
-                  "html_url": "https://github.com/testinglol/plumbob-engine/releases/tag/v0.9.2",
+                  "html_url": "https://github.com/testinglol/plumbob-engine/releases/tag/v0.9.3",
                   "assets": [
                     {
                       "name": "Plumbob-Engine-macOS-arm64.zip",
                       "size": 4096,
                       "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                      "browser_download_url": "https://github.com/testinglol/plumbob-engine/releases/download/v0.9.2/Plumbob-Engine-macOS-arm64.zip"
+                      "browser_download_url": "https://github.com/testinglol/plumbob-engine/releases/download/v0.9.3/Plumbob-Engine-macOS-arm64.zip"
                     }
                   ]
                 }
@@ -78,7 +78,7 @@ public sealed class ClientUpdaterTests
                 {
                     Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
                 };
-                resp.Headers.ETag = new EntityTagHeaderValue("\"release-092\"");
+                resp.Headers.ETag = new EntityTagHeaderValue("\"release-093\"");
                 return resp;
             });
 
@@ -91,8 +91,8 @@ public sealed class ClientUpdaterTests
                 expectedAssetOverride: "Plumbob-Engine-macOS-arm64.zip");
 
             Assert.NotNull(newer);
-            Assert.Equal("0.9.2", newer.VersionText);
-            Assert.Equal("https://github.com/testinglol/plumbob-engine/releases/tag/v0.9.2", newer.HtmlUrl);
+            Assert.Equal("0.9.3", newer.VersionText);
+            Assert.Equal("https://github.com/testinglol/plumbob-engine/releases/tag/v0.9.3", newer.HtmlUrl);
             Assert.Equal("Plumbob-Engine-macOS-arm64.zip", newer.AssetName);
             Assert.Equal(4096, newer.AssetSize);
             Assert.Equal("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", newer.AssetSha256);
@@ -115,11 +115,11 @@ public sealed class ClientUpdaterTests
                 expectedAssetOverride: "Plumbob-Engine-macOS-arm64.zip");
             Assert.NotNull(etagHit);
             Assert.Equal(2, networkCalls);
-            Assert.Equal("\"release-092\"", sawIfNoneMatch);
+            Assert.Equal("\"release-093\"", sawIfNoneMatch);
 
             UpdateReleaseInfo? upToDate = await ClientUpdater.CheckForUpdateAsync(
                 temp,
-                currentVersionOverride: new Version(0, 9, 2),
+                currentVersionOverride: new Version(0, 9, 3),
                 customHandler: handler,
                 nowUtcOverride: t0.AddMinutes(31),
                 expectedAssetOverride: "Plumbob-Engine-macOS-arm64.zip");

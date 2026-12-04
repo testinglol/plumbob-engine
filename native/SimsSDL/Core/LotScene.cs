@@ -860,17 +860,20 @@ public sealed record LotScene
     public static LotScene FromJson(ReadOnlySpan<byte> utf8Json) =>
         JsonSerializer.Deserialize<LotScene>(utf8Json) ?? throw new ContentError("Lot scene JSON decoded to null");
 
-    public static (LotScene Scene, List<byte[]> Pixels) Load(string path)
+    public static LotScene LoadMetadata(string path) => LoadMetadataWithRoot(path).Scene;
+
+    internal static (LotScene Scene, string PixelRoot) LoadMetadataWithRoot(string path)
     {
         if (SimsSimulation.InMemorySessionAssets.TryGetPayload<SimsSimulation.SceneExporter.ExportedLotScene>(path, out var exported)
             && exported is not null)
         {
             var directScene = FromExported(exported);
             directScene.Validate();
+            ValidateTextureMetadata(directScene.Textures);
             string directory = Path.GetDirectoryName(Path.GetFullPath(path))
                 ?? throw new ContentError("Lot scene path has no parent directory");
             string memoryRoot = SimsSimulation.InMemorySessionAssets.Canonicalize(directory);
-            return (directScene, ReadPixels(directScene.Textures, memoryRoot));
+            return (directScene, memoryRoot);
         }
 
         byte[] bytes;
@@ -901,8 +904,59 @@ public sealed record LotScene
         var scene = JsonSerializer.Deserialize<LotScene>(bytes)
             ?? throw new ContentError("Lot scene JSON decoded to null");
         scene.Validate();
-        var pixels = ReadPixels(scene.Textures, root);
-        return (scene, pixels);
+        ValidateTextureMetadata(scene.Textures);
+        return (scene, root);
+    }
+
+    public static (LotScene Scene, List<byte[]> Pixels) Load(string path)
+    {
+        var (scene, root) = LoadMetadataWithRoot(path);
+        return (scene, ReadPixelsFromResolvedRoot(scene.Textures, root));
+    }
+
+    private static void ValidateTextureMetadata(IReadOnlyList<Texture> textures)
+    {
+        long budget = 512L * 1024 * 1024;
+        for (int i = 0; i < textures.Count; i++)
+        {
+            var texture = textures[i];
+            if (texture.Width <= 0 || texture.Height <= 0 || texture.Width > 4096 || texture.Height > 4096)
+                throw new ContentError("Invalid lot texture dimensions");
+            ValidateTextureFile(texture.File);
+            long expectedSize = (long)texture.Width * texture.Height * (texture.Encoding == "depth8" ? 1 : 4);
+            budget -= expectedSize;
+            if (budget < 0)
+                throw new ContentError("Lot texture memory limit exceeded");
+        }
+    }
+
+    private static void ValidateTextureFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            throw new ContentError("Invalid resource path");
+
+        ReadOnlySpan<char> span = path.AsSpan();
+        int segStart = 0;
+        for (int i = 0; i <= span.Length; i++)
+        {
+            bool isSep = i == span.Length || span[i] == '/' || span[i] == '\\';
+            if (!isSep)
+            {
+                char c = span[i];
+                if (c == ':' || c == '\0')
+                    throw new ContentError($"Invalid resource path: {path}");
+                continue;
+            }
+
+            int segLen = i - segStart;
+            if (segLen == 0 ||
+                (segLen == 1 && span[segStart] == '.') ||
+                (segLen == 2 && span[segStart] == '.' && span[segStart + 1] == '.'))
+            {
+                throw new ContentError($"Invalid resource path: {path}");
+            }
+            segStart = i + 1;
+        }
     }
 
     internal static LotScene FromExported(SimsSimulation.SceneExporter.ExportedLotScene payload)
@@ -1203,6 +1257,11 @@ public sealed record LotScene
         string resolvedRoot = Directory.Exists(rootDirectory)
             ? ResolveRealPath(rootDirectory)
             : SimsSimulation.InMemorySessionAssets.Canonicalize(rootDirectory);
+        return ReadPixelsFromResolvedRoot(textures, resolvedRoot);
+    }
+
+    internal static List<byte[]> ReadPixelsFromResolvedRoot(IReadOnlyList<Texture> textures, string resolvedRoot)
+    {
         string rootPrefix = resolvedRoot.EndsWith(Path.DirectorySeparatorChar)
             ? resolvedRoot
             : resolvedRoot + Path.DirectorySeparatorChar;
@@ -1216,7 +1275,7 @@ public sealed record LotScene
             if (texture.Width <= 0 || texture.Height <= 0 || texture.Width > 4096 || texture.Height > 4096)
                 throw new ContentError("Invalid lot texture dimensions");
 
-            _ = ResourceKey(texture.File);
+            ValidateTextureFile(texture.File);
             long expectedSize = (long)texture.Width * texture.Height * (texture.Encoding == "depth8" ? 1 : 4);
             budget -= expectedSize;
             if (budget < 0)

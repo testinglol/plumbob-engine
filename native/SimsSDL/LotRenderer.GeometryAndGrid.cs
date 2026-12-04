@@ -344,6 +344,7 @@ public sealed partial class LotRenderer
             }
         });
         _surroundingsMargin = margin;
+        _surroundingsGeneration++;
         _groundDepthCacheKey = default;
     }
 

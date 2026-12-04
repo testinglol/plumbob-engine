@@ -127,7 +127,7 @@ public static class ClientUpdater
             return (parsed, display);
         }
 
-        return (new Version(0, 9, 2, 0), "0.9.2");
+        return (new Version(0, 9, 3, 0), "0.9.3");
     }
 
     public static bool TryParseReleaseVersion(string? raw, out Version version, out string displayText)

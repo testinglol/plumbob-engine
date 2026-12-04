@@ -56,7 +56,9 @@ public sealed partial class SimulationWorld
 
     private IReadOnlyList<LotObject> BuildLiveSavedObjectList(LotObjects source)
     {
-        var originals = source.Objects.ToDictionary(item => item.ObjectId);
+        var originals = new Dictionary<short, LotObject>(source.Objects.Count);
+        foreach (var item in source.Objects)
+            originals.TryAdd(item.ObjectId, item);
         var result = new List<LotObject>();
         foreach (var live in WalkOrder)
         {

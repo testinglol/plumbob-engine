@@ -2,6 +2,13 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
+## [0.9.3] - 2026-12-04
+
+- Fixed clicking Sim portraits in the Live Mode HUD (`LiveController.PointerAndScriptView`) dispatching `selectSim` to the simulation alongside updating active client selection and camera centering, and hardened neighborhood and saved-lot IFF loading (`Neighbors`, `NeighborhoodExport`, `SavedLotObjectLoader`, `SavedLotSerialization`, `World.LifecycleAndHazards`) against duplicate `FAMs` chunks, duplicate `NBRS` slot entries, and duplicate `OBJM` object IDs.
+- Fixed multi-story wallpaper previews and cutaway targeting on upper stories (`SceneExporter.WallsAndGhosts`, `SceneExporter.CutawayAndAnimation`, `LiveController.KeyboardAndCamera`, `SimulationServer`), keeping cutaway rays scoped to the active floor and preserving lower-floor walls in place while painting upper floors.
+- Accelerated Build-mode wall and wallpaper hover/drag previews (`SceneExporter.LotBuilder`, `LotScene`, `LotRenderer`, `InMemorySessionAssets`) by reusing retained terrain/static meshes, cached room lighting, already-uploaded GPU textures, and unchanged off-lot surroundings (`CanReuseSurroundings`) across preview frames instead of re-reading unchanged texture pixels or rebuilding surroundings.
+- Added 6-slot cached **Object Ambient Occlusion** (`AoSlotKeys`) with camera-pan scrolling, incremental dirty-box scissoring, and footprint-isolated cache invalidation (`DirtyPrintMask`) in **Enhanced Graphics** (`LightingClientPlugin`), encoded full-height vs. cut-down wall flags in architectural G-buffer masks (`LotRenderer.EnvironmentPasses`) so cut-down stubs do not cast full-height occlusion or wall-snap artifacts, and tightened **Seasons** winter scissor regions and snow surface shading across synchronized Metal, Vulkan, and Direct3D 12 shaders.
+
 ## [0.9.2] - 2026-12-02
 
 - Added **Select a Neighborhood** (`OriginalSavesOverlay`, `SaveManager`) from a new top-banner **Choose Neighborhood** medallion, discovering all installed base neighborhoods (`Neighborhood 1` through `Neighborhood 8`, including `Neighborhood 2` with the Mashugas and Livin' Large Sim Lane houses) alongside custom towns with zoomed district previews, Sim portrait strips, resident family lists, inline rename, one-click `Copy`, sub-second `Reset` (`With Sims` / `Empty`) with automatic rolling safety backups, and per-profile `Delete`.

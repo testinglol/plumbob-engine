@@ -68,9 +68,9 @@ struct Ambient
     float4 sceneryShadowView;
 };
 
-constant spvUnsafeArray<float2, 8> _1303 = spvUnsafeArray<float2, 8>({ float2(1.0, 0.0), float2(0.92387950420379638671875, 0.38268339633941650390625), float2(0.7071068286895751953125), float2(0.38268339633941650390625, 0.92387950420379638671875), float2(0.0, 1.0), float2(-0.38268339633941650390625, 0.92387950420379638671875), float2(-0.7071068286895751953125, 0.7071068286895751953125), float2(-0.92387950420379638671875, 0.38268339633941650390625) });
-constant spvUnsafeArray<float, 4> _1326 = spvUnsafeArray<float, 4>({ 2.400000095367431640625, 4.80000019073486328125, 8.3999996185302734375, 13.0 });
-constant spvUnsafeArray<float, 4> _1574 = spvUnsafeArray<float, 4>({ 1.0, 0.89999997615814208984375, 0.699999988079071044921875, 0.4600000083446502685546875 });
+constant spvUnsafeArray<float2, 8> _1507 = spvUnsafeArray<float2, 8>({ float2(1.0, 0.0), float2(0.92387950420379638671875, 0.38268339633941650390625), float2(0.7071068286895751953125), float2(0.38268339633941650390625, 0.92387950420379638671875), float2(0.0, 1.0), float2(-0.38268339633941650390625, 0.92387950420379638671875), float2(-0.7071068286895751953125, 0.7071068286895751953125), float2(-0.92387950420379638671875, 0.38268339633941650390625) });
+constant spvUnsafeArray<float, 4> _1530 = spvUnsafeArray<float, 4>({ 2.400000095367431640625, 4.80000019073486328125, 8.3999996185302734375, 13.0 });
+constant spvUnsafeArray<float, 4> _1805 = spvUnsafeArray<float, 4>({ 1.0, 0.89999997615814208984375, 0.699999988079071044921875, 0.4600000083446502685546875 });
 
 struct main0_out
 {
@@ -124,26 +124,26 @@ float closePinholesDepth(thread const int2& fullPx, thread const float& rawDepth
     {
         float hMax = fast::max(dL, dR);
         float vMax = fast::max(dU, dD);
-        bool _260 = (hMax < 1.0) && (vMax < 1.0);
-        bool _269;
-        if (_260)
+        bool _266 = (hMax < 1.0) && (vMax < 1.0);
+        bool _275;
+        if (_266)
         {
-            _269 = abs(dL - dR) < 0.00200000009499490261077880859375;
+            _275 = abs(dL - dR) < 0.00200000009499490261077880859375;
         }
         else
         {
-            _269 = _260;
+            _275 = _266;
         }
-        bool _277;
-        if (_269)
+        bool _283;
+        if (_275)
         {
-            _277 = abs(dU - dD) < 0.00200000009499490261077880859375;
+            _283 = abs(dU - dD) < 0.00200000009499490261077880859375;
         }
         else
         {
-            _277 = _269;
+            _283 = _275;
         }
-        if (_277)
+        if (_283)
         {
             return 0.25 * (((dL + dR) + dU) + dD);
         }
@@ -154,17 +154,17 @@ float closePinholesDepth(thread const int2& fullPx, thread const float& rawDepth
     float dNE = fast::min(depthMap.read(uint2(clamp(fullPx + int2(s1, -s1), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx + int2(s2, -s2), int2(0), limitPx)), 0).x);
     float dSW = fast::min(depthMap.read(uint2(clamp(fullPx + int2(-s1, s1), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx + int2(-s2, s2), int2(0), limitPx)), 0).x);
     float bridge = fast::min(fast::min(fast::max(dL, dR), fast::max(dU, dD)), fast::min(fast::max(dNW, dSE), fast::max(dNE, dSW)));
-    bool _411 = bridge < 1.0;
-    bool _419;
-    if (_411)
+    bool _417 = bridge < 1.0;
+    bool _425;
+    if (_417)
     {
-        _419 = (rawDepth - bridge) > 0.0005000000237487256526947021484375;
+        _425 = (rawDepth - bridge) > 0.0005000000237487256526947021484375;
     }
     else
     {
-        _419 = _411;
+        _425 = _417;
     }
-    return _419 ? bridge : rawDepth;
+    return _425 ? bridge : rawDepth;
 }
 
 static inline __attribute__((always_inline))
@@ -199,46 +199,46 @@ float sampleSmoothSpriteKey(thread const float2& samplePx, thread const float& s
     float param_14 = scale;
     int2 param_15 = limitPx;
     float d11 = closePinholesDepth(param_12, param_13, param_14, param_15, depthMap, depthMapSmplr);
-    float _555;
+    float _561;
     if (d00 < 1.0)
     {
-        _555 = (1.0 - u.x) * (1.0 - u.y);
+        _561 = (1.0 - u.x) * (1.0 - u.y);
     }
     else
     {
-        _555 = 0.0;
+        _561 = 0.0;
     }
-    float v00 = _555;
-    float _571;
+    float v00 = _561;
+    float _577;
     if (d10 < 1.0)
     {
-        _571 = u.x * (1.0 - u.y);
+        _577 = u.x * (1.0 - u.y);
     }
     else
     {
-        _571 = 0.0;
+        _577 = 0.0;
     }
-    float v10 = _571;
-    float _585;
+    float v10 = _577;
+    float _591;
     if (d01 < 1.0)
     {
-        _585 = (1.0 - u.x) * u.y;
+        _591 = (1.0 - u.x) * u.y;
     }
     else
     {
-        _585 = 0.0;
+        _591 = 0.0;
     }
-    float v01 = _585;
-    float _599;
+    float v01 = _591;
+    float _605;
     if (d11 < 1.0)
     {
-        _599 = u.x * u.y;
+        _605 = u.x * u.y;
     }
     else
     {
-        _599 = 0.0;
+        _605 = 0.0;
     }
-    float v11 = _599;
+    float v11 = _605;
     float vSum = ((v00 + v10) + v01) + v11;
     if (vSum < 0.25)
     {
@@ -254,73 +254,147 @@ static inline __attribute__((always_inline))
 float3 lotPoint(thread const float2& scene, thread const float& key, thread const bool& terrain, thread const float2& frame)
 {
     float2 local = scene - frame;
-    float _53;
+    float _59;
     if (terrain)
     {
-        _53 = ((16.0 * key) - local.y) / 40.0;
+        _59 = ((16.0 * key) - local.y) / 40.0;
     }
     else
     {
-        _53 = ((16.0 * key) - local.y) / 52.799999237060546875;
+        _59 = ((16.0 * key) - local.y) / 52.799999237060546875;
     }
-    float h = _53;
-    float _77;
+    float h = _59;
+    float _83;
     if (terrain)
     {
-        _77 = key;
+        _83 = key;
     }
     else
     {
-        _77 = key - (0.800000011920928955078125 * h);
+        _83 = key - (0.800000011920928955078125 * h);
     }
-    float s = _77;
+    float s = _83;
     float u = local.x / 32.0;
     return float3(0.5 * (s + u), 0.5 * (s - u), h);
+}
+
+static inline __attribute__((always_inline))
+float sampleOuterSpriteKey(thread const float2& samplePx, thread const float& scale, thread const int2& limitPx, thread float& outValid, texture2d<float> depthMap, sampler depthMapSmplr)
+{
+    int2 fullPx = clamp(int2(floor(samplePx)), int2(0), limitPx);
+    float rawDepth = depthMap.read(uint2(fullPx), 0).x;
+    int s1 = max(1, int(round(scale * 0.550000011920928955078125)));
+    int s2 = max((s1 + 1), int(round(scale * 1.14999997615814208984375)));
+    float dL = fast::min(depthMap.read(uint2(clamp(fullPx - int2(s1, 0), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx - int2(s2, 0), int2(0), limitPx)), 0).x);
+    float dR = fast::min(depthMap.read(uint2(clamp(fullPx + int2(s1, 0), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx + int2(s2, 0), int2(0), limitPx)), 0).x);
+    float dU = fast::min(depthMap.read(uint2(clamp(fullPx - int2(0, s1), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx - int2(0, s2), int2(0), limitPx)), 0).x);
+    float dD = fast::min(depthMap.read(uint2(clamp(fullPx + int2(0, s1), int2(0), limitPx)), 0).x, depthMap.read(uint2(clamp(fullPx + int2(0, s2), int2(0), limitPx)), 0).x);
+    float closed = rawDepth;
+    if (rawDepth >= 1.0)
+    {
+        bool _781 = fast::max(dL, dR) < 1.0;
+        bool _788;
+        if (_781)
+        {
+            _788 = fast::max(dU, dD) < 1.0;
+        }
+        else
+        {
+            _788 = _781;
+        }
+        bool _796;
+        if (_788)
+        {
+            _796 = abs(dL - dR) < 0.00200000009499490261077880859375;
+        }
+        else
+        {
+            _796 = _788;
+        }
+        bool _804;
+        if (_796)
+        {
+            _804 = abs(dU - dD) < 0.00200000009499490261077880859375;
+        }
+        else
+        {
+            _804 = _796;
+        }
+        if (_804)
+        {
+            closed = 0.25 * (((dL + dR) + dU) + dD);
+        }
+    }
+    else
+    {
+        float bridge = fast::min(fast::max(dL, dR), fast::max(dU, dD));
+        bool _825 = bridge < 1.0;
+        bool _832;
+        if (_825)
+        {
+            _832 = (rawDepth - bridge) > 0.0005000000237487256526947021484375;
+        }
+        else
+        {
+            _832 = _825;
+        }
+        if (_832)
+        {
+            closed = bridge;
+        }
+    }
+    if (closed >= 1.0)
+    {
+        outValid = 0.0;
+        return 0.0;
+    }
+    outValid = 1.0;
+    return (0.62000000476837158203125 - closed) / 0.0030000000260770320892333984375;
 }
 
 fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<float> depthMap [[texture(0)]], texture2d<float> liftMap [[texture(1)]], texture2d<float> simMaskMap [[texture(2)]], sampler depthMapSmplr [[sampler(0)]], sampler liftMapSmplr [[sampler(1)]], sampler simMaskMapSmplr [[sampler(2)]], float4 gl_FragCoord [[position]])
 {
     main0_out out = {};
-    float _662;
+    float _858;
     if (ambient.extent.w > 0.5)
     {
-        _662 = ambient.extent.w;
+        _858 = ambient.extent.w;
     }
     else
     {
-        _662 = 1.0;
+        _858 = 1.0;
     }
-    float ambScale = _662;
+    float ambScale = _858;
     float2 rawPx = (floor(gl_FragCoord.xy) + float2(0.5)) * ambScale;
-    bool _683 = rawPx.x >= ambient.extent.x;
-    bool _692;
-    if (!_683)
+    bool _879 = rawPx.x >= ambient.extent.x;
+    bool _888;
+    if (!_879)
     {
-        _692 = rawPx.y >= ambient.extent.y;
+        _888 = rawPx.y >= ambient.extent.y;
     }
     else
     {
-        _692 = _683;
+        _888 = _879;
     }
-    bool _700;
-    if (!_692)
+    bool _896;
+    if (!_888)
     {
-        _700 = ambient.params.y <= 0.001000000047497451305389404296875;
+        _896 = ambient.params.y <= 0.001000000047497451305389404296875;
     }
     else
     {
-        _700 = _692;
+        _896 = _888;
     }
-    bool _708;
-    if (!_700)
+    bool _904;
+    if (!_896)
     {
-        _708 = ambient.sunLot.w <= 0.0;
+        _904 = ambient.sunLot.w <= 0.0;
     }
     else
     {
-        _708 = _700;
+        _904 = _896;
     }
-    if (_708)
+    if (_904)
     {
         out.color = float4(1.0);
         return out;
@@ -343,7 +417,17 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     if (int2(liftMap.get_width(), liftMap.get_height()).x > 1)
     {
         float4 lift = liftMap.read(uint2(fullPx), 0);
-        if (lift.z > 0.5)
+        bool _969 = lift.z > 0.5;
+        bool _977;
+        if (!_969)
+        {
+            _977 = lift.w >= 0.9900000095367431640625;
+        }
+        else
+        {
+            _977 = _969;
+        }
+        if (_977)
         {
             out.color = float4(1.0);
             return out;
@@ -354,17 +438,17 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
         }
     }
     float2 pixel = float2(fullPx) + float2(0.5);
-    bool _797 = int2(simMaskMap.get_width(), simMaskMap.get_height()).x > 1;
-    bool _809;
-    if (_797)
+    bool _1001 = int2(simMaskMap.get_width(), simMaskMap.get_height()).x > 1;
+    bool _1013;
+    if (_1001)
     {
-        _809 = simMaskMap.sample(simMaskMapSmplr, (pixel / ambient.extent.xy)).x > 0.449999988079071044921875;
+        _1013 = simMaskMap.sample(simMaskMapSmplr, (pixel / ambient.extent.xy)).x > 0.449999988079071044921875;
     }
     else
     {
-        _809 = _797;
+        _1013 = _1001;
     }
-    if (_809)
+    if (_1013)
     {
         out.color = float4(1.0);
         return out;
@@ -375,20 +459,20 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     float param_5 = scale;
     int2 param_6 = limitPx;
     float param_7;
-    float _829 = sampleSmoothSpriteKey(param_4, param_5, param_6, param_7, depthMap, depthMapSmplr);
+    float _1033 = sampleSmoothSpriteKey(param_4, param_5, param_6, param_7, depthMap, depthMapSmplr);
     float vC = param_7;
-    float kC = _829;
-    bool _832 = vC < 0.5;
-    bool _840;
-    if (!_832)
+    float kC = _1033;
+    bool _1036 = vC < 0.5;
+    bool _1044;
+    if (!_1036)
     {
-        _840 = (baseKey - kC) > 0.25;
+        _1044 = (baseKey - kC) > 0.25;
     }
     else
     {
-        _840 = _832;
+        _1044 = _1036;
     }
-    if (_840)
+    if (_1044)
     {
         kC = baseKey;
     }
@@ -397,30 +481,30 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     float param_9 = scale;
     int2 param_10 = limitPx;
     float param_11;
-    float _860 = sampleSmoothSpriteKey(param_8, param_9, param_10, param_11, depthMap, depthMapSmplr);
+    float _1064 = sampleSmoothSpriteKey(param_8, param_9, param_10, param_11, depthMap, depthMapSmplr);
     float vE = param_11;
-    float kE = _860;
+    float kE = _1064;
     float2 param_12 = pixel - float2(mStep, 0.0);
     float param_13 = scale;
     int2 param_14 = limitPx;
     float param_15;
-    float _874 = sampleSmoothSpriteKey(param_12, param_13, param_14, param_15, depthMap, depthMapSmplr);
+    float _1078 = sampleSmoothSpriteKey(param_12, param_13, param_14, param_15, depthMap, depthMapSmplr);
     float vW = param_15;
-    float kW = _874;
+    float kW = _1078;
     float2 param_16 = pixel + float2(0.0, mStep);
     float param_17 = scale;
     int2 param_18 = limitPx;
     float param_19;
-    float _888 = sampleSmoothSpriteKey(param_16, param_17, param_18, param_19, depthMap, depthMapSmplr);
+    float _1092 = sampleSmoothSpriteKey(param_16, param_17, param_18, param_19, depthMap, depthMapSmplr);
     float vS = param_19;
-    float kS = _888;
+    float kS = _1092;
     float2 param_20 = pixel - float2(0.0, mStep);
     float param_21 = scale;
     int2 param_22 = limitPx;
     float param_23;
-    float _902 = sampleSmoothSpriteKey(param_20, param_21, param_22, param_23, depthMap, depthMapSmplr);
+    float _1106 = sampleSmoothSpriteKey(param_20, param_21, param_22, param_23, depthMap, depthMapSmplr);
     float vN = param_23;
-    float kN = _902;
+    float kN = _1106;
     if ((((vE > 0.5) && (vW > 0.5)) && (vS > 0.5)) && (vN > 0.5))
     {
         float nMin = fast::min(fast::min(kE, kW), fast::min(kS, kN));
@@ -432,62 +516,62 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     }
     float kSum = kC * 1.7999999523162841796875;
     float kWgt = 1.7999999523162841796875;
-    bool _950 = vE > 0.5;
-    bool _959;
-    if (_950)
+    bool _1154 = vE > 0.5;
+    bool _1163;
+    if (_1154)
     {
-        _959 = abs(kE - kC) < 0.2599999904632568359375;
+        _1163 = abs(kE - kC) < 0.2599999904632568359375;
     }
     else
     {
-        _959 = _950;
+        _1163 = _1154;
     }
-    if (_959)
+    if (_1163)
     {
         kSum += kE;
         kWgt += 1.0;
     }
-    bool _968 = vW > 0.5;
-    bool _976;
-    if (_968)
+    bool _1172 = vW > 0.5;
+    bool _1180;
+    if (_1172)
     {
-        _976 = abs(kW - kC) < 0.2599999904632568359375;
+        _1180 = abs(kW - kC) < 0.2599999904632568359375;
     }
     else
     {
-        _976 = _968;
+        _1180 = _1172;
     }
-    if (_976)
+    if (_1180)
     {
         kSum += kW;
         kWgt += 1.0;
     }
-    bool _985 = vS > 0.5;
-    bool _993;
-    if (_985)
+    bool _1189 = vS > 0.5;
+    bool _1197;
+    if (_1189)
     {
-        _993 = abs(kS - kC) < 0.2599999904632568359375;
+        _1197 = abs(kS - kC) < 0.2599999904632568359375;
     }
     else
     {
-        _993 = _985;
+        _1197 = _1189;
     }
-    if (_993)
+    if (_1197)
     {
         kSum += kS;
         kWgt += 1.0;
     }
-    bool _1002 = vN > 0.5;
-    bool _1010;
-    if (_1002)
+    bool _1206 = vN > 0.5;
+    bool _1214;
+    if (_1206)
     {
-        _1010 = abs(kN - kC) < 0.2599999904632568359375;
+        _1214 = abs(kN - kC) < 0.2599999904632568359375;
     }
     else
     {
-        _1010 = _1002;
+        _1214 = _1206;
     }
-    if (_1010)
+    if (_1214)
     {
         kSum += kN;
         kWgt += 1.0;
@@ -506,30 +590,30 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     float param_29 = scale;
     int2 param_30 = limitPx;
     float param_31;
-    float _1069 = sampleSmoothSpriteKey(param_28, param_29, param_30, param_31, depthMap, depthMapSmplr);
+    float _1273 = sampleSmoothSpriteKey(param_28, param_29, param_30, param_31, depthMap, depthMapSmplr);
     float vhE = param_31;
-    float khE = _1069;
+    float khE = _1273;
     float2 param_32 = pixel - float2(hSpanPx, 0.0);
     float param_33 = scale;
     int2 param_34 = limitPx;
     float param_35;
-    float _1083 = sampleSmoothSpriteKey(param_32, param_33, param_34, param_35, depthMap, depthMapSmplr);
+    float _1287 = sampleSmoothSpriteKey(param_32, param_33, param_34, param_35, depthMap, depthMapSmplr);
     float vhW = param_35;
-    float khW = _1083;
+    float khW = _1287;
     float2 param_36 = pixel + float2(0.0, hSpanPx);
     float param_37 = scale;
     int2 param_38 = limitPx;
     float param_39;
-    float _1097 = sampleSmoothSpriteKey(param_36, param_37, param_38, param_39, depthMap, depthMapSmplr);
+    float _1301 = sampleSmoothSpriteKey(param_36, param_37, param_38, param_39, depthMap, depthMapSmplr);
     float vhS = param_39;
-    float khS = _1097;
+    float khS = _1301;
     float2 param_40 = pixel - float2(0.0, hSpanPx);
     float param_41 = scale;
     int2 param_42 = limitPx;
     float param_43;
-    float _1111 = sampleSmoothSpriteKey(param_40, param_41, param_42, param_43, depthMap, depthMapSmplr);
+    float _1315 = sampleSmoothSpriteKey(param_40, param_41, param_42, param_43, depthMap, depthMapSmplr);
     float vhN = param_43;
-    float khN = _1111;
+    float khN = _1315;
     float2 param_44 = scene0 + float2(hSpanScene, 0.0);
     float param_45 = khE;
     bool param_46 = false;
@@ -560,49 +644,73 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     float patchSupport = fast::max(isHorizShelf, fast::max(contE, contW) * fast::max(contS, contN));
     float pairBias = mix(3.150000095367431640625, 2.349999904632568359375, patchSupport);
     float dirAccum = 0.0;
+    float kp;
+    float vp;
     float param_63;
+    float kn;
+    float vn;
     float param_67;
+    float param_71;
+    float param_75;
     for (int d = 0; d < 8; d++)
     {
-        float2 dir = _1303[d];
+        float2 dir = _1507[d];
         float radAccum = 0.0;
         for (int s = 0; s < 4; s++)
         {
-            float stepPx = fast::max(_1326[s] * scale, float(s + 1) * 1.25);
+            float stepPx = fast::max(_1530[s] * scale, float(s + 1) * 1.25);
             float2 offPx = dir * stepPx;
             float rScene = stepPx * invScale;
-            float2 param_60 = pixel + offPx;
-            float param_61 = scale;
-            int2 param_62 = limitPx;
-            float _1358 = sampleSmoothSpriteKey(param_60, param_61, param_62, param_63, depthMap, depthMapSmplr);
-            float vp = param_63;
-            float kp = _1358;
-            float2 param_64 = pixel - offPx;
-            float param_65 = scale;
-            int2 param_66 = limitPx;
-            float _1371 = sampleSmoothSpriteKey(param_64, param_65, param_66, param_67, depthMap, depthMapSmplr);
-            float vn = param_67;
-            float kn = _1371;
+            if (s == 0)
+            {
+                float2 param_60 = pixel + offPx;
+                float param_61 = scale;
+                int2 param_62 = limitPx;
+                float _1566 = sampleSmoothSpriteKey(param_60, param_61, param_62, param_63, depthMap, depthMapSmplr);
+                vp = param_63;
+                kp = _1566;
+                float2 param_64 = pixel - offPx;
+                float param_65 = scale;
+                int2 param_66 = limitPx;
+                float _1579 = sampleSmoothSpriteKey(param_64, param_65, param_66, param_67, depthMap, depthMapSmplr);
+                vn = param_67;
+                kn = _1579;
+            }
+            else
+            {
+                float2 param_68 = pixel + offPx;
+                float param_69 = scale;
+                int2 param_70 = limitPx;
+                float _1591 = sampleOuterSpriteKey(param_68, param_69, param_70, param_71, depthMap, depthMapSmplr);
+                vp = param_71;
+                kp = _1591;
+                float2 param_72 = pixel - offPx;
+                float param_73 = scale;
+                int2 param_74 = limitPx;
+                float _1602 = sampleOuterSpriteKey(param_72, param_73, param_74, param_75, depthMap, depthMapSmplr);
+                vn = param_75;
+                kn = _1602;
+            }
             float3 lotP = lot0;
             float3 lotN = lot0;
             float wp = 0.0;
             float wn = 0.0;
             if (vp > 0.00999999977648258209228515625)
             {
-                float2 param_68 = scene0 + (dir * rScene);
-                float param_69 = kp;
-                bool param_70 = false;
-                float2 param_71 = ambient.frame.xy;
-                lotP = lotPoint(param_68, param_69, param_70, param_71);
+                float2 param_76 = scene0 + (dir * rScene);
+                float param_77 = kp;
+                bool param_78 = false;
+                float2 param_79 = ambient.frame.xy;
+                lotP = lotPoint(param_76, param_77, param_78, param_79);
                 wp = vp * (1.0 - smoothstep(0.1500000059604644775390625, 0.3499999940395355224609375, length(lotP - lot0) - (0.0460000000894069671630859375 * rScene)));
             }
             if (vn > 0.00999999977648258209228515625)
             {
-                float2 param_72 = scene0 - (dir * rScene);
-                float param_73 = kn;
-                bool param_74 = false;
-                float2 param_75 = ambient.frame.xy;
-                lotN = lotPoint(param_72, param_73, param_74, param_75);
+                float2 param_80 = scene0 - (dir * rScene);
+                float param_81 = kn;
+                bool param_82 = false;
+                float2 param_83 = ambient.frame.xy;
+                lotN = lotPoint(param_80, param_81, param_82, param_83);
                 wn = vn * (1.0 - smoothstep(0.1500000059604644775390625, 0.3499999940395355224609375, length(lotN - lot0) - (0.0460000000894069671630859375 * rScene)));
             }
             float wPair = wp * wn;
@@ -633,7 +741,7 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
                 }
                 shelfObs = pBest * isHorizShelf;
             }
-            radAccum += (fast::max(pairObs, shelfObs) * _1574[s]);
+            radAccum += (fast::max(pairObs, shelfObs) * _1805[s]);
         }
         float sliceNorm = radAccum / 1.480000019073486328125;
         dirAccum += fast::clamp(sliceNorm / (1.0 + (0.300000011920928955078125 * sliceNorm)), 0.0, 1.0);

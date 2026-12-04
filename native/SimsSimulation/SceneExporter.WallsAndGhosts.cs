@@ -210,12 +210,31 @@ internal static partial class SceneExporter
         return result;
     }
 
+    private static byte[] ReadGeneratedOrStoredTextureBytes(
+        Dictionary<string, byte[]> files,
+        string? directory,
+        string fileName)
+    {
+        if (files.TryGetValue(fileName, out var bytes))
+            return bytes;
+        if (!string.IsNullOrEmpty(directory))
+        {
+            var fullPath = Path.Combine(directory, fileName);
+            if (InMemorySessionAssets.TryReadBytes(fullPath, out var memBytes))
+                return memBytes;
+            if (File.Exists(fullPath))
+                return File.ReadAllBytes(fullPath);
+        }
+        throw new KeyNotFoundException($"Missing wall texture bytes for '{fileName}'.");
+    }
+
     private static int SplitVerticalWallTexture(
         int leftTexture,
         int rightTexture,
         List<Texture> textures,
         Dictionary<string, byte[]> files,
-        Dictionary<(int Left, int Right), int> splitTextures)
+        Dictionary<(int Left, int Right), int> splitTextures,
+        string? directory = null)
     {
         if (leftTexture < 0) return rightTexture;
         if (rightTexture < 0 || leftTexture == rightTexture) return leftTexture;
@@ -228,8 +247,8 @@ internal static partial class SceneExporter
         var width = left.Width;
         var height = left.Height;
         var half = width / 2;
-        var leftBytes = files[left.File];
-        var rightBytes = files[right.File];
+        var leftBytes = ReadGeneratedOrStoredTextureBytes(files, directory, left.File);
+        var rightBytes = ReadGeneratedOrStoredTextureBytes(files, directory, right.File);
         var combined = new byte[width * height * 4];
         var leftRowBytes = half * 4;
         var rightRowBytes = (width - half) * 4;
@@ -529,7 +548,7 @@ internal static partial class SceneExporter
         if (state.Revision != revision ||
             state.Kept is not Kept kept ||
             kept.CameraOrientation != cameraOrientation ||
-            kept.ViewLevel != position.Height ||
+            position.Height > kept.ViewLevel ||
             kept.Heights.Length < Size * Size)
         {
             return false;
@@ -753,7 +772,8 @@ internal static partial class SceneExporter
         if (state.Revision != revision ||
             state.Kept is not Kept kept ||
             kept.CameraOrientation != cameraOrientation ||
-            kept.ViewLevel != wallLevel ||
+            wallLevel < 1 ||
+            wallLevel > kept.ViewLevel ||
             !string.Equals(kept.WallMode, wallMode, StringComparison.Ordinal) ||
             kept.Heights.Length < Size * Size ||
             kept.ObjectStyles is null ||
@@ -794,8 +814,107 @@ internal static partial class SceneExporter
         var objectStyles = kept.ObjectStyles;
         var wallObjectKinds = kept.WallObjectKinds;
         var hasLiveObjects = kept.HasLiveObjects;
-        var levelForcedDown = wallMode == "down";
-        var levelCutaway = wallMode == "cutaway";
+        var levelForcedDown = wallMode == "down" && wallLevel == kept.ViewLevel;
+        var levelCutaway = wallMode == "cutaway" && wallLevel == kept.ViewLevel;
+        var upperLevel = wallLevel + 1;
+        var upperWalls = wallLevel < kept.ViewLevel
+            ? (upperLevel == kept.ViewLevel && kept.ViewLevelWalls is not null ? kept.ViewLevelWalls : ReadWalls(lot, upperLevel))
+            : null;
+        var upperFloors = wallLevel < kept.ViewLevel ? ReadFloors(lot, upperLevel) : null;
+        var upperForcedDown = wallMode == "down" && upperLevel == kept.ViewLevel;
+        var upperCutaway = wallMode == "cutaway" && upperLevel == kept.ViewLevel;
+
+        bool IsCutawayPair(int x1, int y1, int x2, int y2) =>
+            cutawayMask is not null &&
+            x1 >= 0 && y1 >= 0 && x1 < activeLotSize && y1 < activeLotSize &&
+            x2 >= 0 && y2 >= 0 && x2 < activeLotSize && y2 < activeLotSize &&
+            cutawayMask[y1 * activeLotSize + x1] && cutawayMask[y2 * activeLotSize + x2];
+
+        bool IsUpperDoorEdge(int ownerX, int ownerY, int side, ushort storedStyle) =>
+            wallObjectKinds.GetValueOrDefault((upperLevel, ownerX, ownerY, side)) == 1 ||
+            (!hasLiveObjects && storedStyle is 3 or 5 or 6 or 15 or 23);
+
+        bool UpperFloorTouchesSide(int tx, int ty, int edgeSide)
+        {
+            if (upperFloors is null || (uint)tx >= (uint)activeLotSize || (uint)ty >= (uint)activeLotSize)
+                return false;
+            var uDiag = upperWalls is not null && tx < upperWalls.Rows && ty < upperWalls.Width
+                ? upperWalls.Element(tx, ty)[0] & 0x30
+                : 0;
+            if (uDiag == 0x20)
+            {
+                var wTile = upperWalls!.Element(tx, ty);
+                var basePat = upperFloors[tx * Size + ty] == byte.MaxValue ? (ushort)0 : upperFloors[tx * Size + ty];
+                var diagA = WallStyle0(wTile);
+                var diagB = WallPattern(wTile, 4);
+                var pat1 = diagA == 0 && diagB == 0 ? basePat : diagB;
+                var pat2 = diagA == 0 && diagB == 0 ? basePat : diagA;
+                return edgeSide switch
+                {
+                    0 or 3 => HasFloorArtwork(pat2),
+                    1 or 2 => HasFloorArtwork(pat1),
+                    _ => HasFloorArtwork(pat1) || HasFloorArtwork(pat2),
+                };
+            }
+            if (uDiag == 0x10)
+            {
+                var wTile = upperWalls!.Element(tx, ty);
+                var basePat = upperFloors[tx * Size + ty] == byte.MaxValue ? (ushort)0 : upperFloors[tx * Size + ty];
+                var diagA = WallStyle0(wTile);
+                var diagB = WallPattern(wTile, 4);
+                var pat3 = diagA == 0 && diagB == 0 ? basePat : diagA;
+                var pat4 = diagA == 0 && diagB == 0 ? basePat : diagB;
+                return edgeSide switch
+                {
+                    0 or 1 => HasFloorArtwork(pat3),
+                    2 or 3 => HasFloorArtwork(pat4),
+                    _ => HasFloorArtwork(pat3) || HasFloorArtwork(pat4),
+                };
+            }
+            return HasFloorArtwork(upperFloors[tx * Size + ty]);
+        }
+
+        bool CoveredByUpperSide0(int x, int y)
+        {
+            if (wallLevel >= kept.ViewLevel) return false;
+            if (upperWalls is not null && x < upperWalls.Rows && y < upperWalls.Width)
+            {
+                var uTile = upperWalls.Element(x, y);
+                var uStyle0 = WallStyle0(uTile);
+                if ((uTile[0] & 1) != 0 && NormalizedWallStyle(uStyle0) == 1 &&
+                    !((upperForcedDown || (upperCutaway && IsCutawayPair(x, y, x - 1, y))) && IsUpperDoorEdge(x, y, 0, uStyle0)))
+                    return true;
+            }
+            return UpperFloorTouchesSide(x, y, 0) || UpperFloorTouchesSide(x - 1, y, 2);
+        }
+
+        bool CoveredByUpperSide1(int x, int y)
+        {
+            if (wallLevel >= kept.ViewLevel) return false;
+            if (upperWalls is not null && x < upperWalls.Rows && y < upperWalls.Width)
+            {
+                var uTile = upperWalls.Element(x, y);
+                var uStyle1 = WallStyle1(uTile);
+                if ((uTile[0] & 2) != 0 && NormalizedWallStyle(uStyle1) == 1 &&
+                    !((upperForcedDown || (upperCutaway && IsCutawayPair(x, y, x, y - 1))) && IsUpperDoorEdge(x, y, 1, uStyle1)))
+                    return true;
+            }
+            return UpperFloorTouchesSide(x, y, 1) || UpperFloorTouchesSide(x, y - 1, 3);
+        }
+
+        bool CoveredByUpperDiagonal(int x, int y, int diag)
+        {
+            if (wallLevel >= kept.ViewLevel) return false;
+            if (upperWalls is not null && x < upperWalls.Rows && y < upperWalls.Width)
+            {
+                var uTile = upperWalls.Element(x, y);
+                var uStyle1 = WallStyle1(uTile);
+                if ((uTile[0] & 0x30) == diag && uStyle1 is not (2 or 12 or 13 or 14) &&
+                    !((upperForcedDown || (upperCutaway && cutawayMask is not null && cutawayMask[y * activeLotSize + x])) && IsUpperDoorEdge(x, y, 1, uStyle1)))
+                    return true;
+            }
+            return UpperFloorTouchesSide(x, y, 4);
+        }
 
         var textures = new List<Texture>();
         var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -814,9 +933,9 @@ internal static partial class SceneExporter
             wallObjectKinds.GetValueOrDefault((wallLevel, ownerX, ownerY, side)) == 2 ||
             (!hasLiveObjects && storedStyle is 4 or 9 or 10 or 11 or (>= 16 and <= 22));
 
-        int WallTexture(ushort pattern, WallStyleArt styleArt, int frame, bool isDown, int zoom) =>
+        int WallTexture(ushort pattern, WallStyleArt styleArt, int frame, bool isDown, int zoom, bool sealTop = false) =>
             ResolveWallTexture(wallArtwork, gameRoot, lotWallMap, dynamicWallFiles, pattern, styleArt,
-                frame, isDown, zoom, textures, files, wallTextures, null);
+                frame, isDown, zoom, textures, files, wallTextures, null, sealTop);
 
         int ArchitectureDepth(int configuration, int colorTexture)
         {
@@ -826,9 +945,9 @@ internal static partial class SceneExporter
         }
 
         ZoomImage? Zoom(ushort pattern, WallStyleArt wallStyle, int zoom, float scale,
-            (int X, int Y, int Width, int Height)[] rectangles, int configuration, int artFace, bool isDown)
+            (int X, int Y, int Width, int Height)[] rectangles, int configuration, int artFace, bool isDown, bool sealTop = false)
         {
-            var art = WallTexture(pattern, wallStyle, artFace, isDown, zoom);
+            var art = WallTexture(pattern, wallStyle, artFace, isDown, zoom, sealTop);
             if (art < 0) return null;
             var medium = WallRectangles[artFace];
             var zoomed = rectangles[artFace];
@@ -839,13 +958,13 @@ internal static partial class SceneExporter
         foreach (var (v, u, sourceX, sourceY) in orderedTiles)
         {
             bool Cutaway(int otherX, int otherY) =>
-                levelCutaway && cutawayMask is not null && otherX >= 0 && otherY >= 0 && otherX < lotSize && otherY < lotSize &&
-                cutawayMask[sourceY * lotSize + sourceX] && cutawayMask[otherY * lotSize + otherX];
+                levelCutaway && cutawayMask is not null && otherX >= 0 && otherY >= 0 && otherX < activeLotSize && otherY < activeLotSize &&
+                cutawayMask[sourceY * activeLotSize + sourceX] && cutawayMask[otherY * activeLotSize + otherX];
 
             void AddFace(int face, int neighbourX, int neighbourY)
             {
                 var (ownerX, ownerY, side) = EdgeOwner(sourceX, sourceY, neighbourX, neighbourY);
-                if (ownerX < 0 || ownerY < 0 || ownerX >= lotSize || ownerY >= lotSize ||
+                if (ownerX < 0 || ownerY < 0 || ownerX >= activeLotSize || ownerY >= activeLotSize ||
                     ownerX >= LotWalls.Size || ownerY >= LotWalls.Size)
                     return;
                 var owner = previewWalls[ownerX, ownerY];
@@ -856,13 +975,14 @@ internal static partial class SceneExporter
                 if (style != 1 || !changedWalls.Contains((sourceX, sourceY, wallLevel, sourceDirection))) return;
                 var faceDown = levelForcedDown || Cutaway(neighbourX, neighbourY);
                 if (faceDown && IsDoorEdge(ownerX, ownerY, side, storedStyle)) return;
+                var sealTop = !faceDown && (side == 0 ? CoveredByUpperSide0(ownerX, ownerY) : CoveredByUpperSide1(ownerX, ownerY));
                 var patternSlot = neighbourX < sourceX ? 4 : neighbourX > sourceX ? 7 : neighbourY < sourceY ? 5 : 6;
                 var pattern = previewWalls.GetPattern(sourceX, sourceY, patternSlot);
                 var objectStyle = objectStyles.GetValueOrDefault((wallLevel, ownerX, ownerY, side));
                 var wallStyle = faceDown && IsWindowEdge(ownerX, ownerY, side, storedStyle)
                     ? WallStyleArt.Base(1)
                     : ResolveWallStyle(style, objectStyle);
-                var texture = WallTexture(pattern, wallStyle, face, faceDown, 1);
+                var texture = WallTexture(pattern, wallStyle, face, faceDown, 1, sealTop);
                 if (texture < 0) return;
                 var altitude = Elevation(sourceX, sourceY) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
                 var interval = camera.SpriteDepthCamera(u, v, altitude);
@@ -884,8 +1004,8 @@ internal static partial class SceneExporter
                     Wall: new WallSide(sourceX, sourceY, wallLevel, sourceDirection),
                     Level: wallLevel, Room: faceRoom,
                     ArchitectureDepth: new WallDepth(sourceX, sourceY, wallLevel, face + 4),
-                    Near: Zoom(pattern, wallStyle, 2, 2f, NearWallRectangles, face, face, faceDown),
-                    Far: Zoom(pattern, wallStyle, 0, 0.5f, FarWallRectangles, face + 8, face, faceDown)));
+                    Near: Zoom(pattern, wallStyle, 2, 2f, NearWallRectangles, face, face, faceDown, sealTop),
+                    Far: Zoom(pattern, wallStyle, 0, 0.5f, FarWallRectangles, face + 8, face, faceDown, sealTop)));
             }
 
             void AddDiagonal()
@@ -901,8 +1021,11 @@ internal static partial class SceneExporter
                     return;
                 var style = storedStyle;
                 var diagDown = levelForcedDown ||
-                    (levelCutaway && style is not (2 or 12 or 13 or 14) && cutawayMask is not null && cutawayMask[sourceY * lotSize + sourceX]);
+                    (levelCutaway && style is not (2 or 12 or 13 or 14) && cutawayMask is not null && cutawayMask[sourceY * activeLotSize + sourceX]);
                 if (diagDown && IsDoorEdge(sourceX, sourceY, 1, storedStyle)) return;
+                var sealTop = !diagDown && style is not (2 or 12 or 13 or 14) &&
+                    CoveredByUpperDiagonal(sourceX, sourceY, sourceDiag);
+                var extraDiagTop = face == 3 && sealTop ? 2 : 0;
                 var (primarySlot, facingSide) = DiagonalFacingSlotAndSide(sourceDiag, camera.Orientation);
                 var secondarySlot = primarySlot == 6 ? 7 : 6;
                 var primaryPattern = previewWalls.GetPattern(sourceX, sourceY, primarySlot);
@@ -914,9 +1037,9 @@ internal static partial class SceneExporter
                     ? WallStyleArt.Base(1)
                     : ResolveWallStyle(style, objectStyle);
                 int DiagTexture(int zoom) => face == 3 && leftPattern != pattern
-                    ? SplitVerticalWallTexture(WallTexture(leftPattern, wallStyle, face, diagDown, zoom),
-                        WallTexture(pattern, wallStyle, face, diagDown, zoom), textures, files, wallSplitTextures)
-                    : WallTexture(pattern, wallStyle, face, diagDown, zoom);
+                    ? SplitVerticalWallTexture(WallTexture(leftPattern, wallStyle, face, diagDown, zoom, sealTop),
+                        WallTexture(pattern, wallStyle, face, diagDown, zoom, sealTop), textures, files, wallSplitTextures)
+                    : WallTexture(pattern, wallStyle, face, diagDown, zoom, sealTop);
                 ZoomImage? DiagZoom(int zoom, float scale, (int X, int Y, int Width, int Height)[] rectangles, int configuration)
                 {
                     var art = DiagTexture(zoom);
@@ -924,7 +1047,7 @@ internal static partial class SceneExporter
                     var medium = WallRectangles[face];
                     var zoomed = rectangles[face];
                     return new ZoomImage(art, zoomed.X / scale - medium.X, zoomed.Y / scale - medium.Y,
-                        zoomed.Width / scale, zoomed.Height / scale, ArchitectureDepth(configuration, art));
+                        zoomed.Width / scale, zoomed.Height / scale + extraDiagTop, ArchitectureDepth(configuration, art));
                 }
                 var texture = DiagTexture(1);
                 if (texture < 0) return;
@@ -938,8 +1061,8 @@ internal static partial class SceneExporter
                 var diagRoom = wallRooms is not null && sourceX >= 0 && sourceY >= 0 && sourceX < wallRooms.Width && sourceY < wallRooms.Height
                     ? wallRooms.RoomAtPosition(sourceX * 16 + diagSubX, sourceY * 16 + diagSubY)
                     : wallRooms?.RoomAt(sourceX, sourceY);
-                sprites.Add(new SceneSprite(texture, point.X - 34 + rectangle.X, point.Y - 158 + rectangle.Y,
-                    rectangle.Width, rectangle.Height, false, 0, camera.DepthOrderCamera(u, v) - 0.5f, 1,
+                sprites.Add(new SceneSprite(texture, point.X - 34 + rectangle.X, point.Y - 158 + rectangle.Y - extraDiagTop,
+                    rectangle.Width, rectangle.Height + extraDiagTop, false, 0, camera.DepthOrderCamera(u, v) - 0.5f, 1,
                     ArchitectureDepth(face + 4, texture), interval.Near, interval.Far,
                     Wall: new WallSide(sourceX, sourceY, wallLevel, sourceDirection, Edge: sourceDiag, Side: facingSide),
                     Level: wallLevel, Room: diagRoom,
