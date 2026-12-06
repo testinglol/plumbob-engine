@@ -1514,8 +1514,8 @@ public sealed partial class LotRenderer
             colorSpriteSampler = AntiAliasedSprites && spriteMinified ? GPU.AnisoSampler : spriteSampler;
             SimsSDL.Core.SceneLighting? lighting = ActiveLighting(scene);
             float coreAlphaCutoff = scale < 0.14f ? 0.45f : 0.985f;
-            float coreModeFlag = AntiAliasedSprites ? 1f : 0f;
-            float fringeModeFlag = AntiAliasedSprites ? 2f : -1f;
+            float coreModeFlag = SpriteCoreModeFlag;
+            float fringeModeFlag = SpriteFringeModeFlag;
 
             nint curT0 = 0;
             nint curT1 = 0;
@@ -1818,7 +1818,7 @@ public sealed partial class LotRenderer
         nint spriteSampler = AntiAliasedSprites ? GPU.Sampler : artSampler;
         bool spriteMinified = artTexelScale < 0.99f;
         nint colorSpriteSampler = AntiAliasedSprites && spriteMinified ? GPU.AnisoSampler : spriteSampler;
-        float modeFlag = AntiAliasedSprites ? 1f : 0f;
+        float modeFlag = SpriteCoreModeFlag;
         bool hasScissors = !scissors.IsEmpty;
 
         _depthStampEntriesScratch.Clear();

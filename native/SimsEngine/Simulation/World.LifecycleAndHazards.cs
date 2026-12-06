@@ -708,8 +708,8 @@ public sealed partial class SimulationWorld
     {
         var size = LotGeometry.LotDimension;
         if (tileX <= 0 || tileY <= 0 || tileX >= size - 1 || tileY >= size - 1) return;
+        if (RootObjectAtTile(tileX, tileY, level) is null) return;
         var tileObjects = ObjectsAtTile(tileX, tileY, level).ToList();
-        if (tileObjects.Count == 0) return;
 
         var hasAdjacentChair = false;
         for (short dir = 0; dir < 8; dir += 2)
@@ -759,12 +759,17 @@ public sealed partial class SimulationWorld
 
     public IEnumerable<XObject> ObjectsAtTile(int tileX, int tileY, int level)
     {
-        var rootKey = TileValueAt(tileX, tileY, level);
-        if (rootKey <= 0 || rootKey > short.MaxValue || ObjectTableEntry((short)rootKey) is not { } root) yield break;
+        if (RootObjectAtTile(tileX, tileY, level) is not { } root) return [];
+        foreach (var slot in root.Slots)
+            if (ObjectTableEntry(slot) is { } child && child.Id != root.Id)
+                return EnumerateSlotSubtree(root, new HashSet<short>());
+        return [root];
+    }
 
-        var activePath = new HashSet<short>();
-        foreach (var item in EnumerateSlotSubtree(root, activePath))
-            yield return item;
+    private XObject? RootObjectAtTile(int tileX, int tileY, int level)
+    {
+        var rootKey = TileValueAt(tileX, tileY, level);
+        return rootKey <= 0 || rootKey > short.MaxValue ? null : ObjectTableEntry((short)rootKey);
     }
 
     private IEnumerable<XObject> EnumerateSlotSubtree(XObject root, HashSet<short> activePath)
@@ -1388,7 +1393,7 @@ public sealed partial class SimulationWorld
         var neighbor = new NeighborState(id, person.Definition.ToArray())
         {
             TypeRecordKey = typeKey,
-            FriendEligibilityObjectFlagsB4 = 4u,
+            FriendEligibilityObjectFlagsB4 = ObjectRegistry?.Find(unchecked((uint)typeKey)) is { Scan: not ObjectScan.People } ? 0u : 4u,
         };
         ClearRemovedNeighbor(id);
         Neighbors.Add(id, neighbor);
@@ -1986,7 +1991,9 @@ public sealed partial class SimulationWorld
         {
             if (WalkOrder[index] is not XPerson person || ReferenceEquals(person, subject)) continue;
             if (!person.TryBeginObjectReferenceNotification()) continue;
-            var prefix = index > 0 ? WalkOrder.Take(index).ToArray() : [];
+            var prefixLength = index;
+            var prefix = System.Buffers.ArrayPool<XObject>.Shared.Rent(prefixLength);
+            WalkOrder.CopyTo(0, prefix, 0, prefixLength);
             try
             {
                 if (person.SavedPersonObjectReferences.Any(reference => ReferenceEquals(reference.Target, subject)) ||
@@ -2013,8 +2020,16 @@ public sealed partial class SimulationWorld
                             break;
                         }
                     }
-                    index = moved >= 0 ? moved : prefix.Count(item => WalkOrder.Contains(item)) - 1;
+                    if (moved < 0)
+                    {
+                        var kept = 0;
+                        foreach (var item in prefix.AsSpan(0, prefixLength))
+                            if (WalkOrder.Contains(item)) kept++;
+                        moved = kept - 1;
+                    }
+                    index = moved;
                 }
+                System.Buffers.ArrayPool<XObject>.Shared.Return(prefix, clearArray: true);
             }
         }
     }

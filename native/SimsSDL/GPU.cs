@@ -372,6 +372,7 @@ public sealed class GPUContext : IDisposable
     private readonly Dictionary<PipelineKey, (nint Vertex, nint Fragment)> _pipelineShaderHandles = new();
     private readonly Dictionary<PluginPipelineKey, nint> _pluginPipelines = new();
     private readonly Dictionary<PluginPipelineKey, (nint Vertex, nint Fragment)> _pluginPipelineShaderHandles = new();
+    private readonly Dictionary<(string Fragment, int SampleCount), nint> _depthCopyPipelines = new();
     private readonly Dictionary<string, string> _hotCoreShaders = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _hotEffectShaders = new(StringComparer.Ordinal);
     private readonly HashSet<string> _activePluginShaders = new(StringComparer.Ordinal);
@@ -890,6 +891,51 @@ public sealed class GPUContext : IDisposable
         return created;
     }
 
+    public nint FullscreenDepthCopyPipeline(string fragmentBasePath, int sampleCount)
+    {
+        string resolvedFrag = ResolvePluginShaderSource(fragmentBasePath);
+        if (_depthCopyPipelines.TryGetValue((resolvedFrag, sampleCount), out nint cached))
+            return cached;
+
+        nint vertex = Shader(new ShaderSpec("fullscreen.vert", SDL_GPU_SHADERSTAGE_VERTEX));
+        if (!_shaders.TryGetValue(resolvedFrag, out nint fragment))
+        {
+            fragment = CreateShaderHandle(new ShaderSpec(Path.GetFileName(fragmentBasePath), SDL_GPU_SHADERSTAGE_FRAGMENT), resolvedFrag);
+            _shaders[resolvedFrag] = fragment;
+        }
+
+        var info = new SDL_GPUGraphicsPipelineCreateInfo
+        {
+            vertex_shader = vertex,
+            fragment_shader = fragment,
+            primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+            rasterizer_state = new SDL_GPURasterizerState
+            {
+                fill_mode = SDL_GPU_FILLMODE_FILL,
+                cull_mode = SDL_GPU_CULLMODE_NONE,
+            },
+            multisample_state = new SDL_GPUMultisampleState { sample_count = sampleCount },
+            depth_stencil_state = new SDL_GPUDepthStencilState
+            {
+                enable_depth_test = 1,
+                enable_depth_write = 1,
+                compare_op = SDL_GPU_COMPAREOP_ALWAYS,
+            },
+            target_info = new SDL_GPUGraphicsPipelineTargetInfo
+            {
+                num_color_targets = 0,
+                depth_stencil_format = DepthFormat,
+                has_depth_stencil_target = 1,
+            },
+        };
+
+        nint created = SDL_CreateGPUGraphicsPipeline(Device, in info);
+        if (created == nint.Zero)
+            throw new SDLError("SDL_CreateGPUGraphicsPipeline depth copy");
+        _depthCopyPipelines[(resolvedFrag, sampleCount)] = created;
+        return created;
+    }
+
     public nint Pipeline(Program program, DepthMode depth, int sampleCount = SDL_GPU_SAMPLECOUNT_1, string? fragmentOverrideBasePath = null)
     {
         string resolvedOverride = !string.IsNullOrEmpty(fragmentOverrideBasePath) && SupportsShaderAsset(fragmentOverrideBasePath)
@@ -1050,6 +1096,8 @@ public sealed class GPUContext : IDisposable
             oldPipelines.Add(p);
         _pluginPipelines.Clear();
         _pluginPipelineShaderHandles.Clear();
+        oldPipelines.AddRange(_depthCopyPipelines.Values);
+        _depthCopyPipelines.Clear();
 
         foreach (var (key, staged) in stagedPipelines)
         {
@@ -1814,6 +1862,8 @@ public sealed class GPUContext : IDisposable
                 SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
             foreach (nint pipeline in _pluginPipelines.Values)
                 SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            foreach (nint pipeline in _depthCopyPipelines.Values)
+                SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
             foreach (nint shader in _shaders.Values)
                 SDL_ReleaseGPUShader(dev, shader);
             if (Sampler != nint.Zero)
@@ -1845,6 +1895,7 @@ public sealed class GPUContext : IDisposable
         _pipelineShaderHandles.Clear();
         _pluginPipelines.Clear();
         _pluginPipelineShaderHandles.Clear();
+        _depthCopyPipelines.Clear();
         _activePluginShaders.Clear();
         _shaders.Clear();
         _hotCoreShaders.Clear();

@@ -1,8 +1,8 @@
 {
   "downloads/local.lighting/shaders/ambient.frag.msl": "dc167dee0490a32dc4be72465642f22378b5bde2fa1995f9abde38bee1b9b42e",
   "downloads/local.lighting/shaders/ambient.frag.spv": "1cb457b9174357147466b82d716c71bf2002de130dbd8e710befdeef61c8d27b",
-  "downloads/local.lighting/shaders/ambientblur.frag.msl": "d7f7431cba4369efa74a4e6efc5d82d261a7348e190708e2d3e1b0eb9d548f93",
-  "downloads/local.lighting/shaders/ambientblur.frag.spv": "0230b1658997bca208f48dbcb7b6df5fe7dcd6d1bdad9fa6f04b0ece73b8d66c",
+  "downloads/local.lighting/shaders/ambientblur.frag.msl": "739eb0ee3f69656a49d6cb5869df477e5d42c007c54e37438bae5e009f1023a5",
+  "downloads/local.lighting/shaders/ambientblur.frag.spv": "6b947a45ea5041eb4ef71a1158977631f9716a80ad954702c036ec2e91187850",
   "downloads/local.lighting/shaders/ambientdebug.frag.msl": "fe6035f77855e67c31461582230261e85d375f601d0d0c97b03a8f972e3f28a2",
   "downloads/local.lighting/shaders/ambientdebug.frag.spv": "3704e11856e0815522f89cb385d9a47af5f7e30c018d9bba1676ef69d85f1b5a",
   "downloads/local.lighting/shaders/aodebugaa.frag.msl": "57d024ddd315b06e0e83b39242aa176bda6a6ac4bf9cc1562027ec915d222b10",

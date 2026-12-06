@@ -1583,7 +1583,7 @@ internal sealed partial class SimulationServer
             {
                 dialogResumeSpeed = speed;
                 SetSimulationSpeed(0, blockingDialog: true);
-                Export();
+                RefreshDynamicOrExport();
             }
             return true;
         }

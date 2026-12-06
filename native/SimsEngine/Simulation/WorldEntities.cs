@@ -1160,7 +1160,7 @@ public sealed class XPerson(short id, short[] definition, int attributes = 0) : 
         var mask = TypeRecord?.FootprintMask
             ?? unchecked((ushort)Definition[(int)ObjdField.FootprintMask]);
         static int Extent(ushort value, int index) => (value >> (index * 4)) & 0xf;
-        var extents = Enumerable.Range(0, 4).Select(index => Extent(mask, index)).ToArray();
+        Span<int> extents = [Extent(mask, 0), Extent(mask, 1), Extent(mask, 2), Extent(mask, 3)];
         var extension = this[global::SimsEngine.Simulation.PersonData.FootprintExtension];
         if (extension != 0 && (this[ObjectData.Direction] & 1) == 0)
             for (var index = 0; index < extents.Length; index++)

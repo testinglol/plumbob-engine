@@ -405,11 +405,11 @@ public class HitVmAndAudioParityTests
             Assert.True(audio.Play("bkground_live"));
             Assert.Contains(events, e => e.GetType().GetProperty("command")?.GetValue(e)?.ToString() == "resume");
 
-            // simssound.HIT defines tv_action_cheap pitch=2400 (0.5x).
+            // simssound.HIT gives tv_action_cheap pitch 2400, which plays its 11025 Hz station clips at their recorded speed.
             events.Clear();
             Assert.True(audio.PlayForSimulationObject("tv_action_cheap", ownerID: 99, pan: true, zoom: true));
             var tvPlay = events.Last(e => e.GetType().GetProperty("command")?.GetValue(e)?.ToString() == "play");
-            Assert.Equal(0.5f, (float)tvPlay.GetType().GetProperty("pitchScale")?.GetValue(tvPlay)!, 3);
+            Assert.Equal(1f, (float)tvPlay.GetType().GetProperty("pitchScale")?.GetValue(tvPlay)!, 3);
             var tvVoice = (long)tvPlay.GetType().GetProperty("voice")?.GetValue(tvPlay)!;
 
             events.Clear();

@@ -72,6 +72,12 @@ public sealed class OriginalOptionsPanelOverlay
         [JsonPropertyName("sharpText")]
         public bool SharpText { get; set; } = true;
 
+        [JsonPropertyName("smoothEdges")]
+        public bool SmoothEdges { get; set; } = true;
+
+        [JsonPropertyName("fsrUpscaling")]
+        public bool FsrUpscaling { get; set; } = false;
+
         [JsonPropertyName("fullscreen")]
         public bool Fullscreen { get; set; } = false;
 
@@ -121,7 +127,9 @@ public sealed class OriginalOptionsPanelOverlay
         Lighting,
         InterfaceEffects,
         SharpText,
-        Fullscreen
+        Fullscreen,
+        SmoothEdges,
+        FsrUpscaling
     }
 
     private abstract record PopupTopic
@@ -161,7 +169,7 @@ public sealed class OriginalOptionsPanelOverlay
 
     public static readonly CGPoint SubpanelOrigin = new(220, 50);
 
-    private const int BuiltinGraphicsSubpageCount = 2;
+    private const int BuiltinGraphicsSubpageCount = 3;
     private const int BuiltinPlaySubpageCount = 1;
 
     private static readonly Button[] AllButtons = Enum.GetValues<Button>();
@@ -285,6 +293,7 @@ public sealed class OriginalOptionsPanelOverlay
         {
             0 => "Scene Graphics",
             1 => "Display & Interface",
+            2 => "Sprite Quality",
             _ when ActivePluginSubpage is { } gp => gp.Title,
             _ => "Scene Graphics",
         },
@@ -569,6 +578,20 @@ public sealed class OriginalOptionsPanelOverlay
                 _playAbout[option] = sharpTextBody;
                 _slidePopups[topic] = MakePopupText(topic, sharpTextTitle, sharpTextBody, option.PopupAsset());
             }
+            else if (option == PlayOption.SmoothEdges)
+            {
+                const string smoothEdgesTitle = "About Smooth Edges";
+                const string smoothEdgesBody = "Redraws the outlines of objects as clean, smooth lines when you zoom in, instead of stair-stepped pixels. Needs Anti-alias.";
+                _playAbout[option] = smoothEdgesBody;
+                _slidePopups[topic] = MakePopupText(topic, smoothEdgesTitle, smoothEdgesBody, option.PopupAsset());
+            }
+            else if (option == PlayOption.FsrUpscaling)
+            {
+                const string fsrTitle = "About FSR Upscaling";
+                const string fsrBody = "When you zoom in, draws the lot at the original art size and upscales it with AMD FidelityFX Super Resolution 1.0, for clean lines on floors, walls and objects instead of pixel stair-steps. Needs Anti-alias.";
+                _playAbout[option] = fsrBody;
+                _slidePopups[topic] = MakePopupText(topic, fsrTitle, fsrBody, option.PopupAsset());
+            }
             else if (option == PlayOption.Fullscreen)
             {
                 const string fullscreenTitle = "About Fullscreen";
@@ -810,6 +833,10 @@ public sealed class OriginalOptionsPanelOverlay
     {
         if (!option.IsImplemented()) return false;
         if (_lotSaveDisabled && option is PlayOption.LivePIP or PlayOption.AutoSnapshot or PlayOption.QuickTips)
+        {
+            return false;
+        }
+        if (option is PlayOption.SmoothEdges or PlayOption.FsrUpscaling && !_playOptions.AntiAlias)
         {
             return false;
         }
@@ -2195,6 +2222,8 @@ public static class OriginalOptionsPanelOverlayExtensions
         OriginalOptionsPanelOverlay.PlayOption.Fullscreen => 1,
         OriginalOptionsPanelOverlay.PlayOption.SharpText => 1,
         OriginalOptionsPanelOverlay.PlayOption.InterfaceEffects => 1,
+        OriginalOptionsPanelOverlay.PlayOption.SmoothEdges => 2,
+        OriginalOptionsPanelOverlay.PlayOption.FsrUpscaling => 2,
         _ => 0,
     };
 
@@ -2206,6 +2235,8 @@ public static class OriginalOptionsPanelOverlayExtensions
         OriginalOptionsPanelOverlay.PlayOption.Fullscreen => 0,
         OriginalOptionsPanelOverlay.PlayOption.SharpText => 1,
         OriginalOptionsPanelOverlay.PlayOption.InterfaceEffects => 2,
+        OriginalOptionsPanelOverlay.PlayOption.SmoothEdges => 0,
+        OriginalOptionsPanelOverlay.PlayOption.FsrUpscaling => 1,
         _ => (int)option % 4,
     };
 
@@ -2228,6 +2259,8 @@ public static class OriginalOptionsPanelOverlayExtensions
         11 => 23,
         12 => -1,
         13 => -1,
+        14 => -1,
+        15 => -1,
         _ => throw new ArgumentOutOfRangeException(nameof(option), option, null)
     };
 
@@ -2247,6 +2280,8 @@ public static class OriginalOptionsPanelOverlayExtensions
         11 => "Interface Effects",
         12 => "Sharp Text",
         13 => "Fullscreen",
+        14 => "Smooth Edges",
+        15 => "FSR Upscaling",
         _ => throw new ArgumentOutOfRangeException(nameof(option), option, null)
     };
 
@@ -2266,6 +2301,8 @@ public static class OriginalOptionsPanelOverlayExtensions
         OriginalOptionsPanelOverlay.PlayOption.InterfaceEffects => "UIGraphics/CPanel/PopupOptTransUI.bmp",
         OriginalOptionsPanelOverlay.PlayOption.SharpText => "UIGraphics/CPanel/PopupOptAntiAlias.bmp",
         OriginalOptionsPanelOverlay.PlayOption.Fullscreen => "UIGraphics/CPanel/PopupOptTransUI.bmp",
+        OriginalOptionsPanelOverlay.PlayOption.SmoothEdges => "UIGraphics/CPanel/PopupOptAntiAlias.bmp",
+        OriginalOptionsPanelOverlay.PlayOption.FsrUpscaling => "UIGraphics/CPanel/PopupOptAntiAlias.bmp",
         _ => throw new ArgumentOutOfRangeException(nameof(option), option, null)
     };
 
@@ -2289,6 +2326,8 @@ public static class OriginalOptionsPanelOverlayExtensions
         OriginalOptionsPanelOverlay.PlayOption.LivePIP => options.LivePIP,
         OriginalOptionsPanelOverlay.PlayOption.SharpText => options.SharpText,
         OriginalOptionsPanelOverlay.PlayOption.Fullscreen => options.Fullscreen,
+        OriginalOptionsPanelOverlay.PlayOption.SmoothEdges => options.SmoothEdges,
+        OriginalOptionsPanelOverlay.PlayOption.FsrUpscaling => options.FsrUpscaling,
         _ => throw new ArgumentOutOfRangeException(nameof(option), option, null)
     };
 
@@ -2340,6 +2379,12 @@ public static class OriginalOptionsPanelOverlayExtensions
                 break;
             case OriginalOptionsPanelOverlay.PlayOption.Fullscreen:
                 copy.Fullscreen = !copy.Fullscreen;
+                break;
+            case OriginalOptionsPanelOverlay.PlayOption.SmoothEdges:
+                copy.SmoothEdges = !copy.SmoothEdges;
+                break;
+            case OriginalOptionsPanelOverlay.PlayOption.FsrUpscaling:
+                copy.FsrUpscaling = !copy.FsrUpscaling;
                 break;
         }
         return copy;

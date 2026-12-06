@@ -716,8 +716,6 @@ public sealed partial class SimulationWorld
     public List<ObjectCreationDiagnostic> ObjectCreationTrace { get; } = [];
     public List<ObjectRemovalDiagnostic> ObjectRemovalTrace { get; } = [];
     public List<XObject> WalkOrder { get; } = [];
-    public IReadOnlyList<XObject> ObjectsOfType(int guidKey) =>
-        WalkOrder.Where(item => item.TypeRecord?.Key == guidKey).ToArray();
     public List<XObject> InteractionLookupOrder { get; } = [];
     public bool InteractionRefreshManagerEnabled { get; set; } = true;
     public int InteractionRefreshTypeKey { get; set; }

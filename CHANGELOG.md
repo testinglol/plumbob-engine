@@ -2,6 +2,23 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
+## [0.9.5] - 2026-12-06
+
+- Added **Smooth Edges** and **FSR Upscaling** to **Options → Graphics**. When you zoom in, objects, walls, and floors get clean, smooth outlines instead of stair-stepped pixels. Both need Anti-alias turned on.
+- Fences have softer edges, and the soft shading from **Enhanced Graphics** follows the edges of Sims and objects more closely.
+- TV shows on cheap and expensive TVs now play their sound at the right pitch.
+- Custom content: a loose object file now replaces the matching object from the game's archives, even when the names differ or an expansion pack has its own copy. Custom careers from a loose `work.iff` are loaded too.
+- Costumes and outfits that include their own head no longer show a second head.
+- Visitors created by objects no longer count as family friends.
+- Every neighbor now shows up correctly in pie menus that list neighbors.
+- Large objects that cover several tiles no longer block themselves when you place them.
+- One broken object no longer stops a saved lot from loading.
+- Pie menus open faster.
+
+## [0.9.4] - 2026-12-04
+
+- Refined **Enhanced Graphics** soft shading and sun shadows.
+
 ## [0.9.3] - 2026-12-04
 
 - Fixed clicking Sim portraits in the Live Mode HUD (`LiveController.PointerAndScriptView`) dispatching `selectSim` to the simulation alongside updating active client selection and camera centering, and hardened neighborhood and saved-lot IFF loading (`Neighbors`, `NeighborhoodExport`, `SavedLotObjectLoader`, `SavedLotSerialization`, `World.LifecycleAndHazards`) against duplicate `FAMs` chunks, duplicate `NBRS` slot entries, and duplicate `OBJM` object IDs.

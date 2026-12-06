@@ -198,7 +198,9 @@ public sealed class InteractionLifecycle
     }
 
     public bool InterruptRequested(XPerson actor, int actionSequence) =>
-        actor.ActiveActionCancelRequested || _exitRequests.Contains((actor.Id, actionSequence));
+        actor.ActiveActionCancelRequested || ExitRequested(actor, actionSequence);
+
+    public bool ExitRequested(XPerson actor, int actionSequence) => _exitRequests.Contains((actor.Id, actionSequence));
 
     public bool TryRequestGracefulExit(XPerson actor, int actionSequence)
     {

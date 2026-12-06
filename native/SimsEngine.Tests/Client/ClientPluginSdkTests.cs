@@ -89,7 +89,7 @@ public sealed class ClientPluginSdkTests
             var panel = new OriginalOptionsPanelOverlay(fullContent, new UIDevice(), strings, font);
             var canvas = new CGSize(800, 600);
 
-            Assert.Equal(3, panel.TotalSubpages(OriginalOptionsPanelOverlay.Page.Graphics));
+            Assert.Equal(4, panel.TotalSubpages(OriginalOptionsPanelOverlay.Page.Graphics));
             Assert.Equal(3, panel.TotalSubpages(OriginalOptionsPanelOverlay.Page.Play));
 
             static bool Intersects(CGRect a, CGRect b) =>

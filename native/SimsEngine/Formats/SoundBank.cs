@@ -12,7 +12,8 @@ public sealed record SoundResolution(
     bool IsPlaylist = false,
     float PitchScale = 1.0f,
     float VolumeScale = 1.0f,
-    int? TrackId = null
+    int? TrackId = null,
+    float SourceRateScale = 1.0f
 );
 
 public sealed class SoundBank : IDisposable
@@ -1332,9 +1333,16 @@ public sealed class SoundBank : IDisposable
 
             if (data == null || data.Length == 0) return null;
             var raw = DecodeRawAudio($"{patch.Symbol}_{patchId}", data, group, isLoop, isPositionalObjectTrack);
+            var sourceRate = SourceSampleRate(data);
             return raw == null
                 ? null
-                : raw with { PitchScale = pitchScale, VolumeScale = volumeScale, TrackId = trackId };
+                : raw with
+                {
+                    PitchScale = pitchScale,
+                    VolumeScale = volumeScale,
+                    TrackId = trackId,
+                    SourceRateScale = sourceRate > 0 ? (float)HitPlaybackSampleRate / sourceRate : 1.0f,
+                };
         }
     }
 
@@ -1886,6 +1894,16 @@ public sealed class SoundBank : IDisposable
         }
 
         return null;
+    }
+
+    private const int HitPlaybackSampleRate = 22050;
+
+    private static int SourceSampleRate(ReadOnlySpan<byte> data)
+    {
+        if (XaAudio.IsXa(data)) return BinaryPrimitives.ReadInt32LittleEndian(data.Slice(12, 4));
+        if (UtkAudio.IsUtk(data) && data.Length >= 20) return BinaryPrimitives.ReadInt32LittleEndian(data.Slice(16, 4));
+        if (data.Length >= 44 && data[..4].SequenceEqual("RIFF"u8)) return BinaryPrimitives.ReadInt32LittleEndian(data.Slice(24, 4));
+        return 0;
     }
 
     private static float ReadWavDuration(string wavPath)

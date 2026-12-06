@@ -342,6 +342,14 @@ public sealed partial class LotRenderer : IDisposable
 
     public bool LightingEnabled { get; set; } = true;
     public bool AntiAliasedSprites { get; set; } = true;
+    public bool SmoothSpriteEdges { get; set; } = true;
+
+    // Keep in sync with spriteQualityBits() in sprite.frag and spriteDepth.frag.
+    private const float SmoothEdgesModeBit = 0.25f;
+
+    private float SpriteCoreModeFlag => AntiAliasedSprites ? 1f + SpriteQualityBits : 0f;
+    private float SpriteFringeModeFlag => AntiAliasedSprites ? 2f + SpriteQualityBits : -1f;
+    private float SpriteQualityBits => SmoothSpriteEdges ? SmoothEdgesModeBit : 0f;
 
     public List<UIDraw> Overlay { get; set; } = [];
 
@@ -650,6 +658,11 @@ public sealed partial class LotRenderer : IDisposable
         Collect(all, _simMaskTexture);
         Collect(all, _emptySimMaskTexture);
         Collect(all, _surfaceSourceTexture);
+        Collect(all, _frameUpscaleColor);
+        Collect(all, _frameUpscaleDepth);
+        Collect(all, _frameUpscaleFace);
+        Collect(all, _frameUpscaleEasu);
+        Collect(all, _frameUpscaleLayer);
         Collect(all, _depthSpritePrepassDepth);
         Collect(all, _depthSpriteColorTexture);
         Collect(all, _emptyTransparent);

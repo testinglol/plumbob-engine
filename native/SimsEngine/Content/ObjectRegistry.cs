@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using SimsEngine.Formats;
 
 namespace SimsEngine.Content;
@@ -41,7 +42,25 @@ public sealed record ObjectEntry(int Index, ObjectScan Scan, string Source, IffF
 
     public IReadOnlyList<(ushort Guard, ushort Action)> FunctionEntries => Objf.FunctionEntries(File, Chunk, Definition);
 
+    private sealed record InteractionTableCache(IffFile? SemiGlobal, byte Language, ObjectEntry? MasterFallback, int OverrideVersion,
+        InteractionTable? Table);
+
+    private static readonly ConditionalWeakTable<ObjectEntry, InteractionTableCache> InteractionTables = new();
+
     public InteractionTable? FindInteractionTable(BehaviorScope? scope = null, byte language = 1, ObjectEntry? masterFallback = null)
+    {
+        var overrideVersion = TuningOverrideImporter.Version;
+        var semiGlobal = scope?.SemiGlobal;
+        if (InteractionTables.TryGetValue(this, out var cached) && ReferenceEquals(cached.SemiGlobal, semiGlobal) &&
+            cached.Language == language && ReferenceEquals(cached.MasterFallback, masterFallback) &&
+            cached.OverrideVersion == overrideVersion)
+            return cached.Table;
+        var table = ReadInteractionTable(scope, language, masterFallback);
+        InteractionTables.AddOrUpdate(this, new InteractionTableCache(semiGlobal, language, masterFallback, overrideVersion, table));
+        return table;
+    }
+
+    private InteractionTable? ReadInteractionTable(BehaviorScope? scope, byte language, ObjectEntry? masterFallback)
     {
         var rawTreeTableId = Definition[ObjdField.TreeTableId];
         ushort treeTableId;
@@ -302,8 +321,9 @@ public sealed class ObjectRegistry
         var unreadable = new List<(string, string)>();
         var seen = new HashSet<(string, ushort)>(EqualityComparer<(string, ushort)>.Default);
         var pins = new List<CachedArchiveIff[]>();
+        var overrideGuids = new HashSet<uint>();
 
-        void RegisterFile(ObjectScan scan, string source, IffFile file)
+        void RegisterFile(ObjectScan scan, string source, IffFile file, bool overridesArchives = false)
         {
             // GLOB chunk IDs vary in IFFs (commonly 128 or 1).
             var glob = file.OfType(ResourceType.Glob).FirstOrDefault();
@@ -319,6 +339,7 @@ public sealed class ObjectRegistry
                 var entry = new ObjectEntry(entries.Count, scan, source, file, chunk, definition, semiGlobal);
                 entries.Add(entry);
                 byGuid[entry.Guid] = entry;
+                if (overridesArchives) overrideGuids.Add(entry.Guid);
             }
         }
 
@@ -330,7 +351,7 @@ public sealed class ObjectRegistry
             RegisterFile(scan, source, file);
         }
 
-        void RegisterDiskIff(ObjectScan scan, string path)
+        void RegisterDiskIff(ObjectScan scan, string path, bool overridesArchives)
         {
             if (scan == ObjectScan.People)
             {
@@ -341,7 +362,7 @@ public sealed class ObjectRegistry
             IffFile file;
             try { file = IffFile.OpenLazyReadOnly(path); }
             catch (ResourceFormatException error) { unreadable.Add((path, error.Message)); return; }
-            RegisterFile(scan, path, file);
+            RegisterFile(scan, path, file, overridesArchives);
         }
 
         void ReplayCachedArchive(ObjectScan scan, string archivePath, CachedArchiveIff[] files, (string ItemName, string Error)[] bad)
@@ -359,7 +380,7 @@ public sealed class ObjectRegistry
                     if (skipDisabled && definition[ObjdField.Disabled] != 0) continue;
                     var entry = new ObjectEntry(entries.Count, scan, source, cachedFile.File, chunk, definition, cachedFile.SemiGlobal);
                     entries.Add(entry);
-                    byGuid[entry.Guid] = entry;
+                    if (!overrideGuids.Contains(entry.Guid)) byGuid[entry.Guid] = entry;
                 }
             }
         }
@@ -389,7 +410,9 @@ public sealed class ObjectRegistry
 
         void Walk(ObjectScan scan, string folder, string? downloadsTopRoot = null)
         {
-            foreach (var path in Directory.EnumerateFileSystemEntries(folder).Order(StringComparer.OrdinalIgnoreCase))
+            var paths = Directory.EnumerateFileSystemEntries(folder).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            var besideArchive = paths.Any(path => path.EndsWith(".far", StringComparison.OrdinalIgnoreCase) && File.Exists(path));
+            foreach (var path in paths)
             {
                 if (Directory.Exists(path))
                 {
@@ -404,7 +427,7 @@ public sealed class ObjectRegistry
                     Walk(scan, path, downloadsTopRoot);
                     continue;
                 }
-                if (path.EndsWith(".iff", StringComparison.OrdinalIgnoreCase)) RegisterDiskIff(scan, path);
+                if (path.EndsWith(".iff", StringComparison.OrdinalIgnoreCase)) RegisterDiskIff(scan, path, besideArchive);
                 else if (path.EndsWith(".far", StringComparison.OrdinalIgnoreCase))
                 {
                     var (files, bad) = GetOrParseArchiveIffs(path, out var openError);

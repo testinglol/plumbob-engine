@@ -49,6 +49,8 @@ internal sealed class HitAudioRuntime : IDisposable
         public float BaseScale { get; set; } = 1.0f;
         public float Pan { get; set; }
         public float PitchScale { get; set; } = 1.0f;
+        public float SourceRateScale { get; init; } = 1.0f;
+        public float HitPitchScale { get; set; } = 1.0f;
         public ushort AmbienceGroupId { get; init; }
         public bool PausedBySimulation { get; set; }
         public DateTime? PausedAt { get; set; }
@@ -1112,12 +1114,14 @@ internal sealed class HitAudioRuntime : IDisposable
                         isPositional && ctx.Zoom,
                         start.Gain,
                         start.Pan,
-                        start.PitchScale,
+                        HitPlaybackPitch(start.PitchScale, res.SourceRateScale),
                         managedByHitVm: true,
                         hitThreadId: start.ThreadId,
                         isModeMusic: isModeMusic,
                         sourceOwnerId: sourceOwnerId,
-                        fromSimulation: ctx.FromSimulation);
+                        fromSimulation: ctx.FromSimulation,
+                        sourceRateScale: res.SourceRateScale,
+                        hitPitchScale: start.PitchScale);
 
                     threadToVoice[start.ThreadId] = voiceId;
                     voiceToThread[voiceId] = start.ThreadId;
@@ -1130,7 +1134,8 @@ internal sealed class HitAudioRuntime : IDisposable
                     {
                         voice.BaseScale = Math.Clamp(upd.Gain, 0f, 1f);
                         voice.Pan = Math.Clamp(upd.Pan, -1f, 1f);
-                        voice.PitchScale = Math.Clamp(upd.PitchScale, 0.0625f, 4f);
+                        voice.HitPitchScale = upd.PitchScale;
+                        voice.PitchScale = Math.Clamp(HitPlaybackPitch(upd.PitchScale, voice.SourceRateScale), 0.0625f, 4f);
                         voice.Volume = Math.Clamp(volumes.GetValueOrDefault(voice.Group, 0.8f) * voice.BaseScale, 0f, 1f);
                         EmitVoiceUpdateLocked(voice);
                     }
@@ -1154,7 +1159,7 @@ internal sealed class HitAudioRuntime : IDisposable
                             oldVoice.Group,
                             oldVoice.IsLoop,
                             oldVoice.Spatial || oldVoice.OwnerId > 0,
-                            oldVoice.PitchScale,
+                            oldVoice.HitPitchScale,
                             oldVoice.BaseScale,
                             bank: chain.Bank);
                         if (res != null)
@@ -1171,12 +1176,14 @@ internal sealed class HitAudioRuntime : IDisposable
                                 ctx.Zoom,
                                 oldVoice.BaseScale,
                                 oldVoice.Pan,
-                                oldVoice.PitchScale,
+                                HitPlaybackPitch(oldVoice.HitPitchScale, res.SourceRateScale),
                                 managedByHitVm: true,
                                 hitThreadId: chain.ThreadId,
                                 isModeMusic: oldVoice.IsModeMusic,
                                 sourceOwnerId: oldVoice.SourceOwnerId,
-                                fromSimulation: oldVoice.FromSimulation);
+                                fromSimulation: oldVoice.FromSimulation,
+                                sourceRateScale: res.SourceRateScale,
+                                hitPitchScale: oldVoice.HitPitchScale);
                             threadToVoice[chain.ThreadId] = nextVid;
                             voiceToThread[nextVid] = chain.ThreadId;
                             hitVm.BindVoice(chain.ThreadId, nextVid);
@@ -1205,6 +1212,11 @@ internal sealed class HitAudioRuntime : IDisposable
         }
     }
 
+    // A HIT pitch other than the default names an absolute rate relative to 22050 Hz, which the cheap and expensive
+    // TV tracks use to play their 11025 Hz clips; the default pitch keeps each clip at its own recorded rate.
+    private static float HitPlaybackPitch(float hitPitch, float sourceRateScale) =>
+        hitPitch == 1.0f ? 1.0f : hitPitch * sourceRateScale;
+
     private long EmitNewVoiceLocked(
         string name,
         string file,
@@ -1222,7 +1234,9 @@ internal sealed class HitAudioRuntime : IDisposable
         int hitThreadId,
         bool isModeMusic = false,
         int sourceOwnerId = 0,
-        bool fromSimulation = false)
+        bool fromSimulation = false,
+        float sourceRateScale = 1.0f,
+        float hitPitchScale = 1.0f)
     {
         StealVoiceIfFull();
         var id = ++sequence;
@@ -1254,6 +1268,8 @@ internal sealed class HitAudioRuntime : IDisposable
             BaseScale = effectiveBaseScale,
             Pan = Math.Clamp(pan, -1f, 1f),
             PitchScale = Math.Clamp(pitchScale, 0.0625f, 4f),
+            SourceRateScale = sourceRateScale,
+            HitPitchScale = hitPitchScale,
             PausedBySimulation = pauseForSimulation,
             PausedAt = pauseForSimulation ? startedAt : null,
             StartTime = startedAt

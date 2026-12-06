@@ -609,11 +609,12 @@ public sealed partial class SimulationWorld
         var bounds = candidatePerson?.FootprintBoundsAt(at) ?? PlacementFootprintBounds(candidate, at);
         if (at.Height <= MaxIndexedLevel)
         {
+        var candidateChain = candidatePerson is null && candidate is not XPerson ? MultiTileChainIds(candidate) : null;
         foreach (var other in WalkOrder)
         {
             if (ReferenceEquals(candidate, other) || other.Position.Height != at.Height) continue;
             if (other[ObjectData.ParentId] > 0 && other[ObjectData.SlotHierNumber] > 0) continue;
-            if (PlacementNeighborCallbackFilters(candidate, other)) continue;
+            if (candidateChain is not null && Array.IndexOf(candidateChain, other.Id) >= 0) continue;
 
             FootprintBounds otherBounds;
             if (candidatePerson is not null)
@@ -700,18 +701,22 @@ public sealed partial class SimulationWorld
         return true;
     }
 
-    private bool PlacementNeighborCallbackFilters(XObject candidate, XObject other)
-    {
-        if (candidate is XPerson) return ReferenceEquals(candidate, other);
+    private bool PlacementNeighborCallbackFilters(XObject candidate, XObject other) =>
+        candidate is XPerson
+            ? ReferenceEquals(candidate, other)
+            : Array.IndexOf(MultiTileChainIds(candidate), other.Id) >= 0;
 
-        var nextId = candidate.MultiTileMasterId == 0 ? candidate.Id : candidate.MultiTileMasterId;
-        var visited = new HashSet<short>();
-        while (nextId != 0 && visited.Add(nextId))
+    private short[] MultiTileChainIds(XObject item)
+    {
+        if (item.MultiTileMasterId == 0 && item.MultiTileNextId == 0) return [item.Id];
+        var chain = new List<short>();
+        var nextId = item.MultiTileMasterId == 0 ? item.Id : item.MultiTileMasterId;
+        while (nextId != 0 && !chain.Contains(nextId))
         {
-            if (nextId == other.Id) return true;
+            chain.Add(nextId);
             nextId = ObjectById(nextId)?.MultiTileNextId ?? 0;
         }
-        return false;
+        return chain.ToArray();
     }
 
     private static int PlacementManagerState(XObject item, bool useLegacyObjectIdField = false)

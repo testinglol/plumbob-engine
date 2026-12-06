@@ -15,6 +15,10 @@ internal static class SimCareerCatalog
         foreach (var path in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!File.Exists(path)) continue;
+            var loose = Directory.EnumerateFiles(Path.GetDirectoryName(path)!)
+                .FirstOrDefault(file => string.Equals(Path.GetFileName(file), "work.iff", StringComparison.OrdinalIgnoreCase));
+            if (loose is not null)
+                return CareerCatalog.Read(new IffFile(File.ReadAllBytes(loose), loose));
             var archive = FarArchive.Open(path);
             var entry = archive.Find("work.iff");
             if (entry is null) continue;

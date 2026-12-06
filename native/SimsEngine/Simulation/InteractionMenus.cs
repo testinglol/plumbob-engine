@@ -149,10 +149,17 @@ public sealed partial class InteractionMenuContext
 
     private string? NeighborLocal(int index, ref bool aborted)
     {
-        var entry = world.NeighborTableEntry(unchecked((short)index));
-        if (entry is null) return null;
-        var key = entry.TypeRecord?.Key ?? 0;
-        var neighbor = world.NeighborWalkOrder.FirstOrDefault(candidate => candidate is not null && candidate.TypeRecordKey == key);
+        var id = unchecked((short)index);
+        NeighborState? neighbor;
+        if (world.NeighborTableEntry(id) is { } entry)
+        {
+            var key = entry.TypeRecord?.Key ?? 0;
+            neighbor = world.NeighborWalkOrder.FirstOrDefault(candidate => candidate is not null && candidate.TypeRecordKey == key);
+        }
+        else
+        {
+            neighbor = world.NeighborManagerEntry(id) ?? (world.Neighbors.TryGetValue(id, out var byId) ? byId : null);
+        }
         if (neighbor is null) { aborted = true; return null; }
         var name = NeighborDisplayName(neighbor) ?? string.Empty;
         var family = world.MenuTextSources?.FamilyName(neighbor.PersonData[(int)PersonData.FamilyNumber]);

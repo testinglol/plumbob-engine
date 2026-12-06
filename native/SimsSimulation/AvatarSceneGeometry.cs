@@ -256,7 +256,7 @@ internal sealed class AvatarSceneGeometry
         Func<float, float, float> elevation, LotCamera camera, List<PosedHeadMesh>? headMeshes = null,
         Vector3? attachmentRoot = null, float? inheritedRootDirection = null, int headIndicatorKind = 0,
         float subTickAlpha = 0f, long updates = 0, ISimulationCareerHost? careerHost = null,
-        IReadOnlyList<uint>? heldPropGuids = null)
+        IReadOnlyList<uint>? heldPropGuids = null, bool poseOnly = false)
     {
         var character = person.PresentationCharacter ?? person.SavedCharacter;
         if (character is null)
@@ -304,6 +304,7 @@ internal sealed class AvatarSceneGeometry
         }
 
         var resolved = new List<(string Name, AppearanceSource source, (Binding Binding, Mesh Mesh, TextureSource Texture)[] bindings, bool IsExtraPart)>();
+        var bodySuppliesHead = false;
         for (var selectedIndex = 0; selectedIndex < selected.Count; selectedIndex++)
         {
             var isExtraPart = selectedIndex >= extraPartStart;
@@ -328,8 +329,13 @@ internal sealed class AvatarSceneGeometry
                 var fallback = BodyFallback(normalizedName) ?? BodyFallbackByMarker(PersonFallbackMarker(person));
                 source = fallback is null ? null : appearances.GetValueOrDefault(fallback);
             }
+            if (source is null && item.Role == RoleHead && bodySuppliesHead)
+                continue;
             if (source is null && (item.Role == RoleHead || normalizedName.StartsWith("c", StringComparison.OrdinalIgnoreCase)))
                 source = HeadFallback(normalizedName) ?? HeadFallbackByMarker(PersonFallbackMarker(person));
+            if (item.Role == RoleBody && source is not null &&
+                source.Appearance.Bindings.Any(binding => binding.Bone.Equals("HEAD", StringComparison.OrdinalIgnoreCase)))
+                bodySuppliesHead = true;
             if (source is null)
             {
                 if (item.Role == RoleHand || normalizedName.StartsWith("h", StringComparison.OrdinalIgnoreCase) || isExtraPart)
@@ -515,6 +521,7 @@ internal sealed class AvatarSceneGeometry
             var pelvisRoot = Vector3.Transform(pelvis.WorldTranslation, rootTransform);
             activePersonState.PelvisPosition = AvatarCoordinates.ToLot(pelvisRoot);
         }
+        if (poseOnly) return Array.Empty<Part>();
         var parts = new List<Part>();
         var hasSkates = person.InteractionAttachments.Contains(InteractionLifecycle.SkateAttachment);
         Dictionary<string, List<Vector3>>? skateFootPositions = hasSkates

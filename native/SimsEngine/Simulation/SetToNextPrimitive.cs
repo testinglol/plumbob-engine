@@ -27,7 +27,7 @@ public static class SetToNextPrimitive
         return mode switch
         {
             3 => LeadPart(context, target),
-            4 => WalkList(world.ObjectsOfType(guid), target),
+            4 => WalkOfType(world.WalkOrder, guid, target),
             5 => WalkNextNeighborSlot(world, target),
             7 => WalkGuid(world, guid, target),
             8 => WalkTile(world, context.Me, target),
@@ -100,30 +100,23 @@ public static class SetToNextPrimitive
         return PrimitiveResult.False;
     }
 
-    private static PrimitiveResult WalkList(IReadOnlyList<XObject> order, Variable target)
+    private static PrimitiveResult WalkOfType(List<XObject> order, int guid, Variable target)
     {
         var current = target.Short;
-        var next = 0;
-        if (current != 0)
+        var passedCurrent = current == 0;
+        foreach (var item in order)
         {
-            var index = -1;
-            for (var i = 0; i < order.Count; i++)
+            if (item.TypeRecord?.Key != guid) continue;
+            if (!passedCurrent)
             {
-                if (order[i].StackObjectKey == current)
-                {
-                    index = i;
-                    break;
-                }
+                passedCurrent = item.StackObjectKey == current;
+                continue;
             }
-            next = index < 0 ? order.Count : index + 1;
+            target.Short = item.StackObjectKey;
+            return target.Short != 0 ? PrimitiveResult.True : PrimitiveResult.False;
         }
-        if (next >= order.Count)
-        {
-            target.Short = 0;
-            return PrimitiveResult.False;
-        }
-        target.Short = order[next].StackObjectKey;
-        return target.Short != 0 ? PrimitiveResult.True : PrimitiveResult.False;
+        target.Short = 0;
+        return PrimitiveResult.False;
     }
 
     private static PrimitiveResult WalkGuid(SimulationWorld world, int guid, Variable target)
@@ -225,7 +218,7 @@ public static class SetToNextPrimitive
         if (target.Short != 0)
         {
             var resolved = ResolveStackObject(world, me, target.Short);
-            var current = resolved is null ? -1 : order.FindIndex(item => ReferenceEquals(item, resolved));
+            var current = resolved is null ? -1 : order.IndexOf(resolved);
             if (current < 0) return PrimitiveResult.False;
             next = current + 1;
         }
@@ -254,7 +247,7 @@ public static class SetToNextPrimitive
             ?? throw new SimulationException(SimulationError.ObjectReferredToMustBeAPerson);
         var family = reference[PersonData.FamilyNumber];
         var order = world.WalkOrder;
-        var found = order.FindIndex(item => ReferenceEquals(item, reference));
+        var found = order.IndexOf(reference);
         if (found < 0) return PrimitiveResult.False;
         for (var step = 1; step < order.Count; step++)
         {

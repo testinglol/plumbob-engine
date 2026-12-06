@@ -132,6 +132,89 @@ vec4 sampleBeveled(
     return c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11;
 }
 
+vec4 catmullRomSlopes(float t) {
+    return vec4(
+        -0.5 + 2.0 * t - 1.5 * t * t,
+        -5.0 * t + 4.5 * t * t,
+        0.5 + 4.0 * t - 4.5 * t * t,
+        -t + 1.5 * t * t
+    );
+}
+
+vec4 bSplineWeights(float t) {
+    float u = 1.0 - t;
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return vec4(u * u * u, 3.0 * t3 - 6.0 * t2 + 4.0, -3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0, t3) / 6.0;
+}
+
+vec4 bSplineSlopes(float t) {
+    float u = 1.0 - t;
+    return vec4(-0.5 * u * u, 1.5 * t * t - 2.0 * t, -1.5 * t * t + t + 0.5, 0.5 * t * t);
+}
+
+int spriteQualityBits() {
+    return int(round(fract(inDepthInterval.w) * 8.0));
+}
+
+bool smoothEdgesRequested() {
+    return (spriteQualityBits() & 2) != 0;
+}
+
+float magnification(vec2 fw) {
+    return smoothstep(0.95, 0.7, max(fw.x, fw.y));
+}
+
+const float edgeSmoothing = 0.75;
+const float edgeSoftness = 1.0;
+
+vec4 reshapeEdge(
+    vec4 shaped, vec4 c00, vec4 c10, vec4 c01, vec4 c11,
+    vec2 texel, vec2 fw, ivec2 minTexel, ivec2 maxTexel
+) {
+    float magnify = magnification(fw);
+    float semiCount = semiTap(c00.a) + semiTap(c10.a) + semiTap(c01.a) + semiTap(c11.a);
+    float minA = min(min(c00.a, c10.a), min(c01.a, c11.a));
+    if (magnify <= 0.0 || semiCount > 2.5 || minA >= 0.99) {
+        return shaped;
+    }
+
+    vec2 p = texel - 0.5;
+    ivec2 i0 = ivec2(floor(p));
+    vec2 f = p - vec2(i0);
+    vec4 cx = catmullRomWeights(f.x);
+    vec4 cy = catmullRomWeights(f.y);
+    vec4 cdx = catmullRomSlopes(f.x);
+    vec4 cdy = catmullRomSlopes(f.y);
+    vec4 bx = bSplineWeights(f.x);
+    vec4 by = bSplineWeights(f.y);
+    vec4 bdx = bSplineSlopes(f.x);
+    vec4 bdy = bSplineSlopes(f.y);
+
+    vec3 crField = vec3(0.0);
+    vec3 bsField = vec3(0.0);
+    vec4 spread = vec4(0.0);
+    for (int dy = 0; dy < 4; dy++) {
+        vec4 t0 = fetchArtClamped(minTexel, maxTexel, i0 + ivec2(-1, dy - 1));
+        vec4 t1 = fetchArtClamped(minTexel, maxTexel, i0 + ivec2(0, dy - 1));
+        vec4 t2 = fetchArtClamped(minTexel, maxTexel, i0 + ivec2(1, dy - 1));
+        vec4 t3 = fetchArtClamped(minTexel, maxTexel, i0 + ivec2(2, dy - 1));
+        vec4 row = vec4(t0.a, t1.a, t2.a, t3.a);
+        crField += vec3(dot(row, cx) * cy[dy], dot(row, cdx) * cy[dy], dot(row, cx) * cdy[dy]);
+        bsField += vec3(dot(row, bx) * by[dy], dot(row, bdx) * by[dy], dot(row, bx) * bdy[dy]);
+        spread += (t0 * bx.x + t1 * bx.y + t2 * bx.z + t3 * bx.w) * by[dy];
+    }
+    vec3 field = mix(crField, bsField, edgeSmoothing);
+    vec2 edgeFw = max(fw, vec2(edgeSoftness));
+    float screenSlope = abs(field.y) * edgeFw.x + abs(field.z) * edgeFw.y;
+    float coverage = clamp((field.x - 0.5) / max(screenSlope, 1e-4) + 0.5, 0.0, 1.0);
+
+    vec4 bilinear = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+    vec4 source = shaped.a > 0.02 ? shaped : (bilinear.a > 0.02 ? bilinear : spread);
+    vec4 rebuilt = source.a > 1e-4 ? vec4(source.rgb / source.a * coverage, coverage) : vec4(0.0);
+    return mix(shaped, rebuilt, magnify);
+}
+
 void main() {
     ivec2 artDims = textureSize(art, 0);
     vec2 texSize = vec2(artDims);
@@ -214,5 +297,9 @@ void main() {
     }
 
     vec4 lc00, lc10, lc01, lc11;
-    color = sampleBeveled(texel, fw, minTexel, maxTexel, lc00, lc10, lc01, lc11) * inTint;
+    vec4 beveled = sampleBeveled(texel, fw, minTexel, maxTexel, lc00, lc10, lc01, lc11);
+    if (smoothEdgesRequested()) {
+        beveled = reshapeEdge(beveled, lc00, lc10, lc01, lc11, texel, fw, minTexel, maxTexel);
+    }
+    color = beveled * inTint;
 }

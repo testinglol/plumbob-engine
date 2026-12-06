@@ -8,6 +8,7 @@ layout(set = 2, binding = 1) uniform sampler2D depthMap;
 layout(set = 2, binding = 2) uniform sampler2D groundMap;
 layout(set = 2, binding = 3) uniform sampler2D liftMap;
 layout(set = 2, binding = 4) uniform sampler2D simMaskMap;
+layout(set = 2, binding = 5) uniform sampler2D sceneColorMap;
 #include "ambientUniforms.glsl"
 layout(location = 0) out vec4 color;
 
@@ -133,10 +134,10 @@ vec3 ditherOut(vec3 c, ivec2 pixel, int cls) {
     return clamp(c + tri * 0.22 * stepLin, 0.0, 1.0);
 }
 
-void main() {
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
+// .w: dither class for ditherOut, or -1 to write the light as is.
+vec4 resolveLight(ivec2 pixel) {
     ivec2 limit = ivec2(ambient.extent.xy) - 1;
-    if (any(greaterThan(pixel, limit))) { color = vec4(0.5); return; }
+    if (any(greaterThan(pixel, limit))) return vec4(0.5, 0.5, 0.5, -1.0);
     bool hasLift = textureSize(liftMap, 0).x > 1;
     bool hasSimMask = textureSize(simMaskMap, 0).x > 1;
     float scale = max(ambient.view.z, 0.25);
@@ -178,8 +179,7 @@ void main() {
         vec3 span = maxC - minC;
         float maxSpan = max(span.r, max(span.g, span.b));
         if (maxSpan <= 0.0025) {
-            color = vec4(ditherOut(biCol, pixel, 0), 1.0);
-            return;
+            return vec4(biCol, float(0));
         }
 
         float dC = texelFetch(depthMap, pixel, 0).r;
@@ -193,12 +193,11 @@ void main() {
         float dBR = texelFetch(depthMap, pBR, 0).r;
         if (min(dC, min(min(dTL, dTR), min(dBL, dBR))) >= 1.0) {
             float gC = texelFetch(groundMap, pixel, 0).r;
-            if (gC >= 1.0) { color = vec4(0.5, 0.5, 0.5, 1.0); return; }
+            if (gC >= 1.0) return vec4(0.5, 0.5, 0.5, -1.0);
             float gTL = texelFetch(groundMap, pTL, 0).r;
             float gBR = texelFetch(groundMap, pBR, 0).r;
             if (max(abs(gTL - gC), abs(gBR - gC)) < 0.0012 && radWeight > 1e-4) {
-                color = vec4(ditherOut(radTotal / radWeight, pixel, hasLift ? 2 : 1), 1.0);
-                return;
+                return vec4(radTotal / radWeight, float(hasLift ? 2 : 1));
             }
         } else if (maxSpan <= 0.008
             && max(dC, max(max(dTL, dTR), max(dBL, dBR))) < 1.0
@@ -208,25 +207,22 @@ void main() {
             && (!hasSimMask || texelFetch(simMaskMap, pixel, 0).r <= 0.001)
             && radWeight > 1e-4) {
             if (!hasLift) {
-                color = vec4(ditherOut(radTotal / radWeight, pixel, 0), 1.0);
-                return;
+                return vec4(radTotal / radWeight, float(0));
             }
             vec4 lC = texelFetch(liftMap, pixel, 0);
             vec4 lTL = texelFetch(liftMap, pTL, 0);
             vec4 lBR = texelFetch(liftMap, pBR, 0);
             if (lC.z <= 0.5 && lTL.z <= 0.5 && lBR.z <= 0.5) {
-                color = vec4(ditherOut(radTotal / radWeight, pixel, 0), 1.0);
-                return;
+                return vec4(radTotal / radWeight, float(0));
             }
             if (lC.z > 0.5 && lTL.z > 0.5 && lBR.z > 0.5
                 && max(abs(lTL.y - lC.y), abs(lBR.y - lC.y)) < 0.06) {
-                color = vec4(ditherOut(radTotal / radWeight, pixel, 2), 1.0);
-                return;
+                return vec4(radTotal / radWeight, float(2));
             }
         }
 
         SurfaceSample here = surfaceSampleAt(pixel, hasLift, hasSimMask);
-        if (here.cls < 0) { color = vec4(0.5, 0.5, 0.5, 1.0); return; }
+        if (here.cls < 0) return vec4(0.5, 0.5, 0.5, -1.0);
 
         int pStep = here.cls == 0 ? max(1, int(ceil(scale * 1.15))) : 1;
         SurfaceSample sL = surfaceSampleAt(clamp(pixel + ivec2(-pStep, 0), ivec2(0), limit), hasLift, hasSimMask);
@@ -302,12 +298,11 @@ void main() {
         }
         vec3 fallbackCol = (here.z - maxTapZ > 2.5 * tolerance) ? brightColor : bestColor;
         vec3 resolved = weight > 1e-4 ? total / weight : fallbackCol;
-        color = vec4(ditherOut(resolved, pixel, here.cls), 1.0);
-        return;
+        return vec4(resolved, float(here.cls));
     }
 
     SurfaceSample here = surfaceSampleAt(pixel, hasLift, hasSimMask);
-    if (here.cls < 0) { color = vec4(0.5, 0.5, 0.5, 1.0); return; }
+    if (here.cls < 0) return vec4(0.5, 0.5, 0.5, -1.0);
 
     SurfaceSample grid[9];
     int gIdx = 0;
@@ -365,5 +360,108 @@ void main() {
         }
     }
     vec3 outCol = weight > 1e-4 ? total / weight : texelFetch(ambientMap, pixel, 0).rgb;
-    color = vec4(ditherOut(outCol, pixel, here.cls), 1.0);
+    return vec4(outCol, float(here.cls));
+}
+
+const float EDGE_DEPTH_GAP = 0.0006;
+const float EDGE_PURE_BAND = 0.15;
+
+vec3 edgeBlendedLight(ivec2 pixel, vec3 light) {
+    ivec2 limit = ivec2(ambient.extent.xy) - 1;
+    float depths[25];
+    float frontD = 2.0;
+    float backD = -1.0;
+    for (int i = 0; i < 25; i++) {
+        ivec2 tap = clamp(pixel + ivec2(i % 5 - 2, i / 5 - 2), ivec2(0), limit);
+        depths[i] = texelFetch(depthMap, tap, 0).r;
+        frontD = min(frontD, depths[i]);
+        backD = max(backD, depths[i]);
+    }
+    if (backD - frontD < EDGE_DEPTH_GAP) return light;
+
+    float mid = 0.5 * (frontD + backD);
+    vec3 colors[25];
+    vec3 front = vec3(0.0);
+    vec3 back = vec3(0.0);
+    float frontCount = 0.0;
+    float backCount = 0.0;
+    for (int i = 0; i < 25; i++) {
+        colors[i] = texelFetch(sceneColorMap, clamp(pixel + ivec2(i % 5 - 2, i / 5 - 2), ivec2(0), limit), 0).rgb;
+        if (i == 12) continue;
+        if (depths[i] < mid) { front += colors[i]; frontCount += 1.0; }
+        else { back += colors[i]; backCount += 1.0; }
+    }
+    if (frontCount < 1.0 || backCount < 1.0) return light;
+    front /= frontCount;
+    back /= backCount;
+    vec3 across = front - back;
+    float acrossLength = dot(across, across);
+    if (acrossLength < 1e-4) return light;
+
+    float minT = 1e9;
+    float maxT = -1e9;
+    int frontTap = -1;
+    int backTap = -1;
+    for (int i = 0; i < 25; i++) {
+        if (i == 12) continue;
+        float t = dot(colors[i] - back, across) / acrossLength;
+        if (depths[i] < mid) { if (t > maxT) { maxT = t; frontTap = i; } }
+        else if (t < minT) { minT = t; backTap = i; }
+    }
+    vec3 pureFront = vec3(0.0);
+    vec3 pureBack = vec3(0.0);
+    float pureFrontCount = 0.0;
+    float pureBackCount = 0.0;
+    for (int i = 0; i < 25; i++) {
+        if (i == 12) continue;
+        bool isFront = depths[i] < mid;
+        int x = i % 5;
+        int y = i / 5;
+        bool clear = true;
+        for (int j = 0; j < 25 && clear; j++) {
+            if (abs(j % 5 - x) <= 2 && abs(j / 5 - y) <= 2 && (depths[j] < mid) != isFront) clear = false;
+        }
+        if (!clear) continue;
+        if (isFront) { pureFront += colors[i]; pureFrontCount += 1.0; }
+        else { pureBack += colors[i]; pureBackCount += 1.0; }
+    }
+    bool frontFallback = pureFrontCount < 1.0;
+    bool backFallback = pureBackCount < 1.0;
+    for (int i = 0; i < 25; i++) {
+        if (i == 12) continue;
+        float t = dot(colors[i] - back, across) / acrossLength;
+        if (depths[i] < mid) {
+            if (frontFallback && t >= maxT - EDGE_PURE_BAND) { pureFront += colors[i]; pureFrontCount += 1.0; }
+        } else if (backFallback && t <= minT + EDGE_PURE_BAND) {
+            pureBack += colors[i];
+            pureBackCount += 1.0;
+        }
+    }
+    front = pureFront / pureFrontCount;
+    back = pureBack / pureBackCount;
+
+    vec3 here = colors[12];
+    across = front - back;
+    acrossLength = dot(across, across);
+    if (acrossLength < 1e-4) return light;
+    float coverage = clamp(dot(here - back, across) / acrossLength, 0.0, 1.0);
+    bool hereIsFront = depths[12] < mid;
+    ivec2 frontPx = clamp(pixel + ivec2(frontTap % 5 - 2, frontTap / 5 - 2), ivec2(0), limit);
+    ivec2 backPx = clamp(pixel + ivec2(backTap % 5 - 2, backTap / 5 - 2), ivec2(0), limit);
+    vec3 frontLight = hereIsFront ? light : resolveLight(frontPx).rgb;
+    vec3 backLight = hereIsFront ? resolveLight(backPx).rgb : light;
+    vec3 lit = coverage * front * frontLight + (1.0 - coverage) * back * backLight;
+    vec3 blended = lit / max(here, vec3(1e-3));
+    return clamp(blended, min(frontLight, backLight), max(frontLight, backLight));
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    vec4 resolved = resolveLight(pixel);
+    if (resolved.w < 0.0) {
+        color = vec4(resolved.rgb, 1.0);
+        return;
+    }
+    vec3 light = edgeBlendedLight(pixel, resolved.rgb);
+    color = vec4(ditherOut(light, pixel, int(resolved.w)), 1.0);
 }

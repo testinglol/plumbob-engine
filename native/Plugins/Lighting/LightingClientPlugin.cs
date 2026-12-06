@@ -1929,7 +1929,9 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
         _historyKey = historyKey;
         render.ShareTexture("lighting.term", term);
 
-        ReadOnlySpan<PluginTextureHandle> blurInputs = [term, sceneDepth, groundDepth, liftMap, simMask];
+        var sceneColorCopy = render.GetOrCreateTarget("sceneColorCopy", sceneColor.Width, sceneColor.Height, PluginTextureFormat.ColorSrgb8, out _);
+        render.CopyTexture(sceneColor, sceneColorCopy);
+        ReadOnlySpan<PluginTextureHandle> blurInputs = [term, sceneDepth, groundDepth, liftMap, simMask, sceneColorCopy];
         render.DrawFullscreenPass(
             Assets + "ambientBlur.frag",
             sceneColor,

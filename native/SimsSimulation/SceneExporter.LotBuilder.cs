@@ -1809,7 +1809,7 @@ internal static partial class SceneExporter
             BuildAvatar(person);
         }
 
-        void BuildAvatar(XPerson person, bool refreshPose = false)
+        void BuildAvatar(XPerson person, bool refreshPose = false, bool poseOnly = false)
         {
             if (!refreshPose && avatarParts.ContainsKey(person.Id)) return;
             var hadPreviousParts = avatarParts.TryGetValue(person.Id, out var previousParts);
@@ -1839,7 +1839,7 @@ internal static partial class SceneExporter
                     (parentPerson.Position.Height <= viewLevel ||
                      (parentPerson.Position.Height == viewLevel + 1 && parentPerson[PersonData.WalkingUpStairs] != 0)))
                 {
-                    BuildAvatar(parentPerson, refreshPose);
+                    BuildAvatar(parentPerson, refreshPose, poseOnly);
                     if (avatarGeometry.HeadPosition(parentPerson) is { } headPosition)
                     {
                         attachmentRoot = headPosition;
@@ -1874,10 +1874,12 @@ internal static partial class SceneExporter
                                 ? 3
                                 : 0;
 
-                avatarParts[person.Id] = avatarGeometry.Build(person, person.Position.Height, cameraOrientation, ClampedElevation,
+                var built = avatarGeometry.Build(person, person.Position.Height, cameraOrientation, ClampedElevation,
                     camera, attachmentRoot: attachmentRoot, inheritedRootDirection: inheritedRootDirection,
                     headIndicatorKind: headIndicatorKind, subTickAlpha: animating ? subTickAlpha : 0f, updates: updates,
-                    careerHost: world.CareerHost, heldPropGuids: heldPropGuidsByPerson?.GetValueOrDefault(person.Id));
+                    careerHost: world.CareerHost, heldPropGuids: heldPropGuidsByPerson?.GetValueOrDefault(person.Id),
+                    poseOnly: poseOnly);
+                avatarParts[person.Id] = poseOnly && hadPreviousParts ? previousParts! : built;
             }
             catch
             {
@@ -1951,7 +1953,7 @@ internal static partial class SceneExporter
         world.HeadSeekGeometryResolver = (actor, target) =>
         {
             if (actor.AnimatorHeadSeekRegistrationsAvailable == false) return null;
-            try { BuildAvatar(actor, refreshPose: true); }
+            try { BuildAvatar(actor, refreshPose: true, poseOnly: true); }
             catch (Exception error) when (error is InvalidDataException or ResourceFormatException or ArgumentException)
             {
                 avatarGeometry.ClearHeadSeekRegistrations(actor);
@@ -1968,7 +1970,7 @@ internal static partial class SceneExporter
             {
                 if (!ReferenceEquals(actor, targetPerson))
                 {
-                    try { BuildAvatar(targetPerson, refreshPose: true); }
+                    try { BuildAvatar(targetPerson, refreshPose: true, poseOnly: true); }
                     catch (Exception error) when (error is InvalidDataException or ResourceFormatException or ArgumentException)
                     {
                         avatarGeometry.ClearHeadSeekRegistrations(targetPerson);

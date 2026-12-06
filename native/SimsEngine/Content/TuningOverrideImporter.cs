@@ -82,12 +82,16 @@ public static class TuningOverrideImporter
     private const string GuidMarker = "GUID:";
     private static readonly Dictionary<uint, GuidTuningOverrideGroup> s_guidOverrides = new();
     private static readonly object s_lock = new();
+    private static int s_version;
+
+    public static int Version => Volatile.Read(ref s_version);
 
     public static void ClearGuidOverrides()
     {
         lock (s_lock)
         {
             s_guidOverrides.Clear();
+            s_version++;
         }
     }
 
@@ -96,6 +100,7 @@ public static class TuningOverrideImporter
         lock (s_lock)
         {
             s_guidOverrides[guid] = group;
+            s_version++;
         }
     }
 

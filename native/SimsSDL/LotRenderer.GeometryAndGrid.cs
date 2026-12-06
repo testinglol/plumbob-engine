@@ -348,7 +348,10 @@ public sealed partial class LotRenderer
         _groundDepthCacheKey = default;
     }
 
-    private SimsSDL.Core.SceneViewport? Viewport(Vector2 canvas)
+    private SimsSDL.Core.SceneViewport? Viewport(Vector2 canvas) =>
+        _frameUpscale is { } upscale ? DownscaledViewport(FullViewport(upscale.Canvas)) : FullViewport(canvas);
+
+    private SimsSDL.Core.SceneViewport? FullViewport(Vector2 canvas)
     {
         if (Scene is null)
         {
@@ -1294,9 +1297,14 @@ public sealed partial class LotRenderer
         GPUTexture? msaaDepth = null)
     {
         var canvas = new Vector2(color.Width, color.Height);
+        bool previewing = PreviewPlacement is { } pp && pp.Rects.Keys.Any(k => _previews.ContainsKey(k));
+        if (TryEncodeUpscaledFrame(command, color, depth, msaaColor, msaaDepth, canvas, previewing))
+        {
+            return;
+        }
+
         UpdateAmbientMaps(canvas, command);
 
-        bool previewing = PreviewPlacement is { } pp && pp.Rects.Keys.Any(k => _previews.ContainsKey(k));
         int split = previewing ? Math.Min(Overlay.Count, Math.Max(0, PreviewPlacement!.Value.Index + 1)) : Overlay.Count;
         GPUBuffer? overlayBatchBuffer = PrepareOverlayBatch(command, split);
         bool needsPluginPasses = HasActiveRenderPasses && Viewport(canvas) is not null;

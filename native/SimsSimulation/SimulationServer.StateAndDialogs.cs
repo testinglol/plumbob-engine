@@ -475,7 +475,8 @@ internal sealed partial class SimulationServer
         var familyGuids = ActiveFamily()?.Members.ToHashSet() ?? [];
         return owner.Relationships.Snapshot().OrderBy(pair => pair.Key).Select(pair =>
         {
-            if (pair.Key is <= 0 or > short.MaxValue || current.Neighbors.GetValueOrDefault((short)pair.Key) is not { } target || target.Id == owner.Id)
+            if (pair.Key is <= 0 or > short.MaxValue || current.Neighbors.GetValueOrDefault((short)pair.Key) is not { } target || target.Id == owner.Id ||
+                target.FriendEligibilityObjectFlagsB4 is { } flags && (flags & 0xC) != 4)
                 return null;
             var guid = unchecked((uint)target.TypeRecordKey);
             var reverseDaily = target.Relationships.Count(owner.Id) > 0 ? target.Relationships.Get(owner.Id, 0) : 0;
@@ -1107,7 +1108,7 @@ internal sealed partial class SimulationServer
         visible = true,
         cancellable = person[PersonData.Gender] < 2,
         cancelRequested = (action.Flags & 0x100) != 0 ||
-            world!.InteractionLifecycle.InterruptRequested(person, action.Sequence) ||
+            world!.InteractionLifecycle.ExitRequested(person, action.Sequence) ||
             (active && person.ActiveActionCancelRequested),
         icon = images?.Icon(world!, action.Secondary) ?? images?.Icon(world!, action.Owner) ?? images?.Portrait(world!, person),
     };

@@ -171,6 +171,10 @@ internal static partial class SceneExporter
                 buffer[at + 2] = color.Blue;
                 buffer[at + 3] = visible ? (byte)255 : (byte)0;
             }
+            if (styleArt.File is null && IsFenceStyle(styleArt.BaseStyle))
+            {
+                SoftenBakedRim(buffer, art.Width, outHeight);
+            }
             if (topPad > 0)
             {
                 var maxCeilingPy = extraTop + (k.Zoom switch { 0 => 11, 2 => 42, _ => 21 });
@@ -208,6 +212,62 @@ internal static partial class SceneExporter
         textures.Add(new Texture(name, rendered.Width, rendered.Height, "rgba"));
         wallTextures[key] = result;
         return result;
+    }
+
+    internal static bool IsFenceStyle(ushort style) => style is 2 or 12 or 13 or 14;
+
+    internal static void SoftenBakedRim(byte[] rgba, int width, int height)
+    {
+        bool Opaque(int x, int y) => x < 0 || y < 0 || x >= width || y >= height || rgba[(y * width + x) * 4 + 3] != 0;
+        var rim = new bool[width * height];
+        var cover = new float[width * height];
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            if (rgba[(y * width + x) * 4 + 3] == 0) continue;
+            var opaque = 0;
+            for (var dy = -1; dy <= 1; dy++)
+            for (var dx = -1; dx <= 1; dx++)
+            {
+                if (Opaque(x + dx, y + dy)) opaque++;
+            }
+            if (opaque == 9) continue;
+            rim[y * width + x] = true;
+            cover[y * width + x] = Math.Clamp(1.5f * opaque / 9f - 0.25f, 0.2f, 1f);
+        }
+
+        var source = (byte[])rgba.Clone();
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var index = y * width + x;
+            if (!rim[index]) continue;
+            var at = index * 4;
+            rgba[at + 3] = (byte)MathF.Round(cover[index] * 255f);
+            float r = 0, g = 0, b = 0, weight = 0;
+            for (var dy = -2; dy <= 2; dy++)
+            for (var dx = -2; dx <= 2; dx++)
+            {
+                int nx = x + dx, ny = y + dy;
+                if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                var n = ny * width + nx;
+                if (rim[n] || source[n * 4 + 3] == 0) continue;
+                var w = 1f / (dx * dx + dy * dy);
+                r += source[n * 4] * w;
+                g += source[n * 4 + 1] * w;
+                b += source[n * 4 + 2] * w;
+                weight += w;
+            }
+            if (weight == 0) continue;
+            r /= weight;
+            g /= weight;
+            b /= weight;
+            float dr = source[at] - r, dg = source[at + 1] - g, db = source[at + 2] - b;
+            if (dr * dr + dg * dg + db * db < 12f * 12f) continue;
+            rgba[at] = (byte)MathF.Round(r);
+            rgba[at + 1] = (byte)MathF.Round(g);
+            rgba[at + 2] = (byte)MathF.Round(b);
+        }
     }
 
     private static byte[] ReadGeneratedOrStoredTextureBytes(

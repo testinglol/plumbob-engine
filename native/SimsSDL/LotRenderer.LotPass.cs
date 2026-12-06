@@ -289,6 +289,10 @@ public sealed partial class LotRenderer
         mesh.ObjectID > 0 && mesh.Unlit != true && mesh.Roof is null &&
         mesh.Tint is { Count: 4 } tint && tint[3] < 0.999f;
 
+    private static bool IsOpaqueCharacterMesh(LotScene.Mesh mesh) =>
+        mesh.ObjectID > 0 && mesh.Unlit != true && mesh.Roof is null && mesh.Floor is null &&
+        mesh.Indicator != true && !IsTranslucentAvatarMesh(mesh);
+
     private static float SrgbChannelToLinear(float c)
     {
         c = Math.Clamp(c, 0f, 1f);
@@ -786,7 +790,7 @@ public sealed partial class LotRenderer
                 offset = new Vector2(preview.X, preview.Y);
             }
 
-            if (HasActiveRenderPasses && IsPostAmbientOverlaySprite(sprite))
+            if ((HasActiveRenderPasses || _excludeFrameUpscaleLayer) && IsPostAmbientOverlaySprite(sprite))
             {
                 return;
             }
@@ -858,26 +862,36 @@ public sealed partial class LotRenderer
                 Vector4 depthInterval = passMode switch
                 {
                     SpritePassMode.Single => new Vector4(depthNear, depthFar, coreAlphaCutoff, 0f),
-                    SpritePassMode.OpaqueCore => (AntiAliasedSprites || shadowDepthOnly)
-                        ? new Vector4(depthNear, depthFar, coreAlphaCutoff, 1f)
-                        : new Vector4(depthNear, depthFar, coreAlphaCutoff, 0f),
-                    SpritePassMode.EdgeFringe => AntiAliasedSprites
-                        ? new Vector4(depthNear, depthFar, 0.985f, 2f)
-                        : new Vector4(depthNear, depthFar, 0.985f, -1f),
+                    SpritePassMode.OpaqueCore => new Vector4(depthNear, depthFar, coreAlphaCutoff,
+                        shadowDepthOnly ? MathF.Max(1f, SpriteCoreModeFlag) : SpriteCoreModeFlag),
+                    SpritePassMode.EdgeFringe => new Vector4(depthNear, depthFar, -0.985f, SpriteFringeModeFlag),
                     _ => default,
                 };
-                Bind(GPUContext.Program.SpriteDepth, depthMode);
-                if (!BindTextures(colorTex, colorSpriteSampler, depthTex, GPU.PixelSampler))
+                if (passMode == SpritePassMode.EdgeFringe)
                 {
-                    return;
+                    DrawDepthSprite(GPUContext.DepthMode.Mesh, depthInterval);
+                    DrawDepthSprite(depthMode, depthInterval with { Z = 1.985f });
                 }
-                var quad = new Quad(screenRect, canvas, sprite.Flip)
+                else
                 {
-                    DepthInterval = depthInterval,
-                    Tint = spriteTint,
-                };
-                Push(in quad);
-                SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
+                    DrawDepthSprite(depthMode, depthInterval);
+                }
+
+                void DrawDepthSprite(GPUContext.DepthMode mode, Vector4 interval)
+                {
+                    Bind(GPUContext.Program.SpriteDepth, mode);
+                    if (!BindTextures(colorTex, colorSpriteSampler, depthTex, GPU.PixelSampler))
+                    {
+                        return;
+                    }
+                    var quad = new Quad(screenRect, canvas, sprite.Flip)
+                    {
+                        DepthInterval = interval,
+                        Tint = spriteTint,
+                    };
+                    Push(in quad);
+                    SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
+                }
             }
             else
             {
@@ -888,7 +902,7 @@ public sealed partial class LotRenderer
                 }
                 var quad = new Quad(screenRect, canvas, sprite.Flip)
                 {
-                    DepthInterval = new Vector4(0f, 0f, 8.0f / 31.0f, AntiAliasedSprites ? 1f : 0f),
+                    DepthInterval = new Vector4(0f, 0f, 8.0f / 31.0f, SpriteCoreModeFlag),
                     Tint = spriteTint,
                 };
                 Push(in quad);
@@ -1184,7 +1198,9 @@ public sealed partial class LotRenderer
                     {
                         continue;
                     }
-                    if (IsTranslucentAvatarMesh(mesh) || (deferTranslucentAvatars && mesh.Indicator == true))
+                    if (IsTranslucentAvatarMesh(mesh)
+                        || (deferTranslucentAvatars && mesh.Indicator == true)
+                        || (_excludeFrameUpscaleLayer && IsOpaqueCharacterMesh(mesh)))
                     {
                         continue;
                     }
@@ -1451,7 +1467,7 @@ public sealed partial class LotRenderer
                     sprite.Flip,
                     opacity)
                 {
-                    DepthInterval = new Vector4(0f, 0f, 0f, AntiAliasedSprites ? 1f : 0f),
+                    DepthInterval = new Vector4(0f, 0f, 0f, SpriteCoreModeFlag),
                 };
                 PushTail(in quad);
                 SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
@@ -1653,7 +1669,7 @@ public sealed partial class LotRenderer
                 canvas,
                 sprite.Flip)
             {
-                DepthInterval = new Vector4(0f, 0f, 8.0f / 31.0f, AntiAliasedSprites ? 1f : 0f),
+                DepthInterval = new Vector4(0f, 0f, 8.0f / 31.0f, SpriteCoreModeFlag),
                 Tint = Vector4.One,
             };
             SDL_PushGPUVertexUniformData(command, 0, (nint)(&quad), (uint)sizeof(Quad));

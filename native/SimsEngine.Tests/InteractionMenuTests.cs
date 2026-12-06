@@ -252,6 +252,24 @@ public sealed class InteractionMenuTests
     }
 
     [Fact]
+    public void NeighborLocalNamesAnOffLotNeighborByNeighborhoodId()
+    {
+        var world = new SimulationWorld { MenuTextSources = new FakeMenuTextSources() };
+        var reader = world.Add(new XPerson(1, PrimitiveTestWorld.Definition(2)) { TypeRecord = new TypeRecord(1) });
+        world.NeighborWalkOrder.Add(null);
+        var star = new NeighborState(2, PrimitiveTestWorld.Definition()) { Name = "Bella", TypeRecordKey = 55 };
+        star.PersonData[(int)PersonData.FamilyNumber] = 3;
+        world.NeighborWalkOrder.Add(star);
+        world.Neighbors[2] = star;
+        var context = new InteractionMenuContext(world);
+        var frame = new StackFrame(reader.Id, [], [0, 0, 2, 2]);
+
+        Assert.Equal(
+            "Did aliens abduct Notable Bella Goth?",
+            context.Expand("Did aliens abduct $FameTitleLocal:3 $NeighborLocal:2?", reader, frame));
+    }
+
+    [Fact]
     public void FamilyTokenReportsTheFamilyNumberToTheCaller()
     {
         var world = new SimulationWorld { MenuTextSources = new FakeMenuTextSources() };

@@ -246,6 +246,7 @@ internal sealed record WorldBootstrap(
         // Ordering invariant: ResetObjectsWithChangedCode trees read CareerHost, neighborhood, and AutonomyHost.
         world.ResetObjectsWithChangedCode();
         TutorialEvents.EnsureController(world);
+        ExpansionBootstrap.RunSavedObjectLoadEntries(world);
         ExpansionBootstrap.EnsureGlobalSimObjects(world, registry);
         ExpansionBootstrap.EnsureSpellboundController(world, userData, house, activeFamily);
         ExpansionBootstrap.EnsurePhonePlugins(world);
@@ -452,6 +453,32 @@ public static class ExpansionBootstrap
         return filtered;
     }
 
+    public static void RunSavedObjectLoadEntries(SimulationWorld world)
+    {
+        foreach (var item in world.WalkOrder.ToArray())
+        {
+            if (!world.WalkOrder.Contains(item)) continue;
+            try
+            {
+                RunLoadEntry(world, item);
+            }
+            catch (SimulationException error)
+            {
+                Console.Error.WriteLine($"Native load: load entry failed for 0x{unchecked((uint)(item.TypeRecord?.Key ?? 0)):X8} (object {item.Id}): {error.Message}");
+            }
+        }
+    }
+
+    private static void RunLoadEntry(SimulationWorld world, XObject item)
+    {
+        var guid = item.TypeRecord?.Key ?? 0;
+        if (guid == HelpSystemGuid || !SimulationWorld.HasFunction(item, 2)) return;
+        world.RunFunctionToCompletion(item, 2);
+        // BHAV 4157 wakes Idle(30/100) for lot entry, but also sets MyAttribute[26]=1 so pre-EP6 controllers re-fire after Idle(20000).
+        if (IsExpansionHelpSystemController(guid) && item.Attributes.Length > HelpSystemLotLoadedAttribute)
+            item.Attributes[HelpSystemLotLoadedAttribute] = 0;
+    }
+
     public static void EnsureGlobalSimObjects(SimulationWorld world, ObjectRegistry registry)
     {
         PruneCommunityOnlyObjectsOnNonCommunityLot(world);
@@ -486,13 +513,7 @@ public static class ExpansionBootstrap
                 if (instance is null) continue;
                 if (!world.WalkOrder.Contains(instance)) world.Add(instance);
                 world.InitializeCreatedObject(instance);
-                if (SimulationWorld.FunctionTreeId(instance, 2) is var loadTree && loadTree != 0 && guid != HelpSystemGuid)
-                {
-                    world.RunFunctionToCompletion(instance, 2);
-                    // BHAV 4157 wakes Idle(30/100) for lot entry, but also sets MyAttribute[26]=1 so pre-EP6 controllers re-fire after Idle(20000).
-                    if (IsExpansionHelpSystemController(guid) && instance.Attributes.Length > HelpSystemLotLoadedAttribute)
-                        instance.Attributes[HelpSystemLotLoadedAttribute] = 0;
-                }
+                RunLoadEntry(world, instance);
             }
             catch (Exception error) when (error is ResourceFormatException or InvalidDataException or NotSupportedException or ArgumentException)
             {

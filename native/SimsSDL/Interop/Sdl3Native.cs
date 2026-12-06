@@ -234,6 +234,17 @@ public static unsafe partial class Sdl3Native
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct SDL_GPUViewport
+    {
+        public float x;
+        public float y;
+        public float w;
+        public float h;
+        public float min_depth;
+        public float max_depth;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct SDL_Rect
     {
         public int x;
@@ -949,6 +960,9 @@ public static unsafe partial class Sdl3Native
 
     [LibraryImport(LibraryName)]
     public static partial void SDL_SetGPUScissor(nint render_pass, in SDL_Rect scissor);
+
+    [LibraryImport(LibraryName)]
+    public static partial void SDL_SetGPUViewport(nint render_pass, in SDL_GPUViewport viewport);
 
     [LibraryImport(LibraryName)]
     public static partial void SDL_PushGPUVertexUniformData(nint command_buffer, uint slot_index, nint data, uint length);

@@ -1284,6 +1284,51 @@ public sealed class GraphicsUiE2ETests
     [Fact]
     [Trait("Tier", "Tier2")]
     [Trait("Feature", "F10")]
+    public void T2_F10_04b_CancelActiveAction_MarksOnlyThatActionInQueue()
+    {
+        if (!E2EHarness.TryLocateGameDir(out var gameDir) || !E2EHarness.HasHouses(gameDir, 5))
+            return;
+
+        using var profile = E2EHarness.CreateIsolatedProfile(gameDir, 5);
+        using var server = E2EHarness.StartServer(profile, house: 5);
+
+        Assert.True(server.HandleJson("freeWill", new { enabled = false }).GetProperty("ok").GetBoolean());
+        var person = server.World!.WalkOrder.OfType<XPerson>().First(p => IsHousehold(p) && p[PersonData.PersonAge] >= 18);
+        Assert.True(server.HandleJson("selectSim", new { objectID = person.Id }).GetProperty("ok").GetBoolean());
+        Assert.True(TryFindBookshelfStudyInteraction(server, out var bookshelfId, out var studyAction, preferCooking: true));
+        for (var queued = 0; queued < 3; queued++)
+        {
+            var response = server.HandleJson("interact", new
+            {
+                objectID = bookshelfId,
+                interaction = studyAction.GetProperty("interaction").GetByte(),
+                param0 = studyAction.GetProperty("param0").GetInt16(),
+                global = studyAction.GetProperty("global").GetBoolean()
+            });
+            Assert.True(response.GetProperty("ok").GetBoolean(), response.ToString());
+        }
+
+        JsonElement[] Actions() => server.State().GetProperty("sims").EnumerateArray()
+            .First(s => s.GetProperty("id").GetInt32() == person.Id)
+            .GetProperty("actions").EnumerateArray().ToArray();
+
+        StepUpdatesDismissingDialogs(server, 15);
+        var before = Actions();
+        Assert.Equal(3, before.Length);
+        Assert.All(before, action => Assert.False(action.GetProperty("cancelRequested").GetBoolean()));
+
+        var token = before[0].GetProperty("token").GetString()!;
+        Assert.True(server.HandleJson("cancelAction", new { objectID = (short)person.Id, token }).GetProperty("ok").GetBoolean());
+
+        var after = Actions();
+        Assert.Contains(after, action => action.GetProperty("token").GetString() == token && action.GetProperty("cancelRequested").GetBoolean());
+        Assert.All(after.Where(action => action.GetProperty("token").GetString() != token),
+            action => Assert.False(action.GetProperty("cancelRequested").GetBoolean()));
+    }
+
+    [Fact]
+    [Trait("Tier", "Tier2")]
+    [Trait("Feature", "F10")]
     public void T2_F10_05_MultiStoryBalloonVisibility_Level2RespectsViewLevel()
     {
         if (!E2EHarness.TryLocateGameDir(out var gameDir) || !E2EHarness.HasHouses(gameDir, 5))
