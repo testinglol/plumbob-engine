@@ -71,6 +71,30 @@ public sealed class FanExpansionImportTests
     }
 
     [Fact]
+    public void ReleaseZipWithEscapingPathsIsRefused()
+    {
+        var temp = Directory.CreateTempSubdirectory("fan-expansion-escape").FullName;
+        try
+        {
+            var path = Path.Combine(temp, "Seasons.zip");
+            using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+            {
+                Add(zip, "ExpansionPack8/ExpansionPack8.far", "far");
+                Add(zip, "ExpansionPack8/../../../../escaped.iff", "iff");
+            }
+
+            var result = ModManager.ImportDroppedFile(Path.Combine(temp, "game"), Path.Combine(temp, "data"), path);
+            Assert.False(result.Succeeded, result.Summary);
+            Assert.Empty(Directory.EnumerateFiles(temp, "escaped.iff", SearchOption.AllDirectories));
+            Assert.False(Directory.Exists(Path.Combine(temp, "data", "Packs", "fan.expansionpack8")));
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
     public void DroppedExpansionFolderIsRecognizedButOrdinaryFoldersAreNot()
     {
         var temp = Directory.CreateTempSubdirectory("fan-expansion-folder").FullName;

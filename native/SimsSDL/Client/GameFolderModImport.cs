@@ -22,7 +22,8 @@ internal static partial class GameFolderModImport
     {
         try
         {
-            return Load(droppedPath) is { } source && FindRoot(source.Entries) is { Root: not null, Error: null };
+            using var source = Load(droppedPath);
+            return source is not null && FindRoot(source.Entries) is { Root: not null, Error: null };
         }
         catch
         {
@@ -51,6 +52,8 @@ internal static partial class GameFolderModImport
             {
                 if (!entry.Path.StartsWith(root!, StringComparison.Ordinal)) continue;
                 string relative = entry.Path[root!.Length..];
+                if (relative.Split('/', '\\').Any(static part => part is "." or ".."))
+                    throw new InvalidDataException("it contains an unsafe file path.");
                 int slash = relative.IndexOf('/');
                 if (slash <= 0) continue;
                 string top = relative[..slash].ToLowerInvariant();
