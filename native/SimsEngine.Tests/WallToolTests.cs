@@ -42,6 +42,29 @@ public sealed class WallToolTests
     }
 
     [Fact]
+    public void ScaffoldDrawsStandardWallsAsFramingOnBothFacesAndKeepsFencesAsTheyAre()
+    {
+        var (lot, catalog) = CreateSetup();
+        var walls = LotWalls.Read(lot, 1);
+        var tool = new WallTool(new SimulationWorld(), walls, LotTerrain.Read(lot), catalog, new Budget(5000),
+            LotPool.Read(lot), LotTiles.Read(lot), LotWater.Read(lot)) { Scaffold = true };
+
+        Assert.Equal(1, tool.Line(10, 10, 11, 10, style: 1, pattern: 0, erase: false));
+        Assert.Equal(WallTool.ScaffoldStyle, walls.GetStyle(10, 10, 1));
+        Assert.Equal(WallTool.ScaffoldStyle, walls.GetPattern(10, 10, 5));
+        Assert.Equal(WallTool.ScaffoldStyle, walls.GetPattern(10, 9, 6));
+
+        Assert.Equal(1, tool.Line(20, 20, 21, 21, style: 1, pattern: 0, erase: false));
+        Assert.Equal(WallTool.ScaffoldStyle, walls.GetStyle(20, 20, 1));
+        Assert.Equal(WallTool.ScaffoldStyle, walls.GetPattern(20, 20, 6));
+        Assert.Equal(WallTool.ScaffoldStyle, walls.GetPattern(20, 20, 7));
+
+        Assert.Equal(1, tool.Line(30, 10, 31, 10, style: 2, pattern: 248, erase: false));
+        Assert.Equal(2, walls.GetStyle(30, 10, 1));
+        Assert.Equal(248, walls.GetPattern(30, 10, 5));
+    }
+
+    [Fact]
     public void LineRefusesSegmentWhenSimOrInUseObjectOccupiesIntermediateOrNeighbourTile()
     {
         var (lot, catalog) = CreateSetup();
@@ -243,5 +266,43 @@ public sealed class WallToolTests
         Assert.Null(world.ObjectById(p0.Id));
         Assert.Null(world.ObjectById(p1.Id));
         Assert.Equal(1, walls[21, 10][3]);
+    }
+
+    [Fact]
+    public void WallsRunOnAFoundationOrBesideItButNeverAcrossItsEdge()
+    {
+        var (lot, catalog) = CreateSetup();
+        var walls = LotWalls.Read(lot, 1);
+        var foundation = LotFoundation.Read(lot);
+        for (var x = 10; x <= 12; x++)
+        for (var y = 10; y <= 12; y++)
+            foundation.SetFoundation(x, y, true);
+        var tool = new WallTool(new SimulationWorld(), walls, LotTerrain.Read(lot), catalog, new Budget(5000),
+            LotPool.Read(lot), LotTiles.Read(lot), LotWater.Read(lot)) { Foundation = foundation };
+
+        Assert.Equal(3, tool.Line(10, 11, 13, 11, style: 1, pattern: 0, erase: false));
+        Assert.Equal(3, tool.Line(10, 10, 13, 10, style: 1, pattern: 0, erase: false));
+        Assert.Equal(3, tool.Line(7, 10, 10, 10, style: 1, pattern: 0, erase: false));
+        Assert.Equal(0, tool.Refused);
+
+        Assert.Equal(0, tool.Line(8, 12, 12, 12, style: 1, pattern: 0, erase: false));
+        Assert.Equal(1, tool.Refused);
+        Assert.Equal(WallTool.CrossesFoundationEdge, tool.Error);
+        Assert.Equal(0, walls[8, 12][0] & 2);
+        Assert.Equal(0, walls[11, 12][0] & 2);
+
+        Assert.Equal(0, tool.Line(11, 8, 11, 12, style: 1, pattern: 0, erase: false));
+        Assert.Equal(0, tool.Line(8, 8, 12, 12, style: 1, pattern: 0, erase: false));
+
+        var refusedSoFar = tool.Refused;
+        Assert.Equal(0, tool.Rectangle(11, 11, 4, 4, style: 1, pattern: 0));
+        Assert.Equal(refusedSoFar + 1, tool.Refused);
+        Assert.Equal(0, walls[11, 15][0] & 2);
+        Assert.Equal(0, walls[15, 13][0] & 1);
+        Assert.Equal(20, tool.Rectangle(9, 9, 5, 5, style: 1, pattern: 0));
+
+        var upstairs = new WallTool(new SimulationWorld(), LotWalls.Read(lot, 1), LotTerrain.Read(lot), catalog, new Budget(5000),
+            LotPool.Read(lot), LotTiles.Read(lot), LotWater.Read(lot));
+        Assert.Equal(4, upstairs.Line(8, 12, 12, 12, style: 1, pattern: 0, erase: false));
     }
 }

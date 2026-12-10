@@ -11,7 +11,7 @@ internal static class WallCatalogPage
 {
     private sealed record Item(int Id, string Name, string Description, int Price, string File, IffFile ArtFile, ushort PatternSpriteId, ushort? BmpChunkId);
 
-    public static object Page(string game, byte language, int offset, int count, string session)
+    public static object Page(string game, byte language, int offset, int count, string session, bool foundation = false)
     {
         if (offset is < 0 or > 1_000_000 || count is < 1 or > 64) throw new ArgumentException("Invalid native wallpaper catalog page");
         var build = FloorCatalog.TryOpenCoreIff(game, "Build.iff")
@@ -64,10 +64,16 @@ internal static class WallCatalogPage
             {
             }
         }
+        if (foundation)
+            items = [.. items.Select(item => item with
+            {
+                Price = FoundationTool.TilePrice,
+                Description = item.Description.Replace("\r\n", "\n").Replace('\r', '\n').Split("\n\n")[0].TrimEnd(),
+            })];
         var ordered = items.OrderBy(item => item.Price).ThenBy(item => item.Id).ToArray();
         return new
         {
-            schemaVersion = 1, kind = "wall", offset, total = ordered.Length,
+            schemaVersion = 1, kind = foundation ? "foundation" : "wall", offset, total = ordered.Length,
             items = ordered.Skip(offset).Take(count).Select(item => new
             {
                 id = item.Id, name = item.Name, description = item.Description, price = item.Price,

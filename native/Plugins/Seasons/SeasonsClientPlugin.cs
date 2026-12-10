@@ -5,7 +5,7 @@ using SimsNative.Plugins;
 
 namespace Local.Seasons;
 
-public sealed class SeasonsClientPlugin : ISimsClientPlugin
+public sealed partial class SeasonsClientPlugin : ISimsClientPlugin
 {
     private const string WidgetId = "season-indicator";
     private const string ShaderDir = "Downloads/local.seasons/shaders/";
@@ -222,6 +222,7 @@ public sealed class SeasonsClientPlugin : ISimsClientPlugin
             audio.SetEnvironmentMuffle(s.AudioGain, s.AudioCutoff);
         else
             audio.SetEnvironmentMuffle(1f, 0f);
+        UpdateExternalWeatherSound(audio);
     }
 
     public void Render(IPluginRenderContext render)

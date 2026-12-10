@@ -57,7 +57,7 @@ internal static partial class SceneExporter
         float[] heights,
         float baseHeight,
         Func<int, int, bool> isInThumbnailLot,
-        Dictionary<int, RoofGrid>? roofGrids,
+        Dictionary<int, LotRoofCoverage>? roofGrids,
         HashSet<(int Level, int TileX, int TileY)> shadowedObjectTiles,
         List<Texture> textures,
         Dictionary<string, byte[]> files,
@@ -123,13 +123,13 @@ internal static partial class SceneExporter
                     if (diag == 0x20 && isInThumbnailLot(tx, ty))
                     {
                         ushort st = WallStyle1(cell);
-                        bool full = st is not (2 or 12 or 13 or 14) && NormalizedWallStyle(st) == 1;
+                        bool full = NormalizedWallStyle(st) == 1;
                         RegisterSeg(tx, ty, tx + 1, ty + 1, full, full ? 0.90f : 0.52f);
                     }
                     else if (diag == 0x10 && isInThumbnailLot(tx, ty))
                     {
                         ushort st = WallStyle1(cell);
-                        bool full = st is not (2 or 12 or 13 or 14) && NormalizedWallStyle(st) == 1;
+                        bool full = NormalizedWallStyle(st) == 1;
                         RegisterSeg(tx + 1, ty, tx, ty + 1, full, full ? 0.90f : 0.52f);
                     }
                 }

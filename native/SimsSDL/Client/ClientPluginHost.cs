@@ -157,6 +157,13 @@ public sealed class ClientPluginHost : IDisposable
         public float CombinedGain { get; set; } = 1f;
         public float CombinedCutoff { get; set; }
         public Dictionary<string, (string Path, float Gain)> DesiredLoops { get; } = new(StringComparer.Ordinal);
+        public List<string> Events { get; } = [];
+
+        public void PlayEvent(string name)
+        {
+            if (Events.Count < 16 && name.Length is > 0 and <= 64 && name.All(static c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+                Events.Add(name);
+        }
 
         public void SetEnvironmentMuffle(float gain, float cutoffHz)
         {
@@ -424,7 +431,7 @@ public sealed class ClientPluginHost : IDisposable
         }
     }
 
-    public void UpdateAudio(SDLAudioPlayer? audioPlayer, bool paused)
+    public void UpdateAudio(SDLAudioPlayer? audioPlayer, bool paused, Action<string> playEvent)
     {
         if (audioPlayer is null)
             return;
@@ -440,6 +447,7 @@ public sealed class ClientPluginHost : IDisposable
         _audioFrame.CombinedGain = 1f;
         _audioFrame.CombinedCutoff = 0f;
         _audioFrame.DesiredLoops.Clear();
+        _audioFrame.Events.Clear();
 
         foreach (var plugin in _plugins)
         {
@@ -450,6 +458,8 @@ public sealed class ClientPluginHost : IDisposable
 
         audioPlayer.SetEnvironmentAudio(_audioFrame.CombinedGain, _audioFrame.CombinedCutoff);
         audioPlayer.UpdateAmbientBeds(_audioFrame.DesiredLoops);
+        foreach (var name in _audioFrame.Events)
+            playEvent(name);
     }
 
     private void RebuildBlackboard()

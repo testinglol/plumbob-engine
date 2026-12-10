@@ -109,6 +109,8 @@ public sealed class FarArchive
     {
         var fullPath = Path.GetFullPath(path);
         var info = new FileInfo(fullPath);
+        if (info.LinkTarget is not null && info.ResolveLinkTarget(returnFinalTarget: true) is FileInfo target)
+            info = target;
         if (info.Exists)
         {
             var length = info.Length;

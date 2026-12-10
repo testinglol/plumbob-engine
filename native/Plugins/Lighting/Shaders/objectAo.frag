@@ -115,8 +115,8 @@ float sampleOuterSpriteKey(vec2 samplePx, float scale, ivec2 limitPx, out float 
 
 void main() {
     float ambScale = ambient.extent.w > 0.5 ? ambient.extent.w : 1.0;
-    vec2 rawPx = (floor(gl_FragCoord.xy) + 0.5) * ambScale;
-    if (rawPx.x >= ambient.extent.x || rawPx.y >= ambient.extent.y || ambient.params.y <= 0.001 || ambient.sunLot.w <= 0.0) {
+    vec2 rawPx = termPixel(floor(gl_FragCoord.xy), ambScale);
+    if (rawPx.x >= ambient.extent.x + ambScale || rawPx.y >= ambient.extent.y + ambScale || ambient.params.y <= 0.001 || ambient.sunLot.w <= 0.0) {
         color = vec4(1.0);
         return;
     }

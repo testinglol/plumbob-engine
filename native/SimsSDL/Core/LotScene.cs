@@ -569,6 +569,15 @@ public sealed record LotScene
         [JsonPropertyName("indicator")]
         public bool? Indicator { get; init; }
 
+        [JsonPropertyName("raised")]
+        public bool? Raised { get; init; }
+
+        [JsonPropertyName("foundationSide")]
+        public int[]? FoundationSide { get; init; }
+
+        [JsonPropertyName("foundationTop")]
+        public int[]? FoundationTop { get; init; }
+
         // UV coordinates span one tile at every zoom.
         public int TextureFor(LotZoom zoom) => zoom.AssetZoom() switch
         {
@@ -780,8 +789,32 @@ public sealed record LotScene
     [JsonPropertyName("floorDiagonals")]
     public IReadOnlyList<byte>? FloorDiagonals { get; init; }
 
+    // Two entries per tile at the viewed story: halves 1/3 then 2/4 of a diagonal tile, the same value twice elsewhere.
+    [JsonPropertyName("floorRooms")]
+    public IReadOnlyList<int>? FloorRooms { get; init; }
+
+    // Height of each FloorRooms entry above its ConstructionVertices.
+    [JsonPropertyName("floorLifts")]
+    public IReadOnlyList<float>? FloorLifts { get; init; }
+
+    public float FloorLift(int x, int y, int half) =>
+        FloorLifts is { } lifts ? lifts[FloorSlot(x, y, half)] : 0f;
+
+    public int? FloorRoom(int x, int y, int half) =>
+        FloorRooms?[FloorSlot(x, y, half)] is { } slot && (ushort)slot is var room && room != SimsEngine.World.RoomMap.NoRoom && (room & 0x3ff) != 0
+            ? room
+            : null;
+
+    public bool TakesFloor(int x, int y, int half) =>
+        FloorRooms is { } rooms && (rooms[FloorSlot(x, y, half)] & SimsSimulation.SceneExporter.BlockedFloorRoom) == 0;
+
+    private int FloorSlot(int x, int y, int half) => (y * (LotWidth ?? 0) + x) * 2 + (half is 2 or 4 ? 1 : 0);
+
     [JsonPropertyName("roofsVisible")]
     public bool? RoofsVisible { get; init; }
+
+    [JsonPropertyName("roofStories")]
+    public IReadOnlyList<byte>? RoofStories { get; init; }
 
     [JsonPropertyName("viewLevel")]
     public int? ViewLevel { get; init; }
@@ -803,6 +836,9 @@ public sealed record LotScene
 
     [JsonPropertyName("placementVertices")]
     public IReadOnlyList<TerrainVertex>? PlacementVertices { get; init; }
+
+    [JsonIgnore]
+    public float[]? OverhangLift { get; init; }
 
     [JsonIgnore]
     public int SelectedLevel => ViewLevel ?? 1;
@@ -983,7 +1019,7 @@ public sealed record LotScene
             if (placementVertices is not null)
             {
                 placementVertices[i] = new TerrainVertex(
-                    vertex.X, vertex.Y - payload.PlacementLift,
+                    vertex.X, vertex.Y - payload.PlacementLift - (payload.OverhangLift is { } overhang && i / 6 < overhang.Length ? overhang[i / 6] : 0f),
                     (byte)vertex.R, (byte)vertex.G, (byte)vertex.B,
                     (byte)vertex.Dr, (byte)vertex.Dg, (byte)vertex.Db, (byte)vertex.Grass);
             }
@@ -1026,6 +1062,9 @@ public sealed record LotScene
                     : null,
                 NearTexture = m.NearTexture,
                 FarTexture = m.FarTexture,
+                Raised = m.Raised,
+                FoundationSide = m.FoundationSide is [var sideX, var sideY, var sideEdge] && sideEdge is >= 0 and <= 7 ? [sideX, sideY, sideEdge] : null,
+                FoundationTop = m.FoundationTop is [var topX, var topY, var topHalf] && topHalf is >= 0 and <= 4 ? [topX, topY, topHalf] : null,
                 Layer = m.Layer,
                 Roof = m.Roof is { } roof
                     ? new RoofSurface(roof.Style, roof.Pitch, roof.File, roof.Part)
@@ -1049,6 +1088,8 @@ public sealed record LotScene
             LotWidth = payload.LotSize,
             LotHeight = payload.LotSize,
             FloorDiagonals = diagonals,
+            FloorRooms = payload.FloorRooms,
+            FloorLifts = payload.FloorLifts,
             TerrainHeights = payload.TerrainHeights,
             CameraOrientation = payload.CameraOrientation,
             OriginX = payload.OriginX,
@@ -1062,6 +1103,7 @@ public sealed record LotScene
             Sprites = ToSprites(payload.Sprites),
             SoundSources = sounds,
             PlacementVertices = placementVertices,
+            OverhangLift = payload.OverhangLift,
             TerrainVertices = terrainVertices,
             Meshes = meshes,
             CensorRects = ToCensorRects(payload.CensorRects),
@@ -1084,7 +1126,8 @@ public sealed record LotScene
             LotThumbnail = payload.LotThumbnail,
             ThumbnailFootprintMinX = payload.ThumbnailFootprintMinX,
             ThumbnailFootprintMaxX = payload.ThumbnailFootprintMaxX,
-            ThumbnailFootprintMaxY = payload.ThumbnailFootprintMaxY
+            ThumbnailFootprintMaxY = payload.ThumbnailFootprintMaxY,
+            RoofStories = payload.RoofStories
         };
     }
 
@@ -1118,7 +1161,7 @@ public sealed record LotScene
             for (int i = 0; i < sourceWindows.Length; i++)
             {
                 var w = sourceWindows[i];
-                windows[i] = new SceneLighting.Window(w.X, w.Y, w.Level);
+                windows[i] = new SceneLighting.Window(w.X, w.Y, w.Level, w.Side);
             }
         }
 
@@ -1519,6 +1562,16 @@ public sealed record LotScene
             }
         }
 
+        if (!validated.Architecture)
+        {
+            int slots = (LotWidth ?? 0) * (LotHeight ?? 0) * 2;
+            if ((FloorRooms is { } rooms && rooms.Count != slots)
+                || (FloorLifts is { } lifts && (lifts.Count != slots || !lifts.All(float.IsFinite))))
+            {
+                throw new ContentError("Invalid floor room grid");
+            }
+        }
+
         long textureBytes = 0;
         for (int index = 0; index < Textures.Count; index++)
         {
@@ -1685,7 +1738,7 @@ public sealed record LotScene
                 if (mesh.Roof is { } roof)
                 {
                     if (mesh.ObjectID != 0 || mesh.Floor is not null || mesh.Unlit != false
-                        || (roof.Part ?? "surface") is not ("surface" or "edge")
+                        || (roof.Part ?? "surface") is not ("surface" or "edge" or "gable")
                         || !float.IsFinite(roof.Pitch) || roof.Pitch < 0 || roof.Pitch > 2
                         || roof.File is null || roof.File.Length > 1024)
                     {
@@ -1724,8 +1777,8 @@ public sealed record LotScene
                     throw new ContentError("Invalid avatar mesh size or texture");
                 }
 
-                ValidateZoomFloorTexture(mesh.Floor is not null, mesh.NearTexture);
-                ValidateZoomFloorTexture(mesh.Floor is not null, mesh.FarTexture);
+                ValidateZoomFloorTexture(mesh.Floor is not null || mesh.Raised == true, mesh.NearTexture);
+                ValidateZoomFloorTexture(mesh.Floor is not null || mesh.Raised == true, mesh.FarTexture);
 
                 if (mesh.Tint is { } meshTint)
                 {

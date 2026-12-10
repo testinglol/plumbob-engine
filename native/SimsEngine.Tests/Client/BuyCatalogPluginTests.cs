@@ -120,7 +120,7 @@ public sealed class BuyCatalogPluginTests
         double buildFirstX = OriginalBuildLayout.Thumbnail(0, canvas).X;
         double buildLastMaxX = OriginalBuildLayout.Thumbnail(buildCols - 1, canvas).MaxX;
         Assert.Equal(buildFirstX - buildPrev.MaxX, buildNext.X - buildLastMaxX, 6);
-        Assert.InRange((buildPrev.X - 532.0) - (canvas.Width - buildNext.MaxX), -1.0, 1.0);
+        Assert.InRange((buildPrev.X - 577.0) - (canvas.Width - buildNext.MaxX), -1.0, 1.0);
     }
 
     [Fact]

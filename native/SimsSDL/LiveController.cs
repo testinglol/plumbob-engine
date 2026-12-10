@@ -361,6 +361,7 @@ internal sealed partial class LiveController
     private HashSet<string> _failedNeighborhoodTokens = new(StringComparer.Ordinal);
     private (string Id, GameDialog Dialog)? _pendingOutfitChoices;
     private string? _pendingOutfitPreview;
+    private IReadOnlyList<int> _outfitPickerValues = [];
     private bool _loadingNeighborhood;
     private bool _editingNeighborhood;
     private bool _exportingWebPages;
@@ -389,11 +390,35 @@ internal sealed partial class LiveController
     private string? _frontendMusic;
     private bool UsesNativeEngine => SimulationEngineSelection.UsesNativeEngine();
     private Dictionary<string, Dictionary<string, Dictionary<string, string>>> _pluginPanelValues = new(StringComparer.Ordinal);
+    private FanSeasonsSettings? _fanSeasons;
+    private readonly FanSeasonsWeather _fanWeather;
 
     private bool _catalogPopupWasVisible;
     public string HoverCursor { get; private set; } = "Arrow";
-    public bool DeleteModifier { get; set; }
-    public bool ScriptDeleteModifier { get; set; }
+    public bool DeleteModifier
+    {
+        get => _deleteModifier;
+        set
+        {
+            if (_deleteModifier == value) return;
+            _deleteModifier = value;
+            RoofModifierChanged();
+        }
+    }
+
+    public bool ScriptDeleteModifier
+    {
+        get => _scriptDeleteModifier;
+        set
+        {
+            if (_scriptDeleteModifier == value) return;
+            _scriptDeleteModifier = value;
+            RoofModifierChanged();
+        }
+    }
+
+    private bool _deleteModifier;
+    private bool _scriptDeleteModifier;
     public bool ScriptCtrlModifier { get; set; }
     public bool ScriptShiftModifier { get; set; }
     private double _lastTutorialPanelCheck;
@@ -477,6 +502,8 @@ internal sealed partial class LiveController
         _currentNeighborhood = resolvedOptions.Neighborhood;
         Ui = new LiveUI(Content);
         AppLog.Info("LiveUI initialized.");
+        _fanWeather = new FanSeasonsWeather(renderer);
+        Ui.WeatherLayer = _fanWeather.Append;
         ResolvePluginTrust(dataRoot, allowInteractivePrompt: !options.AnswerDialogs);
 
         if (house is int activeHouse)
@@ -1089,13 +1116,15 @@ internal sealed partial class LiveController
         bool audioPaused = _liveModePaused || HasBlockingDialog || !Renderer.LiveMode || !Ui.ShowsLot;
         if (_clientPlugins is not null && Renderer.LiveMode && Ui.ShowsLot)
         {
-            _clientPlugins.UpdateAudio(audio, audioPaused);
+            _clientPlugins.UpdateAudio(audio, audioPaused,
+                name => _ = Send("audioEvent", new Dictionary<string, object?> { ["name"] = name }));
         }
         else
         {
             audio.SetEnvironmentAudio(1f, 0f);
             audio.UpdateAmbientBeds(null);
         }
+        _fanWeather.UpdateSound(name => _ = Send("audioEvent", new Dictionary<string, object?> { ["name"] = name }));
         if (Renderer.Pan != _lastAudioPan
             || Renderer.Zoom != _lastAudioZoom
             || Renderer.SceneRevisionNumber != _lastAudioSceneRevision
@@ -1284,6 +1313,8 @@ internal sealed partial class LiveController
     public void DismissTransientMenu()
     {
         _placementAnchor = null;
+        CancelRoofStroke();
+        FinishWallScaffold(committing: false);
         _wallStroke = null;
         _wallBrush = null;
         _floorStroke = null;
@@ -1493,6 +1524,7 @@ internal sealed partial class LiveController
         BuildCatalogPage.CatalogKind.WallStyle => "wallStyle",
         BuildCatalogPage.CatalogKind.Water => "water",
         BuildCatalogPage.CatalogKind.Roof => "roof",
+        BuildCatalogPage.CatalogKind.Foundation => "foundation",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
@@ -1501,7 +1533,10 @@ internal sealed partial class LiveController
         int count = Ui.Build.ObjectTool is null && Ui.Build.Kind == BuildCatalogPage.CatalogKind.Roof
             ? OriginalBuildOverlay.RoofCapacity(LogicalCanvas)
             : OriginalBuildLayout.Capacity(LogicalCanvas);
-        if (Ui.Build.ObjectTool is { } objectTool && objectTool.Category() is int category)
+        int? objectCategory = Ui.Build.ObjectTool is { } objectTool ? objectTool.Category()
+            : RoofToolShowsRoofs && DormerChosen ? OriginalBuildObjectTool.Window.Category()
+            : null;
+        if (objectCategory is int category)
         {
             _pendingBuildCatalog = Send("catalogPage", new Dictionary<string, object?>
             {
@@ -1566,22 +1601,35 @@ internal sealed partial class LiveController
             return;
         }
 
-        if (level < 1 || level > Renderer.StoryCount || (level == EffectiveViewLevel && !EffectiveRoofsVisible && doorWindowTool is null))
+        bool keepRoofs = RoofToolShowsRoofs;
+        if (level < 1 || level > Renderer.StoryCount || (level == EffectiveViewLevel && EffectiveRoofsVisible == keepRoofs && doorWindowTool is null))
         {
             PlayUISound("ui_error");
             return;
         }
 
+        ushort? pattern = Ui.Build.SelectedItem?.Id;
         DismissMenu();
+        if (pattern is { } kept)
+        {
+            Ui.Build.Choose(kept);
+        }
+
+        CancelRoofStroke();
+        if (keepRoofs)
+        {
+            _levelBeforeRoofTool = null;
+        }
+
         Ui.Buy.Selection.Cancel();
         try { Renderer.UpdateFloorBrush(null); } catch { }
         _pendingViewLevel = level;
-        _pendingRoofsVisible = false;
+        _pendingRoofsVisible = keepRoofs;
         _pendingViewSceneRevision = null;
         var payload = new Dictionary<string, object?>
         {
             ["value"] = level,
-            ["roofs"] = false,
+            ["roofs"] = keepRoofs,
             ["wallpaperTool"] = WallpaperToolActive,
         };
         if (doorWindowTool is bool isDoorWindow)
@@ -1820,7 +1868,7 @@ internal sealed partial class LiveController
                 }
                 else
                 {
-                    SelectStory(EffectiveRoofsVisible ? 1 : Math.Max(1, EffectiveViewLevel - 1));
+                    SelectStory(Math.Max(1, EffectiveViewLevel - 1));
                 }
                 break;
 
@@ -1831,7 +1879,7 @@ internal sealed partial class LiveController
                 }
                 else
                 {
-                    SelectStory(EffectiveRoofsVisible ? Renderer.StoryCount : Math.Min(Renderer.StoryCount, EffectiveViewLevel + 1));
+                    SelectStory(Math.Min(Renderer.StoryCount, EffectiveViewLevel + 1));
                 }
                 break;
 
@@ -1972,7 +2020,16 @@ internal sealed partial class LiveController
     public bool PrepareFrameCapture()
     {
         UpdatePictureInPictureCaptureState();
-        return PendingPhoto is not null || _pipNeedsCapture;
+        return PendingPhoto is not null;
+    }
+
+    public void CapturePendingPictureInPicture()
+    {
+        if (_pipNeedsCapture)
+        {
+            _pipNeedsCapture = false;
+            CapturePictureInPictureFrame();
+        }
     }
 
     private static (byte[] Pixels, int Width, int Height) Crop(byte[] pixels, int width, int height, CGRect rect)
@@ -2029,12 +2086,6 @@ internal sealed partial class LiveController
 
     public void CapturePhoto(byte[] pixels, int width, int height)
     {
-        if (_pipNeedsCapture)
-        {
-            _pipNeedsCapture = false;
-            CapturePictureInPictureFrame();
-        }
-
         if (PendingPhoto is not { } rect)
         {
             return;
@@ -2384,6 +2435,9 @@ internal sealed partial class LiveController
 
     public void LoadPlayOptions()
     {
+        _fanSeasons = FanSeasonsSettings.For(Content, Options.DataRoot ?? Workspace);
+        if (_fanSeasons is not null)
+            Ui.OptionsPanel.UpdatePluginPageValues(_fanSeasons.PackId, FanSeasonsSettings.PanelId, _fanSeasons.Values);
         var loadedOptions = Ui.OptionsPanel.PlayOptions;
         try
         {
@@ -2585,6 +2639,9 @@ internal sealed partial class LiveController
     {
         _ = Send("freeWill", new Dictionary<string, object?> { ["enabled"] = Ui.OptionsPanel.PlayOptions.FreeWill });
         _ = Send("pictureInPicture", new Dictionary<string, object?> { ["live"] = Ui.OptionsPanel.PlayOptions.LivePIP });
+        _ = Send("voxelMap", new Dictionary<string, object?> { ["enabled"] = Ui.OptionsPanel.PlayOptions.Lighting && Options.Lighting });
+        if (_fanSeasons is not null)
+            _ = Send("fanSeasonsOptions", _fanSeasons.Request);
     }
 
     public void SaveGame()

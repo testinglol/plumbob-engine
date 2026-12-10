@@ -61,6 +61,7 @@ public sealed class CharacterSearchPath
             if ((gameEditionMask & bit) != 0 && Root(game, roots) is { } root)
                 folders.AddRange([$@"{root}\Skins", $@"{root}\Animations", $@"{root}\Accessories"]);
         if ((gameEditionMask & 0x01) != 0 && Root(game, LivinLarge) is { } livinLarge) folders.Add($@"{livinLarge}\ExpansionPackAssets");
+        folders.AddRange(ObjectRegistry.FanExpansionFolders(game));
         return Build(game, folders, registry, lastRegisteredFirst: true);
     }
 
@@ -74,6 +75,7 @@ public sealed class CharacterSearchPath
             if ((gameEditionMask & bit) != 0 && Root(game, roots) is { } root)
                 folders.AddRange([$@"{root}\Accessories", $@"{root}\Skins"]);
         if ((gameEditionMask & 0x01) != 0 && Root(game, LivinLarge) is { } livinLarge) folders.Add($@"{livinLarge}\ExpansionPackAssets");
+        folders.InsertRange(0, ObjectRegistry.FanExpansionFolders(game));
         folders.AddRange([@"GameData\Skins", @"GameData\Textures2", @"GameData\Textures"]);
         return Build(game, folders, registry, lastRegisteredFirst: false);
     }

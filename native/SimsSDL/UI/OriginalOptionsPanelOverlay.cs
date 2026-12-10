@@ -662,7 +662,7 @@ public sealed class OriginalOptionsPanelOverlay
 
         foreach (var pack in content.Packs.Ordered)
         {
-            if (pack.Manifest.OptionsPages is not { Count: > 0 } pages)
+            if (FanSeasonsSettings.OptionsPages(pack) is not { Count: > 0 } pages)
                 continue;
             foreach (var page in pages)
             {
@@ -1884,6 +1884,8 @@ public sealed class OriginalOptionsPanelOverlay
 
         if (IsShown(Button.ResetTutorial) && _buttons.TryGetValue(Button.ResetTutorial, out var resetImg))
         {
+            if (SimsBitmapFont.SharpTextEnabled && _vectorButtons.TryGetValue(Button.ResetTutorial, out var vectorResetImg))
+                resetImg = vectorResetImg;
             var frame = !IsEnabled(Button.ResetTutorial) ? 3.0f : Hovered == Button.ResetTutorial ? 2.0f : 0.0f;
             pageContent.Add(new OriginalGameplayOverlay.Part(
                 resetImg,

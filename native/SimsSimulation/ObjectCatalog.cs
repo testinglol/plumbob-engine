@@ -538,7 +538,7 @@ internal static class ObjectCatalog
 
     internal static byte[]? RenderedDialogPreview(ObjectEntry item) => RenderObjectFitting(item, 127, 97, fixedZoom: null);
 
-    private static byte[]? RenderObjectFitting(ObjectEntry item, int maxWidth, int maxHeight, int? fixedZoom, bool twoStateCatalogSheet = false)
+    private static (List<(Objd Def, int Rx, int Ry)> Parts, int DirectionIndex, short MasterGraphicIndex) ObjectParts(ObjectEntry item)
     {
         var masterDef = ResolveMasterDefinition(item.File, item.Definition);
         var directionIndex = masterDef.ThumbnailDirectionIndex;
@@ -569,10 +569,22 @@ internal static class ObjectCatalog
             }
             parts.Sort((a, b) => (a.Rx + a.Ry).CompareTo(b.Rx + b.Ry));
         }
-        if (parts.Count == 0)
-        {
-            parts.Add((masterDef, 0, 0));
-        }
+        if (parts.Count == 0) parts.Add((masterDef, 0, 0));
+        return (parts, directionIndex, masterGraphicIndex);
+    }
+
+    internal static (int Width, int Height, byte[] Canvas)? RenderWallObject(ObjectEntry item)
+    {
+        var (parts, directionIndex, masterGraphicIndex) = ObjectParts(item);
+        return Enumerable.Range(1, 3)
+            .Select(zoom => RenderObjectZoom(item.File, parts, directionIndex, masterGraphicIndex, zoom))
+            .Where(art => art is not null)
+            .MaxBy(art => art!.Value.Width);
+    }
+
+    private static byte[]? RenderObjectFitting(ObjectEntry item, int maxWidth, int maxHeight, int? fixedZoom, bool twoStateCatalogSheet = false)
+    {
+        var (parts, directionIndex, masterGraphicIndex) = ObjectParts(item);
 
         (int Width, int Height, byte[] Canvas)? chosen = null;
         if (fixedZoom is { } z)

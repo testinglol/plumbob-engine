@@ -153,7 +153,7 @@ bool isExposedRoofAt(vec2 px, float scale, out float outKey) {
 }
 
 // Sparse animated rain droplets dripping from visible outer rooftop eaves (in lot-anchored drip columns).
-vec4 rooftopEaveDroplets(vec2 pixel, vec2 q, float scale, float time, float dripDrive) {
+vec4 rooftopEaveDroplets(vec2 pixel, vec2 q, float scale, float time, float dripDrive, vec3 localLight, float flash) {
     float zoomFade = smoothstep(0.45, 0.90, scale);
     if (zoomFade <= 0.01 || ambient.sunLot.w <= 0.0) return vec4(0.0);
 
@@ -268,12 +268,15 @@ vec4 rooftopEaveDroplets(vec2 pixel, vec2 q, float scale, float time, float drip
     float rim = smoothstep(0.55, 0.98, d) * body;
 
     float nightDim = mix(1.0, 0.50, ambient.weather.w);
+    vec3 dripShade = ambient.params.y < 0.01
+        ? vec3(nightDim)
+        : mix(vec3(0.58 * nightDim), clamp(localLight, vec3(0.35), vec3(1.75)), 0.72) + vec3(0.50, 0.56, 0.68) * flash;
     float streakCover = body * tailGrad * (0.14 + 0.10 * dripDrive) * (0.65 + 0.35 * coreGrad);
     float glintCover = glint * (0.14 + 0.08 * dripDrive);
     float darkRim = rim * (0.08 + 0.04 * dripDrive);
 
-    vec3 waterCol = vec3(0.66, 0.74, 0.84) * nightDim;
-    vec3 glintCol = vec3(0.80, 0.86, 0.94) * nightDim;
+    vec3 waterCol = vec3(0.66, 0.74, 0.84) * dripShade;
+    vec3 glintCol = vec3(0.80, 0.86, 0.94) * dripShade;
     vec3 premulRgb = waterCol * streakCover + glintCol * glintCover;
     float outAlpha = clamp(streakCover + glintCover + darkRim, 0.0, 0.38);
     return vec4(premulRgb, outAlpha);
@@ -339,11 +342,15 @@ vec4 worldRainCurtains(vec2 pixel, vec2 q, float scale, float time, float rain, 
     }
 
     if (streakAcc <= 0.002) return vec4(0.0);
+    float snowBg = ambient.season.x > 1.5 ? smoothstep(0.02, 0.35, ambient.season.y) : 0.0;
+    float daySnow = snowBg * (1.0 - ambient.weather.w);
     vec3 baseTint = mix(vec3(0.72, 0.78, 0.86), vec3(0.38, 0.44, 0.56), ambient.weather.w);
+    baseTint = mix(baseTint, vec3(0.16, 0.24, 0.38), daySnow);
     vec3 litTint = baseTint * mix(vec3(0.68), clamp(localLight, vec3(0.46), vec3(1.80)), 0.70)
                  + vec3(0.60, 0.66, 0.76) * flash;
-    float cover = clamp(streakAcc * mix(0.18, 0.28, rain), 0.0, 0.34);
-    vec3 rgb = litTint * cover + (litTint * 1.30) * clamp(glintAcc * 0.16, 0.0, 0.14);
+    float cover = clamp(streakAcc * mix(0.18, 0.28, rain) * mix(1.0, 2.4, daySnow), 0.0, mix(0.34, 0.58, daySnow));
+    float glintScale = mix(0.16, 0.0, daySnow);
+    vec3 rgb = litTint * cover + (litTint * 1.30) * clamp(glintAcc * glintScale, 0.0, 0.14);
     return vec4(rgb, cover);
 }
 
@@ -405,11 +412,62 @@ vec4 surfaceRainSplashes(vec2 pixel, float scale, float time, float rain, vec4 s
     }
 
     if (splashAcc <= 0.002) return vec4(0.0);
-    vec3 splashTint = mix(vec3(0.78, 0.84, 0.92), vec3(0.44, 0.50, 0.62), ambient.weather.w)
+    float snowBg = ambient.season.x > 1.5 ? smoothstep(0.02, 0.35, ambient.season.y) : 0.0;
+    float daySnow = snowBg * (1.0 - ambient.weather.w);
+    vec3 splashBase = mix(vec3(0.78, 0.84, 0.92), vec3(0.44, 0.50, 0.62), ambient.weather.w);
+    splashBase = mix(splashBase, vec3(0.18, 0.26, 0.40), daySnow);
+    vec3 splashTint = splashBase
                     * mix(vec3(0.65), clamp(localLight, vec3(0.44), vec3(1.70)), 0.68)
                     + vec3(0.60, 0.66, 0.76) * flash;
-    float alpha = clamp(splashAcc * 0.28 * zoomFade, 0.0, 0.30);
+    float alpha = clamp(splashAcc * 0.28 * zoomFade * mix(1.0, 2.1, daySnow), 0.0, mix(0.30, 0.52, daySnow));
     return vec4(splashTint * alpha, alpha);
+}
+
+vec4 wetGroundRipples(float scale, float time, float rain, float water, vec4 surfPos, vec3 localLight, float flash) {
+    float zoomFade = smoothstep(0.20, 0.45, scale);
+    if (zoomFade <= 0.01 || rain <= 0.02 || surfPos.w <= 0.25 || surfPos.w >= 0.75 || ambient.sunLot.w <= 0.0 || ambient.season.x > 1.5)
+        return vec4(0.0);
+
+    float wetMask = ambient.params.y < 0.01 ? clamp(ambient.weather.y, 0.0, 1.0) : water;
+    if (wetMask <= 0.02) return vec4(0.0);
+
+    vec3 surf = lotPoint(surfPos.xy, surfPos.z, true, ambient.frame.xy);
+    float wetStrength = smoothstep(0.02, 0.45, wetMask);
+    float rippleAcc = 0.0;
+
+    for (int layer = 0; layer < 2; layer++) {
+        mat2 rot = layer == 0 ? mat2(0.8660254, 0.5, -0.5, 0.8660254) : mat2(0.5, -0.8660254, 0.8660254, 0.5);
+        float gridScale = layer == 0 ? 2.1 : 3.4;
+        float seed = float(layer) * 41.9;
+        vec2 g = (rot * surf.xy) * gridScale + float(layer) * vec2(17.3, 9.1);
+        vec2 cid = floor(g);
+        float prob = clamp((0.28 + 0.55 * rain) * smoothstep(0.02, 0.35, wetMask), 0.0, 0.85);
+        if (hash12(cid + seed + 3.1) > prob) continue;
+
+        float rate = 0.85 + 0.55 * rain + 0.25 * float(layer);
+        float age = fract(time * rate + hash12(cid + seed + 19.3));
+        const float LIFE = 0.78;
+        if (age >= LIFE) continue;
+
+        float t = age / LIFE;
+        vec2 drop = cid + 0.24 + 0.52 * vec2(hash12(cid + seed + 7.9), hash12(cid + seed + 31.4));
+        float dist = length(g - drop);
+
+        float ringW = (0.032 * gridScale / 2.1) / max(scale, 0.55);
+        float r1 = mix(0.02, 0.34, pow(t, 0.78));
+        float w1 = (1.0 - smoothstep(0.0, ringW, abs(dist - r1))) * smoothstep(0.0, 0.08, t) * pow(1.0 - t, 1.35);
+        float t2 = clamp((t - 0.16) / 0.84, 0.0, 1.0);
+        float r2 = mix(0.02, 0.23, pow(t2, 0.80));
+        float w2 = t > 0.16 ? (1.0 - smoothstep(0.0, ringW * 0.85, abs(dist - r2))) * smoothstep(0.0, 0.10, t2) * pow(1.0 - t2, 1.45) * 0.55 : 0.0;
+        rippleAcc += (w1 + w2) * (layer == 0 ? 1.0 : 0.78);
+    }
+
+    if (rippleAcc <= 0.002) return vec4(0.0);
+    vec3 rippleTint = mix(vec3(0.76, 0.84, 0.94), vec3(0.46, 0.54, 0.68), ambient.weather.w)
+                    * mix(vec3(0.72), clamp(localLight, vec3(0.48), vec3(1.75)), 0.65)
+                    + vec3(0.55, 0.62, 0.75) * flash;
+    float alpha = clamp(rippleAcc * (0.28 + 0.18 * wetStrength) * wetStrength * zoomFade, 0.0, 0.42);
+    return vec4(rippleTint * alpha, alpha);
 }
 
 vec2 lotFromCamera(vec2 camera) {
@@ -455,7 +513,7 @@ vec3 fallenLeafColorSrgb(float hueSeed, float speciesHue) {
     return burgundyLeaf;
 }
 
-vec4 treeFallingLeaves(vec2 q, float scale, float time, vec4 surfPos) {
+vec4 treeFallingLeaves(vec2 q, float scale, float time, vec4 surfPos, vec3 localLight) {
     if (ambient.season.x <= 0.5 || ambient.season.x >= 1.5 || ambient.season.y <= 0.25) return vec4(0.0);
     ivec2 trailSize = textureSize(trailMap, 0);
     ivec2 outSize = textureSize(outFloraMap, 0);
@@ -568,7 +626,10 @@ vec4 treeFallingLeaves(vec2 q, float scale, float time, vec4 surfPos) {
                 float hueSeed = fract(rSpawn * 19.37 + rH * 7.13);
                 vec3 leafCol = fallenLeafColorSrgb(hueSeed, speciesHue);
                 float leafShade = mix(0.78, 1.12, clamp(0.5 - 0.35 * lv + 0.25 * lu, 0.0, 1.0));
-                acc += vec4(leafCol * leafShade * dayDim * alpha, alpha);
+                vec3 leafLight = ambient.params.y < 0.01
+                    ? vec3(dayDim)
+                    : mix(vec3(0.35 * dayDim), clamp(localLight, vec3(0.22), vec3(1.60)), 0.85);
+                acc += vec4(leafCol * leafShade * leafLight * alpha, alpha);
             }
         }
     }
@@ -622,7 +683,13 @@ void main() {
             return;
         }
         cover = clamp(cover * 0.8, 0.0, 0.75) * exposedSnow;
-        vec3 snowTint = vec3(0.95, 0.96, 1.0) * (ambient.params.y < 0.01 ? clamp(ambient.outdoorTint.rgb, vec3(0.0), vec3(1.0)) : vec3(1.0));
+        float ambScaleSnow = ambient.extent.w > 0.5 ? ambient.extent.w : 1.0;
+        ivec2 ambLimSnow = textureSize(ambientMap, 0) - 1;
+        vec3 snowLight = texelFetch(ambientMap, clamp(ivec2(floor(pixel / ambScaleSnow)), ivec2(0), ambLimSnow), 0).rgb * 2.0;
+        vec3 snowShade = ambient.params.y < 0.01
+            ? clamp(ambient.outdoorTint.rgb, vec3(0.0), vec3(1.0))
+            : mix(vec3(0.45), clamp(snowLight, vec3(0.28), vec3(1.65)), 0.78);
+        vec3 snowTint = vec3(0.95, 0.96, 1.0) * snowShade;
         color = vec4(snowTint * cover, cover);
         return;
     }
@@ -639,31 +706,33 @@ void main() {
     float hail = clamp(ambient.seasonExtra2.x, 0.0, 1.0);
     float thunderPulse = clamp(ambient.seasonExtra2.z, 0.0, 1.0);
     float fireflies = clamp(ambient.seasonExtra.w, 0.0, 1.0);
+    float thunderFlash = 0.0;
+    bool hasThunder = rain > 0.0 && (rain > 0.6 || thunderPulse > 0.5);
+    if (hasThunder) {
+        // Synchronized double flicker of lightning over the whole view (matches ambient.frag).
+        float slot = floor(time / 7.0);
+        float stormChance = thunderPulse > 0.5 ? 0.55 : (rain - 0.6) * 1.6;
+        float strikes = step(hash12(vec2(slot, 3.0)), stormChance);
+        float dt = time - slot * 7.0 - 1.0 - 4.0 * hash12(vec2(slot, 7.0));
+        float flash = dt < 0.0 ? 0.0 : exp(-dt * 10.0) + (dt < 0.18 ? 0.0 : 0.7 * exp(-(dt - 0.18) * 9.0));
+        thunderFlash = clamp(flash * strikes, 0.0, 1.0) * 0.28;
+    }
+
     float dripDrive = (!snowing && rain > 0.02) ? rain : 0.0;
-    vec4 eaveDrip = dripDrive > 0.01 ? rooftopEaveDroplets(pixel, q, scale, time, dripDrive) : vec4(0.0);
+    vec4 eaveDrip = dripDrive > 0.01 ? rooftopEaveDroplets(pixel, q, scale, time, dripDrive, localLight, thunderFlash) : vec4(0.0);
 
     float exposed = exposedAt(pixel);
     if (exposed <= 0.01) {
-        color = eaveDrip + reflection * (1.0 - eaveDrip.a);
+        color = eaveDrip + reflection * (1.0 - eaveDrip.a) + vec4(vec3(0.92, 0.94, 1.0) * thunderFlash, 0.0);
         return;
     }
     vec4 rainCol = vec4(0.0);
     if (rain > 0.0) {
-        float thunderFlash = 0.0;
-        bool hasThunder = rain > 0.6 || thunderPulse > 0.5;
-        if (hasThunder) {
-            // Thunderstorm: synchronized double flicker of lightning over the whole view (matches ambient.frag).
-            float slot = floor(time / 7.0);
-            float stormChance = thunderPulse > 0.5 ? 0.55 : (rain - 0.6) * 1.6;
-            float strikes = step(hash12(vec2(slot, 3.0)), stormChance);
-            float dt = time - slot * 7.0 - 1.0 - 4.0 * hash12(vec2(slot, 7.0));
-            float flash = dt < 0.0 ? 0.0 : exp(-dt * 10.0) + (dt < 0.18 ? 0.0 : 0.7 * exp(-(dt - 0.18) * 9.0));
-            thunderFlash = clamp(flash * strikes, 0.0, 1.0) * 0.28 * exposed;
-        }
-
         vec4 rain3d = worldRainCurtains(pixel, q, scale, time, rain, surfPos, localLight, thunderFlash);
         vec4 splashes = surfaceRainSplashes(pixel, scale, time, rain, surfPos, localLight, thunderFlash);
-        rainCol = rain3d + splashes * (1.0 - rain3d.a);
+        vec4 ripples = wetGroundRipples(scale, time, rain, water, surfPos, localLight, thunderFlash);
+        vec4 groundFx = splashes + ripples * (1.0 - splashes.a);
+        rainCol = rain3d + groundFx * (1.0 - rain3d.a);
         cover = rainCol.a;
 
         float hailCover = 0.0;
@@ -681,7 +750,10 @@ void main() {
             hailCover = clamp(hailCover, 0.0, 0.6) * exposed;
         }
         if (hasThunder || hailCover > 0.001) {
-            vec3 hailTint = vec3(0.95, 0.98, 1.0) * (ambient.params.y < 0.01 ? clamp(ambient.outdoorTint.rgb, vec3(0.0), vec3(1.0)) : vec3(1.0));
+            vec3 hailShade = ambient.params.y < 0.01
+                ? clamp(ambient.outdoorTint.rgb, vec3(0.0), vec3(1.0))
+                : mix(vec3(0.48), clamp(localLight, vec3(0.32), vec3(1.70)), 0.76) + vec3(0.50, 0.56, 0.66) * thunderFlash;
+            vec3 hailTint = vec3(0.95, 0.98, 1.0) * hailShade;
             vec4 baseCol = vec4(rainCol.rgb + hailTint * hailCover + vec3(0.92, 0.94, 1.0) * thunderFlash,
                                 clamp(rainCol.a + hailCover, 0.0, 0.75)) + reflection * (1.0 - rainCol.a);
             color = eaveDrip + baseCol * (1.0 - eaveDrip.a);
@@ -691,7 +763,7 @@ void main() {
 
     vec4 airborne = vec4(0.0);
     if (rain <= 0.02) {
-        airborne += treeFallingLeaves(q, scale, time, surfPos);
+        airborne += treeFallingLeaves(q, scale, time, surfPos, localLight);
         if (exposed > 0.5 && fireflies > 0.05) {
             float cell = 320.0;
             vec2 moved = q + vec2(149.0, 83.0);

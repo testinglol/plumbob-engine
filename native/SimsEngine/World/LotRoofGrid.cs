@@ -45,6 +45,21 @@ public static class LotRoofGrid
                 item.Data[(int)ObjectData.Category] == 8));
             roofable[room] = flat && (roomOverride || !rooms.IsOutside(room));
         }
+        var drawn = LotRoofPlan.Read(lot).OnLevel(level).Where(roof => roof.Shape != RoofShape.Dormer).ToArray();
+        if (drawn.Length > 0)
+        {
+            foreach (var room in rooms.RoomIds)
+            {
+                if (!roofable[room]) continue;
+                int tiles = 0, covered = 0;
+                foreach (var tile in rooms.TilesInRoom(room))
+                {
+                    tiles++;
+                    if (drawn.Any(roof => roof.Covers(tile.X, tile.Y))) covered++;
+                }
+                if (covered * 2 >= tiles) roofable[room] = false;
+            }
+        }
         bool Roofable(ushort room) => roofable.GetValueOrDefault(room);
         var grid = new RoofGrid(LotWalls.Size * 2);
         for (var x = 0; x < LotWalls.Size; x++)

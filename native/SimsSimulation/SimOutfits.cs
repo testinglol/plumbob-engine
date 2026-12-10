@@ -6,7 +6,7 @@ namespace SimsSimulation;
 
 internal sealed class SimOutfits
 {
-    internal sealed record Choice(string Appearance, string BodyTexture, string HandTexture);
+    internal sealed record Choice(string Appearance, string BodyTexture, string HandTexture, int Value = -1);
     internal sealed record Context(XPerson Subject, bool Pet, short OutfitType, string SimType, string Skin);
 
     private static readonly string[] CollectionCodes = ["b", "f", "s", "l", "w", "h"];
@@ -46,6 +46,8 @@ internal sealed class SimOutfits
 
         if (dialog.Owner is not XPerson person) throw new InvalidOperationException("Wardrobe dialog owner is not a Sim");
         var outfitType = person.Temporaries[0];
+        if (outfitType is FanRainwear.ClothingTypeRaincoat or FanRainwear.ClothingTypeUmbrella && FanSeasons.IsInstalled(registry))
+            return new Context(person, false, outfitType, string.Empty, string.Empty);
         if (outfitType < 0 || outfitType >= CollectionCodes.Length)
             throw new InvalidOperationException($"Wardrobe collection {outfitType} is outside the Sims.exe clothes table");
         var strings = BodyStrings(person);
@@ -59,16 +61,91 @@ internal sealed class SimOutfits
         return new Context(person, false, outfitType, simType.ToLowerInvariant(), skin.ToLowerInvariant());
     }
 
-    internal Choice[] Choices(Context context) =>
-        WardrobeSuitService.GetChoices(registry, language, context.Subject, context.Pet, context.OutfitType, game)
-            .Select(choice => new Choice(choice.Appearance, choice.BodyTexture, choice.HandTexture))
+    internal Choice[] Choices(Context context)
+    {
+        if (IsFanType(context))
+            return FanChoices(context);
+        return WardrobeSuitService.GetChoices(registry, language, context.Subject, context.Pet, context.OutfitType, game)
+            .Select((choice, index) => new Choice(choice.Appearance, choice.BodyTexture, choice.HandTexture, index))
             .ToArray();
+    }
+
+    internal int StartIndex(Context context, Choice[] choices)
+    {
+        if (!IsFanType(context) || choices.Length == 0) return 0;
+        var person = context.Subject;
+        int current;
+        if (context.OutfitType == FanRainwear.ClothingTypeUmbrella)
+            current = person.PersonData[FanRainwear.UmbrellaField];
+        else
+            current = FanCatalog() is { } catalog && FanRainwear.Resolve(FanRainwear.WearerOf(person), catalog) is { } coat ? coat.Code : 0;
+        return Math.Max(0, Array.FindIndex(choices, choice => choice.Value == current));
+    }
+
+    private static bool IsFanType(Context context) =>
+        !context.Pet && context.OutfitType is FanRainwear.ClothingTypeRaincoat or FanRainwear.ClothingTypeUmbrella && context.SimType.Length == 0;
+
+    private FanRainwear.ICatalog? FanCatalog() => WardrobeSuitService.FanCatalog(registry);
+
+    private Choice[] FanChoices(Context context)
+    {
+        if (FanCatalog() is not { } catalog) return [];
+        if (context.OutfitType == FanRainwear.ClothingTypeUmbrella)
+        {
+            return Enumerable.Range(1, FanRainwear.UmbrellaSuits.Length - 1)
+                .Where(design => catalog.HasSuit(FanRainwear.UmbrellaSuits[design]))
+                .Select(design => new Choice(FanRainwear.UmbrellaSuits[design], string.Empty, string.Empty, design))
+                .ToArray();
+        }
+        var wearer = FanRainwear.WearerOf(context.Subject);
+        return FanRainwear.InstalledCodes(wearer, catalog)
+            .Select(code => new Choice($"seasons-rain{code / 10}", string.Empty, string.Empty, code))
+            .ToArray();
+    }
+
+    private object FanPreview(string session, Context context, Choice choice)
+    {
+        var person = context.Subject;
+        var oldPresentation = person.PresentationCharacter;
+        var oldOutfit = person[PersonData.CurrentOutfit];
+        var oldTryOn = person[PersonData.CostumeTrunkOffsetHouseParty];
+        var character = person.SavedCharacter ?? throw new InvalidDataException($"Sim {person.Id} has no saved character state");
+        if (context.OutfitType == FanRainwear.ClothingTypeUmbrella)
+        {
+            person[PersonData.CurrentOutfit] = 0;
+            person.PresentationCharacter = character with
+            {
+                ExtraParts = character.ExtraParts
+                    .Where(part => !part.Item1.StartsWith("suit-seasons-umbrella", StringComparison.OrdinalIgnoreCase))
+                    .Append((choice.Appearance + ".apr", string.Empty))
+                    .ToList(),
+            };
+        }
+        else
+        {
+            person[PersonData.CurrentOutfit] = FanRainwear.Outfit;
+            person[PersonData.CostumeTrunkOffsetHouseParty] = (short)(FanRainwear.TryOnBase + choice.Value);
+            person.PresentationCharacter = character;
+        }
+        try
+        {
+            var nativeParts = geometry.Build(person, 1, 0, (_, _) => 0, new LotCamera(0, 128, 128));
+            return HouseholdAppearancePreview.Write(session, nativeParts);
+        }
+        finally
+        {
+            person[PersonData.CurrentOutfit] = oldOutfit;
+            person[PersonData.CostumeTrunkOffsetHouseParty] = oldTryOn;
+            person.PresentationCharacter = oldPresentation;
+        }
+    }
 
     internal object Preview(string session, Context context, int index)
     {
         var choices = Choices(context);
         if (index < 0 || index >= choices.Length) throw new ArgumentException("Outfit index is out of range");
         var choice = choices[index];
+        if (IsFanType(context)) return FanPreview(session, context, choice);
         var person = context.Subject;
         var oldPresentation = person.PresentationCharacter;
         var oldOutfit = person[PersonData.CurrentOutfit];

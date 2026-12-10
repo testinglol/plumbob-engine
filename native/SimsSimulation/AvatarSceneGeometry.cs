@@ -185,6 +185,8 @@ internal sealed class AvatarSceneGeometry
     private readonly Dictionary<string, Mesh> meshes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, TextureSource> textureCache = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string>? textureStemByLower;
+    private bool? fanSeasonsInstalled;
+    private FanRainwear.Catalog? fanRainwearCatalog;
     private readonly Dictionary<(byte R, byte G, byte B), (byte[] Bytes, string Hash)> plumbobTextures = [];
     private readonly Dictionary<(IffFile File, ushort ChunkId), IReadOnlyList<string>> bodyStringsCache = [];
     private readonly Dictionary<string, SkateMesh> skateMeshes = new(StringComparer.OrdinalIgnoreCase);
@@ -242,6 +244,8 @@ internal sealed class AvatarSceneGeometry
             if (seenSignatures.Add(info.Signature)) uniqueSkeletons.Add(info);
         }
     }
+
+    private bool FanSeasonsInstalled => fanSeasonsInstalled ??= FanSeasons.IsInstalled(registry);
 
     internal static AvatarSceneGeometry For(string gameRoot, ObjectRegistry registry) =>
         Instances.GetValue(registry, _ => new AvatarSceneGeometry(gameRoot, registry));
@@ -326,7 +330,7 @@ internal sealed class AvatarSceneGeometry
             }
             if (source is null && (item.Role == RoleBody || normalizedName.StartsWith("b", StringComparison.OrdinalIgnoreCase)))
             {
-                var fallback = BodyFallback(normalizedName) ?? BodyFallbackByMarker(PersonFallbackMarker(person));
+                var fallback = BodyFallbackByMarker(PersonFallbackMarker(person));
                 source = fallback is null ? null : appearances.GetValueOrDefault(fallback);
             }
             if (source is null && item.Role == RoleHead && bodySuppliesHead)
@@ -910,7 +914,8 @@ internal sealed class AvatarSceneGeometry
         return (tileX, tileY, altitude, rootDirection);
     }
 
-    private string? ResolveCategorySuit(IReadOnlyList<string>? values, int index, char category, int? fallbackIndex = null)
+    private string? ResolveCategorySuit(IReadOnlyList<string>? values, int index, char category, bool female, bool child,
+        int? fallbackIndex = null)
     {
         if (values is null) return null;
         static string StripComment(string value)
@@ -919,7 +924,7 @@ internal sealed class AvatarSceneGeometry
             return (semicolon >= 0 ? value[..semicolon] : value).Trim();
         }
         var existing = values.Count > index ? StripComment(values[index]) : "";
-        if (existing.Equals("ADDED", StringComparison.OrdinalIgnoreCase)) existing = "";
+        if (existing.Equals("ADDED", StringComparison.OrdinalIgnoreCase) || !FitsWearer(existing, category, female, child)) existing = "";
         if (existing.Length == 0 && fallbackIndex is { } fallback && values.Count > fallback)
         {
             existing = StripComment(values[fallback]);
@@ -956,13 +961,22 @@ internal sealed class AvatarSceneGeometry
         return null;
     }
 
+    private static bool FitsWearer(string suit, char category, bool female, bool child)
+    {
+        if (suit.Length < 6 || char.ToLowerInvariant(suit[0]) != category ||
+            !char.IsDigit(suit[1]) || !char.IsDigit(suit[2]) || !char.IsDigit(suit[3])) return true;
+        var gender = char.ToLowerInvariant(suit[4]);
+        var age = char.ToLowerInvariant(suit[5]);
+        return (gender == 'u' || gender == (female ? 'f' : 'm')) && age == (child ? 'c' : 'a');
+    }
+
     internal string? ResolveSimCategorySuit(XPerson person, char categoryPrefix, int bodyStringIndex)
     {
         char lowerCategory = char.ToLowerInvariant(categoryPrefix);
         var values = ReadBodyStrings(person);
-        if (ResolveCategorySuit(values, bodyStringIndex, lowerCategory) is { Length: > 0 } resolved) return resolved;
         var child = PersonAgeCategory.IsChild(person[PersonData.PersonAge]);
         var female = person[PersonData.Gender] != 0;
+        if (ResolveCategorySuit(values, bodyStringIndex, lowerCategory, female, child) is { Length: > 0 } resolved) return resolved;
         var prefix = child ? (female ? "fc" : "mc") : (female ? "fa" : "ma");
         var skin = values is { Count: > 14 } ? values[14].Split(';')[0].Trim().ToLowerInvariant() : "lgt";
         if (skin.Length == 0) skin = "lgt";
@@ -1183,11 +1197,11 @@ internal sealed class AvatarSceneGeometry
             switch (currentOutfit)
             {
                 case 1:
-                    if (ResolveCategorySuit(values, 15, 'f') is { } formal && formal.Length > 0)
+                    if (ResolveCategorySuit(values, 15, 'f', isFemale, isChild) is { } formal && formal.Length > 0)
                         body = ParseSuitSpecification(formal);
                     break;
                 case 2:
-                    if (ResolveCategorySuit(values, 31, 's', fallbackIndex: 16) is { } swim && swim.Length > 0)
+                    if (ResolveCategorySuit(values, 31, 's', isFemale, isChild, fallbackIndex: 16) is { } swim && swim.Length > 0)
                         body = ParseSuitSpecification(swim);
                     break;
                 case 3:
@@ -1222,7 +1236,8 @@ internal sealed class AvatarSceneGeometry
                         if (nudeBody.Length > 0 && !nudeBody.Equals("ADDED", StringComparison.OrdinalIgnoreCase))
                             body = ParseSuitSpecification(nudeBody);
                     }
-                    else if (nudeOverride.Length > 0 && !nudeOverride.Equals("ADDED", StringComparison.OrdinalIgnoreCase))
+                    else if (nudeOverride.Length > 0 && !nudeOverride.Equals("ADDED", StringComparison.OrdinalIgnoreCase) &&
+                        FitsWearer(nudeOverride, 'f', isFemale, isChild))
                     {
                         body = ParseSuitSpecification(nudeOverride);
                     }
@@ -1240,7 +1255,8 @@ internal sealed class AvatarSceneGeometry
                 case 5:
                 {
                     var explicitPajama = BodyString(values, 32);
-                    if (explicitPajama.Length > 0 && !explicitPajama.Equals("ADDED", StringComparison.OrdinalIgnoreCase))
+                    if (explicitPajama.Length > 0 && !explicitPajama.Equals("ADDED", StringComparison.OrdinalIgnoreCase) &&
+                        FitsWearer(explicitPajama, 'l', isFemale, isChild))
                     {
                         body = ParseSuitSpecification(explicitPajama);
                     }
@@ -1248,7 +1264,7 @@ internal sealed class AvatarSceneGeometry
                         ? (ApplyBody("pjs$gchd", "pajama$g$c") || ApplyBody("pjs$gchd", "pjs$g$c"))
                         : ApplyBody("pajama$g$b", "pajama$g$c")))
                     {
-                        if (ResolveCategorySuit(values, 32, 'l') is { } pajamas && pajamas.Length > 0)
+                        if (ResolveCategorySuit(values, 32, 'l', isFemale, isChild) is { } pajamas && pajamas.Length > 0)
                             body = ParseSuitSpecification(pajamas);
                     }
                     break;
@@ -1283,13 +1299,24 @@ internal sealed class AvatarSceneGeometry
                     break;
                 }
                 case 17:
-                    if (ResolveCategorySuit(values, 33, 'w') is { } winter && winter.Length > 0)
+                    if (ResolveCategorySuit(values, 33, 'w', isFemale, isChild) is { } winter && winter.Length > 0)
                         body = ParseSuitSpecification(winter);
                     break;
                 case 18:
-                    if (ResolveCategorySuit(values, 34, 'h') is { } highFashion && highFashion.Length > 0)
+                    if (ResolveCategorySuit(values, 34, 'h', isFemale, isChild) is { } highFashion && highFashion.Length > 0)
                         body = ParseSuitSpecification(highFashion);
                     break;
+                case FanRainwear.Outfit when FanSeasonsInstalled:
+                {
+                    var wearer = new FanRainwear.Wearer(unchecked((uint)(person.TypeRecord?.Key ?? 0)), isChild, isFemale, bodyFit, skin,
+                        person.PersonData[FanRainwear.CoatField], person[PersonData.CostumeTrunkOffsetHouseParty]);
+                    fanRainwearCatalog ??= new FanRainwear.Catalog(
+                        name => appearances.ContainsKey(NormalizeAppearance(name)),
+                        name => (textureStemByLower ??= BuildTextureStemMap()).ContainsKey(name.ToLowerInvariant()));
+                    if (FanRainwear.Resolve(wearer, fanRainwearCatalog) is { } coat)
+                        ApplyBody(coat.Suit, coat.Texture);
+                    break;
+                }
                 case 55:
                 case 56:
                 {

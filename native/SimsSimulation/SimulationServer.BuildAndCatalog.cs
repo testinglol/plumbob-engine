@@ -295,6 +295,30 @@ internal sealed partial class SimulationServer
         return currentLot;
     }
 
+    private sealed class QuotingFamilyBudget(IFamilyBudget funds) : IFamilyBudget
+    {
+        public int ReadFamilyBudget() => funds.ReadFamilyBudget();
+        public void AlterFamilyBudget(int expenseType, int amount) { }
+    }
+
+    private bool foundationQuoteOnly;
+
+    private object FoundationPreview(JsonElement request)
+    {
+        var command = request.TryGetProperty("command", out var commandValue) ? commandValue.GetString() : null;
+        if (command is not ("FOUNDATION_RECT" or "FOUNDATION_ERASE" or "FOUNDATION_STEPS" or "FOUNDATION_STEPS_ERASE" or "FOUNDATION_HOUSE" or "FOUNDATION_HOUSE_ERASE"))
+            throw new ArgumentException("Unsupported foundation preview command");
+        foundationQuoteOnly = true;
+        try
+        {
+            return ArchitectureCommand(request);
+        }
+        finally
+        {
+            foundationQuoteOnly = false;
+        }
+    }
+
     private sealed class UnconstrainedFamilyBudget : IFamilyBudget
     {
         public int ReadFamilyBudget() => int.MaxValue / 2;
@@ -576,6 +600,7 @@ internal sealed partial class SimulationServer
         current.LotTerrain = currentLot.Find(ResourceType.Parse("Arry"), 0) is not null
             ? LotTerrain.Read(currentLot)
             : null;
+        current.LotFoundation = LotFoundation.Read(currentLot);
         current.LotTileFlags = EffectiveLotTiles(currentLot, current);
         current.LoadRoomMaps(ReadRoomMaps(currentLot));
         current.RefreshSavedPortalWallStyles();
@@ -761,16 +786,345 @@ internal sealed partial class SimulationServer
                 throw new ArgumentException("Roof pitch must be a finite number");
             changed |= roof.SetPitch(pitch);
         }
-        if (changed)
+        var plan = LotRoofPlan.Read(currentLot);
+        var planChanged = false;
+        if (request.TryGetProperty("auto", out var autoValue))
         {
-            var updated = roof.WriteTo(currentLot);
-            undoStack.Push(new ArchitectureEdit(currentLot, updated, 0));
+            if (autoValue.ValueKind != JsonValueKind.Number || !autoValue.TryGetInt32(out var autoIndex) ||
+                autoIndex is < 0 or > (int)AutoRoofStyle.None)
+                throw new ArgumentException("Unknown automatic roof style");
+            planChanged |= plan.SetAuto((AutoRoofStyle)autoIndex);
+        }
+        if (request.TryGetProperty("trim", out var trimValue))
+        {
+            if (trimValue.ValueKind != JsonValueKind.Number || !trimValue.TryGetInt32(out var trimIndex) ||
+                trimIndex is < 0 or > (int)RoofTrim.Thick)
+                throw new ArgumentException("Unknown roof trim");
+            planChanged |= plan.SetTrim((RoofTrim)trimIndex);
+        }
+        if (request.TryGetProperty("trimColor", out var trimColorValue))
+        {
+            if (trimColorValue.ValueKind != JsonValueKind.Number || !trimColorValue.TryGetInt32(out var colorIndex) ||
+                colorIndex is < 0 or > (int)RoofTrimColor.White)
+                throw new ArgumentException("Unknown roof trim colour");
+            planChanged |= plan.SetTrimColor((RoofTrimColor)colorIndex);
+        }
+        var erased = 0;
+        var charge = 0;
+        string? refusal = null;
+        var selectionBefore = roofSelection;
+        if (request.TryGetProperty("bake", out var bakeValue) && bakeValue.ValueKind == JsonValueKind.True)
+        {
+            var generated = Enumerable.Range(1, Stories)
+                .SelectMany(level => RoofFootprint.AutoRoofs(currentLot, level, current.WalkOrder, AutoRoofStyle.Gable))
+                .Select(piece => piece with { Pitch = roof.Pitch })
+                .ToArray();
+            var autoChanged = plan.SetAuto(AutoRoofStyle.None);
+            planChanged |= autoChanged | plan.Bake(generated) > 0;
+            roofSelection = null;
+        }
+        if (request.TryGetProperty("pick", out var pickValue))
+            roofSelection = pickValue.ValueKind == JsonValueKind.Array ? PickRoof(currentLot, plan, pickValue, roof.Pitch) : null;
+        if (request.TryGetProperty("edit", out var editValue) && editValue.ValueKind == JsonValueKind.Object)
+        {
+            if (roofSelection is not { } chosen || plan.Find(chosen) is not { } old)
+                throw new InvalidOperationException("Select a roof first");
+            if (editValue.TryGetProperty("delete", out var deleteValue) && deleteValue.ValueKind == JsonValueKind.True)
+            {
+                charge -= DormerWindowPrice(old.Window);
+                planChanged |= plan.Remove(old);
+                erased = 1;
+                roofSelection = null;
+            }
+            else
+            {
+                var updated = old;
+                if (editValue.TryGetProperty("pitch", out var piecePitch))
+                {
+                    if (piecePitch.ValueKind != JsonValueKind.Number || !piecePitch.TryGetSingle(out var value) || !float.IsFinite(value))
+                        throw new ArgumentException("Roof pitch must be a finite number");
+                    if (old.Shape == RoofShape.Dormer) refusal = "Dormers follow the pitch of the roof they sit on.";
+                    else updated = updated with { Pitch = Math.Clamp(value, 0f, LotRoof.MaxPitch) };
+                }
+                if (editValue.TryGetProperty("turn", out var turnValue))
+                {
+                    if (turnValue.ValueKind != JsonValueKind.Number || !turnValue.TryGetInt32(out var steps))
+                        throw new ArgumentException("Roof turn must be a whole number");
+                    var count = DrawnRoof.FacingCount(old.Shape);
+                    if (old.Shape != RoofShape.Dormer) updated = updated with { Facing = ((updated.Facing + steps) % count + count) % count };
+                }
+                if (editValue.TryGetProperty("edge", out var edgeValue))
+                {
+                    if (edgeValue.ValueKind != JsonValueKind.Number || !edgeValue.TryGetInt32(out var edgeIndex) ||
+                        edgeIndex is < 0 or > (int)RoofEdge.White)
+                        throw new ArgumentException("Unknown roof trim");
+                    updated = updated with { Edge = (RoofEdge)edgeIndex };
+                }
+                planChanged |= plan.Replace(old, updated);
+                roofSelection = updated;
+            }
+        }
+        if (request.TryGetProperty("erase", out var eraseValue) && eraseValue.ValueKind == JsonValueKind.Object)
+        {
+            var area = ReadRoofRectangle(eraseValue, RoofShape.Gable);
+            charge -= plan.Overlapping(area.Level, area.X, area.Y, area.Width, area.Depth).Sum(gone => DormerWindowPrice(gone.Window));
+            erased = plan.Erase(area.Level, area.X, area.Y, area.Width, area.Depth);
+            planChanged |= erased > 0;
+        }
+        if (request.TryGetProperty("draw", out var drawValue) && drawValue.ValueKind == JsonValueKind.Object)
+        {
+            var drawn = ReadRoofRectangle(drawValue, null);
+            if (drawn.Shape != RoofShape.Dormer)
+            {
+                refusal = RoofSupportRefusal(currentLot, drawn);
+                if (refusal is null) planChanged |= plan.Add(drawn with { Pitch = roof.Pitch });
+            }
+            else
+            {
+                var placed = PlaceDormer(currentLot, plan, drawn, ReadDormerWindow(drawValue), roof.Pitch);
+                refusal = placed.Refusal;
+                if (placed.Roof is { } dormer)
+                {
+                    var cost = DormerWindowPrice(dormer.Window) - (placed.Replaced is { } old ? DormerWindowPrice(old.Window) : 0);
+                    if (cost > 0 && cost > budget.ReadFamilyBudget()) refusal = "You can't afford that window.";
+                    else
+                    {
+                        var added = placed.Replaced is { } replaced ? plan.Replace(replaced, dormer) : plan.Add(dormer);
+                        if (added) charge += cost;
+                        planChanged |= added;
+                    }
+                }
+            }
+        }
+        var previewChanged = false;
+        if (request.TryGetProperty("preview", out var previewValue))
+        {
+            var previous = roofPreview;
+            if (previewValue.ValueKind == JsonValueKind.Object)
+            {
+                var previewPlan = LotRoofPlan.Read(currentLot);
+                var erasing = previewValue.TryGetProperty("erase", out var eraseFlag) && eraseFlag.ValueKind == JsonValueKind.True;
+                var ghost = ReadRoofRectangle(previewValue, erasing ? RoofShape.Gable : null);
+                var placed = !erasing && ghost.Shape == RoofShape.Dormer
+                    ? PlaceDormer(currentLot, previewPlan, ghost, ReadDormerWindow(previewValue), roof.Pitch)
+                    : default;
+                refusal = erasing ? null : ghost.Shape == RoofShape.Dormer ? placed.Refusal : RoofSupportRefusal(currentLot, ghost);
+                var doomed = erasing ? previewPlan.Overlapping(ghost.Level, ghost.X, ghost.Y, ghost.Width, ghost.Depth).ToArray() : [];
+                var hovering = previewValue.TryGetProperty("hover", out var hoverFlag) && hoverFlag.ValueKind == JsonValueKind.True;
+                var refused = !erasing && !hovering && refusal is not null;
+                if (erasing ? doomed.Length == 0 : (ghost.Shape == RoofShape.Dormer && placed.Roof is null) || (hovering && roofSelection is not null))
+                {
+                    roofPreview = null;
+                    previewChanged = previous is not null;
+                }
+                else
+                {
+                    if (placed is { Roof: { } dormer, Replaced: { } replaced }) previewPlan.Replace(replaced, ghost = dormer);
+                    else if (placed.Roof is { } fresh) previewPlan.Add(ghost = fresh);
+                    else if (!erasing) previewPlan.Add(ghost = ghost with { Pitch = roof.Pitch });
+                    var previewLot = erasing ? LotRoofPlan.WithErasing(currentLot, doomed)
+                        : LotRoofPlan.WithGhost(previewPlan.WriteTo(currentLot), ghost);
+                    if (refused) previewLot = LotRoofPlan.WithErasing(previewLot, [ghost]);
+                    var key = (erasing ? ghost with { Facing = -1 } : ghost, roof.Pitch, roof.Style, refused);
+                    previewChanged = previous is not { } old || !ReferenceEquals(old.Base, currentLot) || old.Key != key;
+                    if (previewChanged) roofPreview = (currentLot, previewLot, key);
+                }
+            }
+            else
+            {
+                roofPreview = null;
+                previewChanged = previous is not null;
+            }
+        }
+        if (changed || planChanged)
+        {
+            var updated = planChanged ? plan.WriteTo(currentLot) : currentLot;
+            if (changed) updated = roof.WriteTo(updated);
+            if (charge != 0) budget.AlterFamilyBudget(WallpaperTool.ExpenseCategory, charge);
+            undoStack.Push(new ArchitectureEdit(currentLot, updated, charge));
             redoStack.Clear();
             lot = updated;
             lotValuationEdited = true;
+            roofPreview = null;
         }
+        previewChanged |= roofSelection != selectionBefore;
         var styleIndex = styles.ToList().FindIndex(style => string.Equals(style, roof.Style, StringComparison.OrdinalIgnoreCase));
-        return new { applied = true, changed, roofStyle = roof.Style, roofStyleIndex = styleIndex >= 0 ? styleIndex : 0, roofPitch = roof.Pitch, canUndo = undoStack.Count > 0, canRedo = redoStack.Count > 0 };
+        return new
+        {
+            applied = true,
+            changed = changed || planChanged,
+            previewChanged,
+            roofSelected = SelectedRoofState(),
+            erased,
+            roofStyle = roof.Style,
+            roofStyleIndex = styleIndex >= 0 ? styleIndex : 0,
+            roofPitch = roof.Pitch,
+            roofAuto = (int)plan.Shown,
+            roofTrim = (int)plan.Trim,
+            roofTrimColor = (int)plan.TrimColor,
+            refusal,
+            charge,
+            budget = budget.ReadFamilyBudget(),
+            canUndo = undoStack.Count > 0,
+            canRedo = redoStack.Count > 0,
+        };
+    }
+
+    private (IffFile Base, IffFile Lot, (DrawnRoof Roof, float Pitch, string Style, bool Refused) Key)? roofPreview;
+    private DrawnRoof? roofSelection;
+    private (IffFile Base, DrawnRoof Roof, IffFile Lot)? roofSelectionLot;
+
+    private DrawnRoof? SelectedRoof => roofSelection is { } chosen && lot is { } current ? LotRoofPlan.Read(current).Find(chosen) : null;
+
+    private object? SelectedRoofState() => SelectedRoof is { } chosen && lot is { } current
+        ? new
+        {
+            shape = (int)chosen.Shape,
+            pitch = chosen.Pitch ?? LotRoof.Read(current).Pitch,
+            edge = chosen.Edge is { } edge ? (int?)edge : null,
+        }
+        : null;
+
+    private IffFile? SelectionLot(IffFile current)
+    {
+        if (SelectedRoof is not { } chosen) return null;
+        if (roofSelectionLot is { } cached && ReferenceEquals(cached.Base, current) && cached.Roof == chosen) return cached.Lot;
+        var marked = LotRoofPlan.WithSelection(current, chosen);
+        roofSelectionLot = (current, chosen, marked);
+        return marked;
+    }
+
+    private DrawnRoof? PickRoof(IffFile currentLot, LotRoofPlan plan, JsonElement samples, float lotPitch)
+    {
+        const float StoryHeight = 2.95f;
+        var count = 0;
+        foreach (var sample in samples.EnumerateArray())
+        {
+            if (++count > 256) break;
+            if (sample.ValueKind != JsonValueKind.Array || sample.GetArrayLength() != 3) throw new ArgumentException("Roof pick sample is invalid");
+            var x = sample[0].GetInt32();
+            var y = sample[1].GetInt32();
+            var altitude = sample[2].GetSingle();
+            DrawnRoof? best = null;
+            var bestTop = float.NegativeInfinity;
+            for (var level = Stories; level >= 1; level--)
+            {
+                var floor = level * StoryHeight;
+                if (floor > altitude + 0.05f || RoofCoverage(currentLot, level) is not { } coverage) continue;
+                foreach (var candidate in plan.OnLevel(level))
+                {
+                    if (coverage.SurfaceHeight(candidate, x + 0.5f, y + 0.5f, lotPitch) is not { } height) continue;
+                    var top = floor + height;
+                    if (top >= altitude - 0.2f && top > bestTop) (best, bestTop) = (candidate, top);
+                }
+                if (best is not null) return best;
+            }
+        }
+        return null;
+    }
+    private (IffFile Lot, Dictionary<int, LotRoofCoverage> Levels)? roofCoverage;
+
+    private readonly Dictionary<uint, (int Width, int Height)?> dormerWindowSizes = [];
+
+    private LotRoofCoverage? RoofCoverage(IffFile currentLot, int level)
+    {
+        if (roofCoverage is not { } cached || !ReferenceEquals(cached.Lot, currentLot))
+            roofCoverage = cached = (currentLot, LotRoofCoverage.Build(currentLot, Stories, world?.WalkOrder ?? []));
+        return cached.Levels.GetValueOrDefault(level);
+    }
+
+    private (DrawnRoof? Roof, DrawnRoof? Replaced, string? Refusal) PlaceDormer(IffFile currentLot, LotRoofPlan plan, DrawnRoof target,
+        uint window, float pitch)
+    {
+        var coverage = RoofCoverage(currentLot, target.Level);
+        var existing = window != 0 ? plan.DormerAt(target.Level, target.X, target.Y) : null;
+        if ((existing ?? coverage?.PlaceDormer(target.Level, target.X, target.Y, pitch)) is not { } dormer || coverage is null)
+            return (null, null, null);
+        dormer = dormer with { Pitch = dormer.Pitch ?? pitch };
+        if (window == 0) return (dormer, null, null);
+        if (existing is { } same && same.Window == window) return (null, null, null);
+        if (DormerWindowSize(window) is not { } size)
+            return (null, null, "Only windows can go in a dormer.");
+        if (coverage.DormerRiseForWindow(dormer, pitch, size.Width, size.Height) is not { } rise)
+            return (null, null, size.Width > RoofShapeMesh.WallPixelsPerTile + RoofShapeMesh.WindowOverhangPixels * 2
+                ? "That window is too wide for a dormer."
+                : "That window is too tall for a dormer on this roof.");
+        return (dormer with { Window = window, Rise = rise }, existing, null);
+    }
+
+    private static uint ReadDormerWindow(JsonElement value) =>
+        value.TryGetProperty("window", out var field) && field.ValueKind == JsonValueKind.Number && field.TryGetUInt32(out var guid) ? guid : 0;
+
+    private ObjectCatalogEntry? DormerWindowEntry(uint guid) =>
+        guid != 0 && registry?.Find(guid) is { } entry &&
+        ObjectCatalog.TryGetEntry(entry, language, CurrentCatalogLotType(), out var item) && item is not null &&
+        (item.Categories & (1 << OriginalWindowCategory)) != 0
+            ? item
+            : null;
+
+    private const int OriginalWindowCategory = 9;
+
+    private int DormerWindowPrice(uint guid) => DormerWindowEntry(guid)?.Price ?? 0;
+
+    private (int Width, int Height)? DormerWindowSize(uint guid)
+    {
+        if (dormerWindowSizes.TryGetValue(guid, out var cached)) return cached;
+        (int Width, int Height)? size = null;
+        if (DormerWindowEntry(guid) is { } item && ObjectCatalog.RenderWallObject(item.Source) is { } art &&
+            SceneExporter.FlattenWallObject(art.Canvas, art.Width, art.Height) is { } flat)
+            size = (flat.Width, flat.Height);
+        return dormerWindowSizes[guid] = size;
+    }
+
+    private const int RoofOverhang = 1;
+
+    private static string? RoofSupportRefusal(IffFile lot, DrawnRoof roof)
+    {
+        if (!LotWalls.HasStoredArray(lot, roof.Level)) return "Roofs need walls underneath to hold them up.";
+        var walls = LotWalls.Read(lot, roof.Level);
+        var rooms = RoomMap.Build(lot, roof.Level, LotWalls.Size, LotWalls.Size);
+        bool Enclosed(ushort room) => room != RoomMap.NoRoom && !rooms.IsOutside(room);
+        var supported = 0;
+        var indoors = new List<(int X, int Y)>();
+        var walled = new List<(int X, int Y)>();
+        for (var y = roof.Y; y < roof.Bottom; y++)
+        for (var x = roof.X; x < roof.Right; x++)
+        {
+            var inside = Enclosed(rooms.RoomAt(x, y)) ||
+                rooms.AdjacentRoomsAtTile(x, y) is { } pair && (Enclosed(pair.First) || Enclosed(pair.Second));
+            if (inside) indoors.Add((x, y));
+            else if (walls[x, y][0] != 0) walled.Add((x, y));
+            else continue;
+            supported++;
+        }
+        if (supported * 2 < roof.Width * roof.Depth) return "Roofs need walls underneath to hold them up.";
+        var held = indoors.Count > 0 ? indoors : walled;
+        return roof.X < held.Min(tile => tile.X) - RoofOverhang || roof.Y < held.Min(tile => tile.Y) - RoofOverhang ||
+               roof.Right - 1 > held.Max(tile => tile.X) + RoofOverhang || roof.Bottom - 1 > held.Max(tile => tile.Y) + RoofOverhang
+            ? "Roofs can't reach this far past the walls."
+            : null;
+    }
+
+    private DrawnRoof ReadRoofRectangle(JsonElement value, RoofShape? fixedShape)
+    {
+        int Field(string name)
+        {
+            if (!value.TryGetProperty(name, out var field) || field.ValueKind != JsonValueKind.Number || !field.TryGetInt32(out var number))
+                throw new ArgumentException($"Roof rectangle needs a whole-number {name}");
+            return number;
+        }
+        int OptionalField(string name, int fallback) =>
+            value.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.Number && field.TryGetInt32(out var number) ? number : fallback;
+        int x = Field("x"), y = Field("y"), width = Field("width"), depth = Field("depth"), level = Field("level");
+        var shapeIndex = fixedShape is { } fixedValue ? (int)fixedValue : Field("shape");
+        if (shapeIndex is < 0 or > (int)RoofShape.Dormer) throw new ArgumentException("Unknown roof shape");
+        var shape = (RoofShape)shapeIndex;
+        var facing = OptionalField("facing", DrawnRoof.DefaultFacing(shape, width, depth));
+        if (facing < 0 || facing >= DrawnRoof.FacingCount(shape)) throw new ArgumentException("Roof facing is out of range");
+        if (level < 1 || level > Stories) throw new ArgumentException("Roofs must sit on a built story");
+        if (width < 1 || depth < 1 || x < 1 || y < 1 || x + width > LotWidth - 1 || y + depth > LotWidth - 1)
+            throw new ArgumentException("Roofs must stay inside the lot");
+        return new DrawnRoof(level, x, y, width, depth, shape, facing);
     }
 
     private object ArchitectureHistory(bool undo)
@@ -1021,7 +1375,7 @@ internal sealed partial class SimulationServer
             using var batchDoc = JsonSerializer.SerializeToDocument(new { commands = new[] { request } });
             return ArchitectureBatch(batchDoc.RootElement);
         }
-        if (command is not ("FLOOR_RECT" or "FLOOR_FILL" or "FLOOR_FILL_ERASE" or "POOL_RECT" or "POOL_ERASE" or "WATER_RECT" or "WATER_ERASE" or "WALL_LINE" or "WALL_RECT" or "WALL_ERASE" or "WALL_STROKE" or "PATTERN_DOT" or "PATTERN_ERASE" or "PATTERN_FILL" or "PATTERN_FILL_ERASE")) throw new NotSupportedException($"Native architecture command '{command}' is not implemented");
+        if (command is not ("FLOOR_RECT" or "FLOOR_FILL" or "FLOOR_FILL_ERASE" or "POOL_RECT" or "POOL_ERASE" or "WATER_RECT" or "WATER_ERASE" or "WALL_LINE" or "WALL_RECT" or "WALL_ERASE" or "WALL_STROKE" or "PATTERN_DOT" or "PATTERN_ERASE" or "PATTERN_FILL" or "PATTERN_FILL_ERASE" or "FOUNDATION_RECT" or "FOUNDATION_ERASE" or "FOUNDATION_STEPS" or "FOUNDATION_STEPS_ERASE" or "FOUNDATION_HOUSE" or "FOUNDATION_HOUSE_ERASE" or "FOUNDATION_PAINT" or "FOUNDATION_PAINT_ERASE")) throw new NotSupportedException($"Native architecture command '{command}' is not implemented");
         int Number(string name) => request.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var parsed)
             ? parsed : throw new ArgumentException($"{name} must be an integer");
         bool IsWaterBuildModeObject(int guid)
@@ -1096,6 +1450,70 @@ internal sealed partial class SimulationServer
                 RefreshWorldRoomMaps(current, lot);
             }
             return new { applied = poolResult.Applied, command, changed = poolResult.Changed, charge = poolResult.Charge, insufficientFunds = poolResult.InsufficientFunds, refused = poolResult.Refused, canUndo = undoStack.Count > 0, canRedo = redoStack.Count > 0, budget = budget.ReadFamilyBudget() };
+        }
+        if (command is "FOUNDATION_RECT" or "FOUNDATION_ERASE" or "FOUNDATION_STEPS" or "FOUNDATION_STEPS_ERASE" or "FOUNDATION_HOUSE" or "FOUNDATION_HOUSE_ERASE" or "FOUNDATION_PAINT" or "FOUNDATION_PAINT_ERASE")
+        {
+            if (Number("level") != 1) throw new ArgumentException("Foundations can only be built on the ground floor");
+            var foundationX = Number("x");
+            var foundationY = Number("y");
+            var foundationDeltaX = Number("x2");
+            var foundationDeltaY = Number("y2");
+            if (Math.Abs((long)foundationDeltaX) > 128 || Math.Abs((long)foundationDeltaY) > 128)
+                throw new ArgumentException("Foundation rectangle extent is outside the lot");
+            var foundationHeight = request.TryGetProperty("height", out _) ? Number("height") : LotFoundation.DefaultUnits;
+            if (!LotFoundation.HeightChoices.Contains(foundationHeight)) throw new ArgumentException("Unsupported foundation height");
+            var paintErase = command == "FOUNDATION_PAINT_ERASE";
+            var foundationPattern = paintErase ? LotFoundation.DefaultPattern
+                : request.TryGetProperty("pattern", out _) ? Number("pattern") : LotFoundation.DefaultPattern;
+            if (foundationPattern is <= 0 or >= 65534) throw new ArgumentException("Unsupported foundation pattern");
+            var foundationWallpapers = wallpaperCatalogCache ??= WallpaperCatalog.Open(game, language);
+            var foundationBasePrice = foundationPattern >= 256 ? foundationWallpapers.Price(foundationPattern) : 0;
+            var (effectiveFoundationPattern, updatedFoundationWallMap) = ResolveDynamicLotMaterial(
+                currentLot,
+                ResourceType.Parse("WALm"),
+                foundationPattern,
+                WallpaperCatalog.DynamicEntries(game),
+                id => foundationWallpapers.SetDynamicPrice(id, foundationBasePrice));
+            var foundationLayer = LotFoundation.Read(currentLot);
+            var foundationTerrain = LotTerrain.Read(currentLot);
+            var foundationLotTiles = EffectiveLotTiles(currentLot, current);
+            var foundationStories = LotTiles.BuiltStories(currentLot, current.WalkOrder);
+            IFamilyBudget foundationFunds = foundationQuoteOnly ? new QuotingFamilyBudget(budget) : budget;
+            var leveller = new TerrainTool(current, foundationTerrain, foundationFunds, (floorCatalog ??= FloorCatalog.Open(game, language)).TerrainPrice(),
+                foundationLotTiles, LotPool.Read(currentLot),
+                Enumerable.Range(1, foundationStories).Select(lvl => LotFloors.Read(currentLot, lvl)).ToArray(),
+                Enumerable.Range(1, foundationStories).Select(lvl => LotWalls.Read(currentLot, lvl)).ToArray(),
+                LotWater.Read(currentLot));
+            var foundationTool = new FoundationTool(current, foundationLayer, foundationLotTiles, foundationTerrain,
+                LotWalls.Read(currentLot, 1), LotPool.Read(currentLot), LotWater.Read(currentLot), foundationFunds, leveller);
+            var toX = checked(foundationX + foundationDeltaX);
+            var toY = checked(foundationY + foundationDeltaY);
+            var foundationResult = command switch
+            {
+                "FOUNDATION_RECT" or "FOUNDATION_ERASE" => foundationTool.Rectangle(foundationX, foundationY, toX, toY, command == "FOUNDATION_ERASE",
+                    foundationHeight, (ushort)effectiveFoundationPattern),
+                "FOUNDATION_HOUSE" or "FOUNDATION_HOUSE_ERASE" => foundationTool.House(foundationX, foundationY, command == "FOUNDATION_HOUSE_ERASE",
+                    foundationHeight, (ushort)effectiveFoundationPattern),
+                "FOUNDATION_PAINT" or "FOUNDATION_PAINT_ERASE" => foundationTool.PaintSide(foundationX, foundationY,
+                    request.TryGetProperty("side", out _) ? Number("side") : -1, (ushort)effectiveFoundationPattern,
+                    request.TryGetProperty("whole", out var wholeValue) && wholeValue.ValueKind == JsonValueKind.True,
+                    paintErase ? 0 : foundationWallpapers.Price(effectiveFoundationPattern)),
+                _ => foundationTool.Steps(foundationX, foundationY, toX, toY, command == "FOUNDATION_STEPS_ERASE"),
+            };
+            if (foundationQuoteOnly)
+                return new { applied = foundationResult.Applied, command, charge = foundationResult.Charge, refused = foundationResult.Refused, lowers = foundationResult.Lowers };
+            if (foundationResult.Applied)
+            {
+                var updated = foundationTerrain.WriteTo(foundationLayer.WriteTo(currentLot));
+                if (updatedFoundationWallMap is not null && !paintErase && command is not ("FOUNDATION_ERASE" or "FOUNDATION_HOUSE_ERASE" or "FOUNDATION_STEPS" or "FOUNDATION_STEPS_ERASE"))
+                    updated = SceneExporter.WriteLotMaterialMap(updated, ResourceType.Parse("WALm"), "mLAW", updatedFoundationWallMap);
+                undoStack.Push(new ArchitectureEdit(currentLot, updated, foundationResult.Charge));
+                redoStack.Clear();
+                lot = updated;
+                lotValuationEdited = true;
+                RefreshWorldRoomMaps(current, lot);
+            }
+            return new { applied = foundationResult.Applied, command, changed = foundationResult.Changed, charge = foundationResult.Charge, insufficientFunds = foundationResult.InsufficientFunds, refused = foundationResult.Refused, canUndo = undoStack.Count > 0, canRedo = redoStack.Count > 0, budget = budget.ReadFamilyBudget() };
         }
         if (command is "FLOOR_FILL" or "FLOOR_FILL_ERASE")
         {
@@ -1214,7 +1632,10 @@ internal sealed partial class SimulationServer
             var wallCatalog = wallCatalogCache ??= WallCatalog.Open(game, language);
             var walls = LotWalls.Read(currentLot, wallLevel);
             var wallFloors = LotFloors.Read(currentLot, wallLevel);
-            var wallTool = new WallTool(current, walls, LotTerrain.Read(currentLot), wallCatalog, budget, LotPool.Read(currentLot), EffectiveLotTiles(currentLot, current), LotWater.Read(currentLot), wallFloors);
+            var wallTool = new WallTool(current, walls, LotTerrain.Read(currentLot), wallCatalog, budget, LotPool.Read(currentLot), EffectiveLotTiles(currentLot, current), LotWater.Read(currentLot), wallFloors)
+            {
+                Foundation = wallLevel == 1 ? LotFoundation.Read(currentLot) : null,
+            };
             var beforePortals = current.WalkOrder
                 .Where(item => item is not XPerson &&
                                item.Definition[(int)ObjdField.Type] == 8 &&
@@ -1778,7 +2199,8 @@ internal sealed partial class SimulationServer
                             scenePath = SceneExporter.Export(exportLot, current, registry, game, sceneDir, house,
                                 1_000_000 + ++previewRevision, Math.Max(level, viewLevel), wallMode, cameraOrientation, cutawayTile, roofsVisible,
                                 cutawayRooms: cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom,
-                                showLoweredPortals: true, raiseHoveredWalls: wallpaperBuildToolActive);
+                                showLoweredPortals: true, raiseHoveredWalls: wallpaperBuildToolActive,
+                                externalSeasonsPresented: plugins?.PresentsExternalSeasons ?? false);
                             var referenceScenePath = Path.Combine(sceneDir, $"scene-{revision}.json");
                             ghost = SceneExporter.PlacementGhost(scenePath, ghostIds, referenceScenePath);
                             if (changedWalls is { Count: > 0 })

@@ -37,6 +37,8 @@ public sealed partial class SimulationWorld
 
     internal ObjectRegistry? ObjectRegistry { get; set; }
 
+    public FanSeasons? FanSeasons { get; set; }
+
     public void ReplaceSavedBudgetDays(IReadOnlyList<BudgetDay> days)
     {
         if (SavedSimulationState is { } saved) SavedSimulationState = saved.WithBudgetDays(days);
@@ -308,6 +310,8 @@ public sealed partial class SimulationWorld
         13, 14, 58, 60, 61, 56, 57, 63, 65, 67, 68, 69, 74, 54, 55, 75, 76, 80, 81, 82, 83, 84, 85, 86,
     ];
 
+    private static readonly int[] FanRainwearPersonRecordFields = [FanRainwear.CoatField, FanRainwear.UmbrellaField];
+
     public const int GlobalCount = 0x40;
 
     public SimulationNoticeListener? NoticeListeners { get; private set; }
@@ -394,6 +398,7 @@ public sealed partial class SimulationWorld
     public int MaxIndexedLevel { get; internal set; } = 2;
     public SimsEngine.World.LotTiles? LotTileFlags { get; set; }
     public SimsEngine.World.LotTerrain? LotTerrain { get; set; }
+    public SimsEngine.World.LotFoundation? LotFoundation { get; set; }
     public Dictionary<int, byte[]> BuildModeType6PlacementGrids { get; } = [];
     public Dictionary<int, byte[]> PlacementEligibilityGrids { get; } = [];
     public Dictionary<int, byte[]> LotRoomLightMaps { get; } = [];
@@ -699,6 +704,8 @@ public sealed partial class SimulationWorld
         }
 
         item.RoomWord84 = currentRoom;
+        if (previousRoom != currentRoom && item is XPerson roomChangedPerson)
+            FanSeasons?.PersonRoomChanged(this, roomChangedPerson, previousRoom, currentRoom);
         if (previousRoom != currentRoom && item.RoomChangeNoticeGateWord58 != 0)
         {
             DispatchNotice(0xf3, previousRoom);

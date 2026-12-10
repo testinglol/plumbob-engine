@@ -20,6 +20,7 @@ public enum ObjectScan
     ExpansionShared,
     NpcDate,
     Spellbound,
+    FanExpansion,
 }
 
 public sealed record ObjectEntry(int Index, ObjectScan Scan, string Source, IffFile File, IffChunk Chunk, Objd Definition,
@@ -521,6 +522,8 @@ public sealed class ObjectRegistry
                 ScanPackage(ObjectScan.NpcDate, ["TemplateNPCs"], ["TemplateNPCs.far"]);
             }
             ScanPackage(ObjectScan.Spellbound, ["ExpansionPack7"], ["ExpansionPack7.far"]);
+            foreach (var fanExpansion in FanExpansionFolders(game))
+                ScanPackage(ObjectScan.FanExpansion, [fanExpansion], []);
         }
         IffFile? uiText = null;
         foreach (var folder in new[] { Resolve(game, "GameData"), game })
@@ -537,6 +540,22 @@ public sealed class ObjectRegistry
             pins.Count > 0 ? pins.ToArray() : null);
         registry.TuningIssues.AddRange(TuningOverrideImporter.Apply(game, registry));
         return registry;
+    }
+
+    public static IReadOnlyList<string> FanExpansionFolders(string game)
+    {
+        if (!Directory.Exists(game)) return [];
+        var folders = new List<(int Number, string Name)>();
+        foreach (var folder in Directory.EnumerateDirectories(game))
+        {
+            var name = Path.GetFileName(folder);
+            if (name.Length > "ExpansionPack".Length &&
+                name.StartsWith("ExpansionPack", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(name.AsSpan("ExpansionPack".Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) &&
+                number >= 8)
+                folders.Add((number, name));
+        }
+        return folders.OrderBy(static f => f.Number).Select(static f => f.Name).ToArray();
     }
 
     private static bool IsExpansionFolder(string name) =>

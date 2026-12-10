@@ -753,7 +753,7 @@ public static class ModManager
                 PluginReport: pluginReport,
                 LoadError: null,
                 Description: string.IsNullOrWhiteSpace(pack.Manifest.Description) ? null : pack.Manifest.Description.Trim(),
-                PreviewImagePath: ResolvePreviewImagePath(canonicalDir, pack.Manifest.Preview));
+                PreviewImagePath: ResolvePreviewImagePath(canonicalDir, pack.Manifest.Preview, searchContent: !pack.Manifest.IsGameFolderOverlay));
         }
         catch (Exception ex)
         {
@@ -775,7 +775,7 @@ public static class ModManager
         }
     }
 
-    private static string? ResolvePreviewImagePath(string canonicalDir, string? manifestPreview)
+    private static string? ResolvePreviewImagePath(string canonicalDir, string? manifestPreview, bool searchContent = true)
     {
         if (!string.IsNullOrWhiteSpace(manifestPreview))
         {
@@ -809,6 +809,9 @@ public static class ModManager
                 if (hit is not null)
                     return hit;
             }
+
+            if (!searchContent)
+                return null;
 
             const long minFallbackPreviewBytes = 4096;
             foreach (string file in Directory.EnumerateFiles(canonicalDir, "*", SearchOption.AllDirectories))
@@ -998,6 +1001,9 @@ public static class ModManager
     {
         if (string.IsNullOrWhiteSpace(droppedPath) || (!File.Exists(droppedPath) && !Directory.Exists(droppedPath)))
             return new DroppedImportResult(false, "Dropped file was not found.");
+
+        if (GameFolderModImport.Recognizes(droppedPath))
+            return GameFolderModImport.Import(dataRoot, droppedPath);
 
         if (Directory.Exists(droppedPath))
         {

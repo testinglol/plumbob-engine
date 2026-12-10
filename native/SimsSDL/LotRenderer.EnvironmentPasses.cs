@@ -234,14 +234,45 @@ public sealed partial class LotRenderer
         HashSet<int> whole = [];
         Dictionary<int, byte> outdoorHalves = new();
         HashSet<int> outdoorWhole = [];
+        Dictionary<int, byte> raisedHalves = new();
+        HashSet<int> raisedWhole = [];
 
-        foreach (LotScene.Mesh mesh in scene.Meshes ?? [])
+        // Source-space floor halves in the camera's cell frame, where the shaders read them.
+        int CameraHalf(int half) => half is >= 1 and <= 4
+            ? orientation switch
+            {
+                1 => half switch { 1 => 4, 2 => 3, 3 => 1, _ => 2 },
+                2 => half switch { 1 => 2, 2 => 1, 3 => 4, _ => 3 },
+                3 => half switch { 1 => 3, 2 => 4, 3 => 2, _ => 1 },
+                _ => half,
+            }
+            : 0;
+
+        // Foundation tops go first: a cell split between a raised half and open ground stands at the raised height.
+        IReadOnlyList<LotScene.Mesh> sceneMeshes = scene.Meshes ?? [];
+        foreach (LotScene.Mesh mesh in sceneMeshes.Where(m => m.FoundationTop is not null).Concat(sceneMeshes.Where(m => m.FoundationTop is null)))
         {
+            if (mesh.FoundationTop is [var topX, var topY, var topHalf] && mesh.Vertices.Count > 0
+                && TryCell(topX, topY, 1) is { } top)
+            {
+                LotScene.MeshVertex v0 = mesh.Vertices[0];
+                float topAltitude = (frame.Y + 16f * (top.X + top.Y) + 32f * v0.V - v0.Y) / 40f;
+                baseAltitudes[top.Index] ??= topAltitude;
+                if (seenAltitudes.Add(top.Index + catAltitudes))
+                    altitudes.Add((top.Index + catAltitudes, topAltitude));
+                if (topHalf is >= 1 and <= 4)
+                    raisedHalves[top.Index] = (byte)CameraHalf(topHalf);
+                else
+                    raisedWhole.Add(top.Index);
+                continue;
+            }
+
             if (mesh.Floor is not { } floor)
                 continue;
             int floorLevel = Math.Clamp(floor.Level ?? 1, 1, stories);
             if (TryCell(floor.X, floor.Y, floorLevel) is not { } at)
                 continue;
+            int half = CameraHalf(floor.Half);
 
             if (mesh.Vertices.Count > 0)
             {
@@ -270,19 +301,19 @@ public sealed partial class LotRenderer
 
                 if (floor.Pattern != 12 && floor.Pattern is not (>= 9 and <= 11) && floor.Pattern < 65534)
                 {
-                    if (floor.Half == 0 || outdoorHalves.ContainsKey(at.Index))
+                    if (half == 0 || outdoorHalves.ContainsKey(at.Index))
                         outdoorWhole.Add(at.Index);
-                    else if (floor.Half is >= 1 and <= 4)
-                        outdoorHalves[at.Index] = (byte)floor.Half;
+                    else
+                        outdoorHalves[at.Index] = (byte)half;
                 }
                 continue;
             }
 
             mask[at.Index] = (byte)(((room % 127 + 1) * 2) | (mask[at.Index] & 1));
-            if (floor.Half == 0 || halves.ContainsKey(at.Index))
+            if (half == 0 || halves.ContainsKey(at.Index))
                 whole.Add(at.Index);
             else
-                halves[at.Index] = (byte)floor.Half;
+                halves[at.Index] = (byte)half;
         }
 
         foreach (var (index, half) in halves)
@@ -295,6 +326,20 @@ public sealed partial class LotRenderer
         {
             if (mask[index] < 2 && !outdoorWhole.Contains(index))
                 mask[index + catHalves] |= (byte)(half & 7);
+        }
+
+        // Bit 0x08 marks solid foundation under the cell: all of it, or the half named in bits 0-2 when only that half is raised.
+        foreach (int index in raisedWhole)
+            mask[index + catHalves] |= 0x08;
+        foreach (var (index, half) in raisedHalves)
+        {
+            if (raisedWhole.Contains(index))
+                continue;
+            int part = mask[index + catHalves] & 7;
+            if (part == 0 && mask[index] < 2 && !outdoorWhole.Contains(index))
+                mask[index + catHalves] |= (byte)(part = half);
+            if (part == half)
+                mask[index + catHalves] |= 0x08;
         }
 
         IReadOnlyList<LotScene.Texture> textures = scene.Textures ?? [];
@@ -350,7 +395,12 @@ public sealed partial class LotRenderer
             foreach (SimsSDL.Core.SceneLighting.Window window in lighting.Windows)
             {
                 if (TryCell(window.X, window.Y, window.Level) is { } at)
-                    mask[at.Index] |= 1;
+                {
+                    if (window.Side < 0)
+                        mask[at.Index] |= 1;
+                    else if (((window.Side + orientation) & 3) is var side && (side == 0 || side == 3))
+                        mask[at.Index + catFences] |= (byte)(side == 0 ? 0x80 : 0x40);
+                }
                 if (TryCell(window.X, window.Y, 1) is { } atBase && seenAltitudes.Add(atBase.Index + catAltitudes))
                 {
                     float? neighborAlt = baseAltitudes[atBase.Index]
@@ -496,6 +546,7 @@ public sealed partial class LotRenderer
             return ((_heightMapTexture, _worldHeightFrame), (_footMapTexture, _worldFootFrame), _worldShadowDepth, _worldShadowBackDepth, _worldShadowViewport);
         }
 
+        EventProfiler.RecordPass("host:worldShadow", (long)shadowW * shadowH);
         if (_worldShadowColor is null || _worldShadowColor.Width != shadowW || _worldShadowColor.Height != shadowH)
         {
             Retire(_worldShadowColor);
@@ -1244,6 +1295,7 @@ public sealed partial class LotRenderer
 
     private unsafe GPUTexture EncodeSimMask(nint command, GPUTexture depth, SimsSDL.Core.SceneViewport viewport, Vector2 canvas)
     {
+        EventProfiler.RecordPass("host:simMask", 0);
         uint usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         List<int> sims = [];
         int minX = depth.Width;
@@ -1391,6 +1443,7 @@ public sealed partial class LotRenderer
 
     private unsafe void EncodeGroundDepth(nint command, GPUTexture depth, SimsSDL.Core.SceneViewport viewport, Vector2 canvas)
     {
+        EventProfiler.RecordPass("host:groundDepth", 0);
         GPUBuffer? groundBuf = _terrainBuffer;
         if (groundBuf is null || groundBuf.Handle == nint.Zero)
             return;
@@ -1494,6 +1547,7 @@ public sealed partial class LotRenderer
             canvas);
         if (!createdLayer && _depthSpriteColorCacheKey == cacheKey)
             return spriteLayer;
+        EventProfiler.RecordPass("host:depthSpriteColor", 0);
 
         _depthColorVerticesScratch.Clear();
         _depthColorRunsScratch.Clear();
@@ -2046,6 +2100,7 @@ public sealed partial class LotRenderer
         private GPUTexture? _simMask;
         private GPUTexture? _depthSpriteColor;
         private GPUTexture? _sceneryDepth;
+        private GPUTexture? _builtSurface;
 
         public string ActivePackId { get; set; } = string.Empty;
         public PluginRenderStage Stage { get; set; }
@@ -2103,6 +2158,7 @@ public sealed partial class LotRenderer
                 SceneBufferKind.EmptyIndoorMask => renderer.EmptyIndoorMask(),
                 SceneBufferKind.WorldSceneryShadowDepth => _sceneryDepth ??= renderer.EnsureSceneryShadowMap(command, viewport, canvas),
                 SceneBufferKind.SurroundingsSurfaceMask => renderer._surroundingsSurfaceMask ?? renderer.EmptyIndoorMask(),
+                SceneBufferKind.BuiltSurface => _builtSurface ??= renderer.EncodeSurfaceInfo(command, sceneDepth, viewport, canvas),
                 _ => throw new ArgumentOutOfRangeException(nameof(kind)),
             };
             return Register(tex);
@@ -2156,6 +2212,7 @@ public sealed partial class LotRenderer
                 return Register(existing);
             }
 
+            EventProfiler.RecordPass("host:targetCreated", 0);
             renderer.Retire(existing);
             GPUTexture created = renderer.GPU.MakeTexture(width, height, gpuFormat, usage);
             renderer._pluginRenderTargets[dictKey] = created;
@@ -2202,6 +2259,7 @@ public sealed partial class LotRenderer
 
         public void CopyTexture(PluginTextureHandle source, PluginTextureHandle destination, ReadOnlySpan<PluginPixelRect> regions = default)
         {
+            EventProfiler.RecordPass("host:copyTexture", regions.IsEmpty ? (long)source.Width * source.Height : 0);
             GPUTexture src = Resolve(source);
             GPUTexture dst = Resolve(destination);
             if (src.Width != dst.Width || src.Height != dst.Height || src.Format != dst.Format)
@@ -2339,6 +2397,14 @@ public sealed partial class LotRenderer
                 scCount = 1;
             }
 
+            if (EventProfiler.Enabled)
+            {
+                long pixels = 0;
+                for (int i = 0; i < scCount; i++)
+                    pixels += (long)clampedScissors[i].w * clampedScissors[i].h;
+                EventProfiler.RecordPass(fragmentShaderResource, pixels);
+            }
+
             nint pipeline = renderer.GPU.FullscreenPluginPipeline(
                 shaderBase,
                 targetTex.Format,
@@ -2414,6 +2480,8 @@ public sealed partial class LotRenderer
     {
         if (ClientPlugins is not { HasActiveRenderPasses: true } clientPlugins || Scene is not { } scene)
             return;
+
+        RestoreFloorDepth(command, depth, viewport, canvas);
 
         ulong nowTicks = SDL_GetTicks();
         double dt = _renderDeltaTicks is ulong prevTicks && nowTicks >= prevTicks

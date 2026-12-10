@@ -141,7 +141,7 @@ public sealed class MultiStoryWallpaperAndCutawayTests
             Assert.NotNull(targetF2Sprite);
             Assert.NotNull(pickedF2Wall);
 
-            int cursorDir = LotCameraExtensions.WallpaperCursorDirection(pickedF2Wall.Direction);
+            int cursorDir = WallpaperBrush.Direction(leansLeft: false, cameraOrientation: 0);
             Assert.True(server.Handle($$"""{"id":"bc_f2","op":"buildCursor","guid":1081,"graphic":2,"x":{{pickedF2Wall.X}},"y":{{pickedF2Wall.Y}},"level":{{pickedF2Wall.Level}},"direction":{{cursorDir}},"centered":true,"pattern":{{wallPat}},"wallDirection":{{pickedF2Wall.Direction}},"wallEdge":{{pickedF2Wall.EdgeBit}},"wallSide":{{pickedF2Wall.Side ?? 0}},"fill":false}"""));
             var bcRes = ResponseFor(DrainEvents(ms, wr), "bc_f2").GetProperty("result");
             Assert.True(bcRes.TryGetProperty("wallPreview", out var wpEl) && wpEl.ValueKind == JsonValueKind.Object);

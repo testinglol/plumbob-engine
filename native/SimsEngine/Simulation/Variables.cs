@@ -90,7 +90,8 @@ public static class Variables
                 return stackData;
             case DataOwner.Global:
                 if (data is < 0 or >= SimulationWorld.GlobalCount) throw Error(SimulationError.GlobalNumberOutOfRange);
-                return Variable.Of(world.Globals, data, reference && data is (short)SimulationGlobal.LotTransitInfo or (short)SimulationGlobal.EnableGrassSimulation);
+                return Variable.Of(world.Globals, data, reference && (data is (short)SimulationGlobal.LotTransitInfo or (short)SimulationGlobal.EnableGrassSimulation
+                    || world.FanSeasons is not null && data is >= FanSeasons.FirstGlobal and <= FanSeasons.LastTreeWritableGlobal));
             case DataOwner.Literal:
                 return Variable.ReadOnly(data);
             case DataOwner.Temporary:

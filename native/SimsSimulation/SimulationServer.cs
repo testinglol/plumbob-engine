@@ -87,14 +87,23 @@ internal sealed partial class SimulationServer
     private int autoSpeedSaved = -1;
     private Dictionary<ushort, char>? floorSoundCodes;
     private string wallMode = "down";
+    private string? wallModeBeforeRoofs;
+
+    private void RestoreWallModeAfterRoofs()
+    {
+        if (wallModeBeforeRoofs is { } before) wallMode = before;
+        wallModeBeforeRoofs = null;
+    }
     private bool editingView;
     private bool doorWindowBuildToolActive;
     private bool wallpaperBuildToolActive;
     private bool roofsVisible;
+    private bool voxelMapEnabled = true;
     private (int X, int Y)? cutawayTile;
     private readonly List<ushort> cutawayRooms = [];
     private long exportedCutawaySimKey = -1;
     private int exportedSpriteVariant;
+    private string? exportedFanGroundKey;
     private SimulationWorld? notifiedPluginWorld;
     private int cutawayZoom = 2;
     private int cameraOrientation;
@@ -894,7 +903,7 @@ internal sealed partial class SimulationServer
             away = IsVisitingAwayLot,
             simless = world is not null && world[SimulationGlobal.SimlessBuildMode] != 0,
             loadError,
-            commands = new[] { "state", "audio", "audioEvent", "audioStopOwner", "audioEnded", "audioVolume", "audioState", "modeMusic", "speed", "blockSimulator", "tutorialInfo", "uiButton", "relationshipPopup", "tutorialPanelCheck", "step", "scene", "stream", "sceneAck", "selectSim", "setMotive", "menu", "groundMenu", "groundInteract", "interact", "catalog", "catalogPage", "buyCatalogViews", "buildCatalogPage", "previewObject", "buildCursor", "pieHeadPreview", "buyObject", "sellObject", "moveObject", "architecture", "architectureBatch", "roof", "undo", "redo", "cancelAction", "dialogResponse", "genericSimsCallPersonPicker", "appearanceCatalog", "appearancePreview", "createHousehold", "moveInFamily", "neighborhood", "saveBackups", "restoreBackup", "outfitChoices", "outfitPreview", "freeWill", "cheat", "pictureInPicture", "walls", "cutaway", "roofs", "cameraOrientation", "level", "view", "viewScrolling", "cursorObjectCreated", "tutorialResetState", "save", "load", "travelFilter", "plugins", "pluginPanels", "pluginAction", "warmup", "openLot", "closeLot", "quit" }
+            commands = new[] { "state", "audio", "audioEvent", "audioStopOwner", "audioEnded", "audioVolume", "audioState", "modeMusic", "speed", "blockSimulator", "tutorialInfo", "uiButton", "relationshipPopup", "tutorialPanelCheck", "step", "scene", "stream", "sceneAck", "selectSim", "setMotive", "menu", "groundMenu", "groundInteract", "interact", "catalog", "catalogPage", "buyCatalogViews", "buildCatalogPage", "previewObject", "buildCursor", "pieHeadPreview", "buyObject", "sellObject", "moveObject", "architecture", "architectureBatch", "wallPreview", "foundationPreview", "roof", "undo", "redo", "cancelAction", "dialogResponse", "genericSimsCallPersonPicker", "appearanceCatalog", "appearancePreview", "createHousehold", "moveInFamily", "neighborhood", "saveBackups", "restoreBackup", "outfitChoices", "outfitPreview", "freeWill", "fanSeasonsOptions", "fanSeasonsCalendar", "cheat", "pictureInPicture", "voxelMap", "walls", "cutaway", "roofs", "cameraOrientation", "level", "view", "viewScrolling", "cursorObjectCreated", "tutorialResetState", "save", "load", "travelFilter", "plugins", "pluginPanels", "pluginAction", "warmup", "openLot", "closeLot", "quit" }
                 .Concat(testFixtureEnabled ? ["setTestPersonTile", "testTileContents"] : []).ToArray(),
         });
         if (world is not null)
@@ -1029,11 +1038,11 @@ internal sealed partial class SimulationServer
                 if (DirectAnimationSink is { } directSink)
                 {
                     if (SceneExporter.AnimationDirect(lot, world, registry, game, SceneDirectory, house, revision, animationState, ++animationSequence, updates,
-                            viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, cutawayRooms: cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom, showLoweredPortals: doorWindowBuildToolActive, subTickAlpha: subTickAlpha, raiseHoveredWalls: wallpaperBuildToolActive) is { } directFrame)
+                            viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, cutawayRooms: cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom, showLoweredPortals: doorWindowBuildToolActive, subTickAlpha: subTickAlpha, raiseHoveredWalls: wallpaperBuildToolActive, includeVoxelMap: voxelMapEnabled) is { } directFrame)
                         directSink(directFrame);
                 }
                 else if (SceneExporter.Animation(lot, world, registry, game, SceneDirectory, house, revision, animationState, ++animationSequence, updates,
-                        viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, cutawayRooms: cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom, showLoweredPortals: doorWindowBuildToolActive, subTickAlpha: subTickAlpha, raiseHoveredWalls: wallpaperBuildToolActive) is { } frame)
+                        viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, cutawayRooms: cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom, showLoweredPortals: doorWindowBuildToolActive, subTickAlpha: subTickAlpha, raiseHoveredWalls: wallpaperBuildToolActive, includeVoxelMap: voxelMapEnabled) is { } frame)
                 {
                     Write(new { type = "animation", frame });
                 }
@@ -1063,7 +1072,8 @@ internal sealed partial class SimulationServer
             {
                 if (!simulatorBlocked && world is not null)
                 {
-                    if ((plugins?.CurrentSpriteVariant ?? 0) != exportedSpriteVariant)
+                    if ((plugins?.CurrentSpriteVariant ?? 0) != exportedSpriteVariant ||
+                        FanSeasonsGround.KeyFor(world, house, plugins?.PresentsExternalSeasons ?? false) != exportedFanGroundKey)
                     {
                         Export();
                     }

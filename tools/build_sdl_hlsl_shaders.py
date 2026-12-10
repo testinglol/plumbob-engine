@@ -21,6 +21,9 @@ CORE_PIPELINE_PAIRS = [
     ("avatar.vert", "avatar.frag"),
     ("avatar.vert", "surface.frag"),
     ("avatar.vert", "avatarMask.frag"),
+    ("sprite.vert", "surfaceInfoSprite.frag"),
+    ("avatar.vert", "surfaceInfoMesh.frag"),
+    ("avatar.vert", "floorDepth.frag"),
     ("groundDepth.vert", "depthOnly.frag"),
     ("heightScatter.vert", "depthOnly.frag"),
 ]

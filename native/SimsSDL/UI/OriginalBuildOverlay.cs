@@ -21,7 +21,12 @@ public sealed class OriginalBuildOverlay
         }
         public sealed record TerrainMode(TerrainBrushMode Mode) : Action;
         public sealed record RoofPitch(float Pitch) : Action;
+        public sealed record RoofAuto(int Style) : Action;
+        public sealed record RoofTrim(int Choice) : Action;
+        public sealed record RoofDraw(int Shape) : Action;
         public sealed record History(ConstructionHistoryAction Value) : Action;
+        public sealed record FoundationHeight(int Index) : Action;
+        public sealed record FoundationMode(int Mode) : Action;
     }
 
     private static readonly (TerrainBrushMode Mode, string Label)[] TerrainModes =
@@ -33,6 +38,33 @@ public sealed class OriginalBuildOverlay
     ];
 
     private static readonly float[] RoofPitchValues = [0f, 0.4f, 0.6f, 1f];
+    private const int RoofTileColumns = 4;
+    private const int FoundationTileColumns = 3;
+    private const double PanelBlockX = 596.0;
+    private const int AutoRoofCount = 3;
+    private const double RoofShapeStartX = PanelBlockX;
+    private const double RoofPitchX = RoofShapeStartX + RoofTileColumns * 45.0 + 6.0;
+    private const double RoofShapeBlockWidth = RoofTileColumns * 45.0 + 6.0 + 38.0;
+    private const double FoundationPanelX = PanelBlockX;
+    private const double RoofPatternGap = 8.0;
+
+    private static readonly (string Title, string Description)[] RoofShapeText =
+    [
+        ("Automatic Hip Roof", "Every room is covered by a roof that slopes down on all sides, the way roofs have always been built here."),
+        ("Automatic Gable Roof", "Covers every room with gable roofs in one go. Click any piece afterwards to change its pitch or trim, press , or . to turn it, or Delete to remove it."),
+        ("No Automatic Roof", "Rooms are left open to the sky, so you can cover the house with roofs you draw yourself."),
+        ("Gable Roof", "Drag across the house to draw a roof with two slopes and a peaked wall at each end. Press , or . to turn the ridge. Hold Ctrl and drag to remove drawn roofs."),
+        ("Hip Roof", "Drag across the house to draw a roof that slopes down on all four sides. Hold Ctrl and drag to remove drawn roofs."),
+        ("Shed Roof", "Drag to draw a roof with a single slope, good for porches and lean-tos. Press , or . to turn the slope. Hold Ctrl and drag to remove drawn roofs."),
+        ("Dormer", "Point at a sloped roof and click to raise a dormer facing down the slope. Pick a window on the right to set it in the dormer's front, or click a dormer you already built to change its window. Hold Ctrl and drag to remove drawn roofs."),
+    ];
+
+    private static readonly (string Title, string Description)[] RoofTrimText =
+    [
+        ("No Roof Trim", "Roof edges stay thin, the way roofs have always looked here. Applies to the selected roof, or to the whole lot when no roof is selected."),
+        ("Roof Trim Matching the Roof", "A board along the roof edges in a darker shade of the roof. Applies to the selected roof, or to the whole lot when no roof is selected."),
+        ("White Roof Trim", "A white board along the roof edges. Applies to the selected roof, or to the whole lot when no roof is selected."),
+    ];
 
     private static readonly HashSet<int> EnabledTools = BuildEnabledTools();
 
@@ -61,6 +93,21 @@ public sealed class OriginalBuildOverlay
     private readonly OriginalGameplayOverlay.Image _roofPatternTemplate;
     private readonly OriginalGameplayOverlay.Image _roofPitchPreview;
     private readonly OriginalGameplayOverlay.Image _roofPatternFallbackPreview;
+    private readonly OriginalGameplayOverlay.Image[] _roofShapeIcons;
+    private readonly OriginalGameplayOverlay.Image[] _roofShapePreviews;
+    private readonly OriginalGameplayOverlay.Image[] _foundationIcons;
+    private readonly OriginalGameplayOverlay.Image[] _foundationPreviews;
+    private readonly OriginalGameplayOverlay.Image _foundationTool;
+    private readonly OriginalGameplayOverlay.Image[][] _foundationHeightButtons;
+    private readonly OriginalGameplayOverlay.Image[] _foundationHeightPreviews;
+
+    public int FoundationHeightIndex { get; set; } = 1;
+    public int FoundationModeIndex { get; set; }
+    public bool FoundationSteps => FoundationModeIndex == 1;
+    public bool FoundationHouse => FoundationModeIndex == 2;
+    public int FoundationHeight => SimsEngine.World.LotFoundation.HeightChoices[Math.Clamp(FoundationHeightIndex, 0, SimsEngine.World.LotFoundation.HeightChoices.Length - 1)];
+    private readonly OriginalGameplayOverlay.Image[] _roofTrimIcons;
+    private readonly OriginalGameplayOverlay.Image[] _roofTrimPreviews;
     private readonly OriginalGameplayOverlay.Image[] _historyIcons;
     private readonly OriginalUIStrings _strings;
 
@@ -76,6 +123,11 @@ public sealed class OriginalBuildOverlay
     public ushort? Selected { get; private set; }
     public uint? SelectedObjectGUID { get; private set; }
     public float SelectedRoofPitch { get; set; } = 0.66f;
+    public int SelectedRoofAuto { get; set; }
+    public (float Pitch, int? Edge)? SelectedRoofPiece { get; set; }
+    public int SelectedRoofTrim { get; set; } = (int)SimsEngine.World.LotRoofPlan.DefaultTrim;
+    public int SelectedRoofTrimColor { get; set; }
+    public int RoofDrawShape { get; set; }
     public TerrainBrushMode? TerrainMode { get; private set; }
 
     public BuildCatalogPage.Item? SelectedItem =>
@@ -175,14 +227,42 @@ public sealed class OriginalBuildOverlay
 
         _roofPitchButtons =
         [
-            LoadBitmap("Build/roofflat.bmp"),
-            LoadBitmap("Build/roofshallow.bmp"),
-            LoadBitmap("Build/roofmedium.bmp"),
-            LoadBitmap("Build/roofsteep.bmp")
+            LoadVectorTool("Build/roofflat.bmp", "roofflat"),
+            LoadVectorTool("Build/roofshallow.bmp", "roofshallow"),
+            LoadVectorTool("Build/roofmedium.bmp", "roofmedium"),
+            LoadVectorTool("Build/roofsteep.bmp", "roofsteep")
         ];
         _roofPatternTemplate = LoadBitmap("Build/roofpatterntemplate.bmp");
         _roofPitchPreview = LoadVectorPreview("Build/popuproofpitch.bmp", "popuproofpitch");
         _roofPatternFallbackPreview = LoadBitmap("Build/popuproofpattern.bmp");
+        var roofShapeKinds = Enum.GetValues<RoofShapeIconArt.Kind>();
+        _roofShapeIcons = roofShapeKinds.Select(kind => SimsVectorUiKit.ToOverlayImage(RoofShapeIconArt.Render(kind, 36, 36))).ToArray();
+        _roofShapePreviews = roofShapeKinds.Select(kind => SimsVectorUiKit.ToOverlayImage(RoofShapeIconArt.Render(kind, 96, 80))).ToArray();
+        _foundationIcons =
+        [
+            SimsVectorUiKit.ToOverlayImage(RoofShapeIconArt.RenderFoundation(false, 36, 36)),
+            SimsVectorUiKit.ToOverlayImage(RoofShapeIconArt.RenderFoundation(true, 36, 36)),
+            SimsVectorUiKit.ToOverlayImage(RoofShapeIconArt.RenderRaisedHouse(36, 36)),
+        ];
+        _foundationPreviews =
+        [
+            SimsVectorUiKit.ToOverlayImage(RoofShapeIconArt.RenderFoundation(false, 96, 80)),
+            SimsVectorUiKit.ToOverlayImage(RoofShapeIconArt.RenderFoundation(true, 96, 80)),
+            SimsVectorUiKit.ToOverlayImage(RoofShapeIconArt.RenderRaisedHouse(96, 80)),
+        ];
+        var toolFrame = new CGSize(40, 40);
+        _foundationTool = SimsVectorUiKit.ToOverlayImage(SvgIconRenderer.RenderStateStrip("CPanel.Build.tool_foundation",
+            SvgIconRenderer.IconTheme.OptionsButton, (int)toolFrame.Width, (int)toolFrame.Height, scale: 4));
+        _foundationHeightButtons = [.. SimsEngine.World.LotFoundation.HeightChoices.Select(units => Enum.GetValues<RoofShapeIconArt.ButtonState>()
+            .Select(state => SimsVectorUiKit.ToOverlayImage(RoofShapeIconArt.RenderFoundationHeightButton(units, state, 36, 36))).ToArray())];
+        _foundationHeightPreviews = [.. SimsEngine.World.LotFoundation.HeightChoices.Select(units =>
+            SimsVectorUiKit.ToOverlayImage(RoofShapeIconArt.RenderFoundationHeight(units, 96, 80)))];
+        SimsEngine.World.RoofTrimColor?[] trimChoices = [null, SimsEngine.World.RoofTrimColor.Matching, SimsEngine.World.RoofTrimColor.White];
+        OriginalGameplayOverlay.Image[] TrimArt(int width, int height) => trimChoices.Select(choice => SimsVectorUiKit.ToOverlayImage(choice is { } color
+            ? RoofShapeIconArt.RenderTrim(SimsEngine.World.LotRoofPlan.DefaultTrim, color, width, height)
+            : RoofShapeIconArt.RenderTrim(SimsEngine.World.RoofTrim.None, SimsEngine.World.RoofTrimColor.Matching, width, height))).ToArray();
+        _roofTrimIcons = TrimArt(36, 36);
+        _roofTrimPreviews = TrimArt(96, 80);
 
         _historyIcons =
         [
@@ -300,8 +380,13 @@ public sealed class OriginalBuildOverlay
 
         if (Selected is { } selId && !page.Items.Any(item => item.Id == selId && item.Guid is null))
             Selected = null;
+        if (Kind == BuildCatalogPage.CatalogKind.Foundation && Selected is null && page.Items.Count > 0)
+            Selected = page.Items.FirstOrDefault(item => item.Id == SimsEngine.World.LotFoundation.DefaultPattern)?.Id ?? page.Items[0].Id;
         if (SelectedObjectGUID is { } selGuid && !page.Items.Any(item => item.Guid == selGuid))
             SelectedObjectGUID = null;
+        if (Kind == BuildCatalogPage.CatalogKind.WallStyle && Selected is null && SelectedObjectGUID is null
+            && page.Items.FirstOrDefault(item => item.Guid is null && item.Id == 1) is { } wall)
+            Selected = wall.Id;
     }
 
     public void UpdateObjects(BuyCatalogPage page, string root)
@@ -312,7 +397,38 @@ public sealed class OriginalBuildOverlay
         page.Validate(buildObjects: true);
         var tool = OriginalBuildObjectToolExtensions.CatalogTool(page.Category)
             ?? throw new ContentError("Unknown build object category");
+        var (icons, previews) = LoadObjectThumbnails(page, root);
+        Clear();
+        ObjectTool = tool;
+        ObjectPage = page;
+        _icons = icons;
+        _previews = previews;
+    }
 
+    public void UpdateDormerWindows(BuyCatalogPage page, string root)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ArgumentNullException.ThrowIfNull(root);
+
+        page.Validate(buildObjects: true);
+        var (icons, previews) = LoadObjectThumbnails(page, root);
+        Page = null;
+        Selected = null;
+        ObjectPage = page;
+        _icons = icons;
+        _previews = previews;
+    }
+
+    private uint? _dormerWindow;
+
+    public uint? DormerWindow => ShowsRoofPanel && ObjectPage is not null ? _dormerWindow : null;
+
+    public void ChooseDormerWindow(uint guid) =>
+        _dormerWindow = _dormerWindow == guid ? null : guid;
+
+    private (List<OriginalGameplayOverlay.Image?> Icons, List<OriginalGameplayOverlay.Image?> Previews) LoadObjectThumbnails(
+        BuyCatalogPage page, string root)
+    {
         string resolvedRoot = PackContentPaths.ResolveSymlinksInPath(Path.GetFullPath(root));
         var icons = new List<OriginalGameplayOverlay.Image?>(page.Items.Count);
         var previews = new List<OriginalGameplayOverlay.Image?>(page.Items.Count);
@@ -331,11 +447,7 @@ public sealed class OriginalBuildOverlay
                 "Invalid build object thumbnail dimensions"));
         }
 
-        Clear();
-        ObjectTool = tool;
-        ObjectPage = page;
-        _icons = icons;
-        _previews = previews;
+        return (icons, previews);
     }
 
     private OriginalGameplayOverlay.Image? LoadThumbnail(
@@ -407,7 +519,7 @@ public sealed class OriginalBuildOverlay
     {
         if (!double.IsFinite(canvas.Width))
             return 1;
-        return Math.Clamp((int)(Math.Max(0.0, canvas.Width - 622.0) / 45.0), 1, 32);
+        return Math.Clamp((int)(Math.Max(0.0, canvas.Width - RoofShapeStartX - RoofShapeBlockWidth - RoofPatternGap - 20.0) / 45.0), 1, 32);
     }
 
     public static int RoofCapacity(CGSize canvas) => RoofColumns(canvas) * 2;
@@ -415,11 +527,27 @@ public sealed class OriginalBuildOverlay
     private static double RoofGridStartX(CGSize canvas, out int cols)
     {
         cols = RoofColumns(canvas);
+        double startX = RoofShapeStartX + RoofShapeBlockWidth + RoofPatternGap;
         if (!double.IsFinite(canvas.Width))
-            return 602.0;
-        double slack = Math.Max(0.0, canvas.Width - 622.0 - cols * 45.0);
-        return 602.0 + Math.Floor(slack * 0.5);
+            return startX;
+        double slack = Math.Max(0.0, canvas.Width - startX - 20.0 - cols * 45.0);
+        return startX + Math.Floor(slack * 0.5);
     }
+
+    public static CGRect RoofShapeTile(int index, CGSize canvas)
+    {
+        bool draws = index >= AutoRoofCount;
+        return new CGRect(RoofShapeStartX + (draws ? index - AutoRoofCount : index) * 45, (int)canvas.Height - 94 + (draws ? 0 : 45), 45, 45);
+    }
+
+    private static CGRect RoofTrimTile(CGSize canvas) =>
+        new(RoofShapeStartX + AutoRoofCount * 45, (int)canvas.Height - 94 + 45, 45, 45);
+
+    public int SelectedRoofTrimChoice => SelectedRoofPiece is { Edge: { } edge } ? edge
+        : SelectedRoofTrim == 0 ? 0 : Math.Clamp(SelectedRoofTrimColor, 0, 1) + 1;
+
+    private bool IsRoofShapeChosen(int index) =>
+        index < AutoRoofCount ? SelectedRoofAuto == index : RoofDrawShape == index - AutoRoofCount;
 
     public static CGRect RoofThumbnail(int index, CGSize canvas)
     {
@@ -429,11 +557,46 @@ public sealed class OriginalBuildOverlay
 
     private bool ShowsRoofPanel => ObjectTool is null && TerrainMode is null && Kind == BuildCatalogPage.CatalogKind.Roof;
 
+    private bool ShowsFoundationPanel => ObjectTool is null && TerrainMode is null && Kind == BuildCatalogPage.CatalogKind.Foundation;
+
     public int VisibleCapacity(CGSize canvas) =>
-        ShowsRoofPanel ? RoofCapacity(canvas) : OriginalBuildLayout.Capacity(canvas);
+        ShowsRoofPanel ? RoofCapacity(canvas)
+        : ShowsFoundationPanel ? FoundationColumns(canvas) * 2
+        : OriginalBuildLayout.Capacity(canvas);
 
     public CGRect ItemThumbnail(int index, CGSize canvas) =>
-        ShowsRoofPanel ? RoofThumbnail(index, canvas) : OriginalBuildLayout.Thumbnail(index, canvas);
+        ShowsRoofPanel ? RoofThumbnail(index, canvas)
+        : ShowsFoundationPanel ? FoundationThumbnail(index, canvas)
+        : OriginalBuildLayout.Thumbnail(index, canvas);
+
+    private static double FoundationGridLeft => FoundationPanelX + FoundationTileColumns * 45 + RoofPatternGap + 14;
+
+    private static int FoundationColumns(CGSize canvas) =>
+        !double.IsFinite(canvas.Width) ? 1 : Math.Clamp((int)(Math.Max(0.0, canvas.Width - FoundationGridLeft - 20.0) / 45.0), 1, 32);
+
+    private static double FoundationGridStartX(CGSize canvas, out int cols)
+    {
+        cols = FoundationColumns(canvas);
+        if (!double.IsFinite(canvas.Width)) return FoundationGridLeft;
+        double slack = Math.Max(0.0, canvas.Width - FoundationGridLeft - 20.0 - cols * 45.0);
+        return FoundationGridLeft + Math.Floor(slack * 0.5);
+    }
+
+    private static CGRect FoundationThumbnail(int index, CGSize canvas)
+    {
+        double startX = FoundationGridStartX(canvas, out int cols);
+        return new CGRect(startX + (index % cols) * 45, (int)canvas.Height - 95 + (index / cols) * 45, 45, 45);
+    }
+
+    private static CGRect FoundationHeightButton(int index, CGSize canvas) =>
+        new(FoundationPanelX + index * 45, (int)canvas.Height - 50, 45, 45);
+
+    private static CGRect FoundationModeTile(int index, CGSize canvas) =>
+        new(FoundationPanelX + index * 45, (int)canvas.Height - 95, 45, 45);
+
+    private CGRect FoundationToolRect(CGSize canvas) =>
+        new CGRect(OriginalBuildLayout.FoundationPosition, new CGSize(_foundationTool.Size.Width / 4.0, _foundationTool.Size.Height))
+            .OffsetBy(0, canvas.Height - 100);
 
     private List<(string Label, CGRect Rect)> ToolControls(CGSize canvas)
     {
@@ -454,6 +617,7 @@ public sealed class OriginalBuildOverlay
         foreach (var tool in OriginalBuildObjectToolExtensions.AllCases)
             result.Add((_strings.BuildToolTip(tool.ButtonIndex(), tool.Label()), ToolRect(tool.ButtonIndex(), canvas)));
 
+        result.Add(("Foundation", FoundationToolRect(canvas)));
         return result;
     }
 
@@ -513,6 +677,12 @@ public sealed class OriginalBuildOverlay
     {
         var image = forward ? _next : _previous;
         var size = new CGSize(image.Size.Width / 4.0, image.Size.Height);
+        if (ShowsFoundationPanel)
+        {
+            double startX = FoundationGridStartX(canvas, out int cols);
+            double zoneX = forward ? startX + cols * 45.0 : startX - 20.0;
+            return new CGRect(zoneX + (20.0 - size.Width) / 2.0, canvas.Height - 50 - size.Height / 2.0, size.Width, size.Height);
+        }
         if (ShowsRoofPanel)
         {
             double startX = RoofGridStartX(canvas, out int cols);
@@ -527,16 +697,20 @@ public sealed class OriginalBuildOverlay
         double[] yOffsets = [71, 50, 30, 1];
         var image = _roofPitchButtons[index];
         var size = new CGSize(image.Size.Width / 4.0, image.Size.Height);
-        return new CGRect(538 + 6, canvas.Height - 95 + yOffsets[index], size.Width, size.Height);
+        return new CGRect(RoofPitchX, canvas.Height - 95 + yOffsets[index], size.Width, size.Height);
     }
 
-    private bool IsRoofPitchSelected(int index) => index switch
+    private bool IsRoofPitchSelected(int index)
     {
-        0 => SelectedRoofPitch < 0.2f,
-        1 => MathF.Abs(SelectedRoofPitch - 0.4f) < 0.1f,
-        2 => MathF.Abs(SelectedRoofPitch - 0.6f) < 0.1f,
-        _ => SelectedRoofPitch > 0.8f
-    };
+        var pitch = SelectedRoofPiece?.Pitch ?? SelectedRoofPitch;
+        return index switch
+        {
+            0 => pitch < 0.2f,
+            1 => MathF.Abs(pitch - 0.4f) < 0.1f,
+            2 => MathF.Abs(pitch - 0.6f) < 0.1f,
+            _ => pitch > 0.8f
+        };
+    }
 
     private CGRect ToolRect(int index, CGSize canvas) =>
         new CGRect(
@@ -569,6 +743,14 @@ public sealed class OriginalBuildOverlay
                 result.Add(item);
         }
 
+        result.Add(("Foundation tool", FoundationToolRect(canvas)));
+        if (ShowsFoundationPanel)
+        {
+            for (int i = 0; i < SimsSimulation.SpecialBuildCatalogPage.FoundationHeights.Length; i++)
+                result.Add((SimsSimulation.SpecialBuildCatalogPage.FoundationHeights[i].Name, FoundationHeightButton(i, canvas)));
+            for (int i = 0; i < SimsSimulation.SpecialBuildCatalogPage.FoundationModes.Length; i++)
+                result.Add((SimsSimulation.SpecialBuildCatalogPage.FoundationModes[i].Name + " mode", FoundationModeTile(i, canvas)));
+        }
         result.Add(("Undo construction", OriginalBuildLayout.HistoryControl(0, canvas, _historyIcons[0].Size)));
         result.Add(("Redo construction", OriginalBuildLayout.HistoryControl(1, canvas, _historyIcons[1].Size)));
 
@@ -580,6 +762,9 @@ public sealed class OriginalBuildOverlay
                     "Roof pitch " + RoofPitchValues[i].ToString("0.0", CultureInfo.InvariantCulture),
                     RoofPitchControl(i, canvas)));
             }
+            for (int i = 0; i < RoofShapeText.Length; i++)
+                result.Add((RoofShapeText[i].Title, RoofShapeTile(i, canvas)));
+            result.Add(("Roof trim", RoofTrimTile(canvas)));
         }
 
         int capacity = VisibleCapacity(canvas);
@@ -594,7 +779,7 @@ public sealed class OriginalBuildOverlay
             for (int i = 0; i < count; i++)
             {
                 var item = objPage.Items[i];
-                result.Add((item.Name + " — §" + item.Price, OriginalBuildLayout.Thumbnail(i, canvas)));
+                result.Add((item.Name + " — §" + item.Price, ItemThumbnail(i, canvas)));
             }
             if (objPage.Offset > 0)
                 result.Add(("Previous build catalog page", ArrowRect(false, canvas)));
@@ -632,6 +817,17 @@ public sealed class OriginalBuildOverlay
         if (Contains(ToolRect(2, canvas), point)) return new Action.Kind(BuildCatalogPage.CatalogKind.WallStyle);
         if (Contains(ToolRect(7, canvas), point)) return new Action.Kind(BuildCatalogPage.CatalogKind.Floor);
         if (Contains(ToolRect(3, canvas), point)) return new Action.Kind(BuildCatalogPage.CatalogKind.Wall);
+        if (Contains(FoundationToolRect(canvas), point)) return new Action.Kind(BuildCatalogPage.CatalogKind.Foundation);
+
+        if (ShowsFoundationPanel)
+        {
+            for (int i = 0; i < SimsSimulation.SpecialBuildCatalogPage.FoundationHeights.Length; i++)
+                if (!FoundationSteps && Contains(FoundationHeightButton(i, canvas), point))
+                    return new Action.FoundationHeight(i);
+            for (int i = 0; i < SimsSimulation.SpecialBuildCatalogPage.FoundationModes.Length; i++)
+                if (Contains(FoundationModeTile(i, canvas), point))
+                    return new Action.FoundationMode(i);
+        }
 
         if (Contains(OriginalBuildLayout.HistoryControl(0, canvas, _historyIcons[0].Size), point))
             return new Action.History(ConstructionHistoryAction.Undo);
@@ -645,6 +841,14 @@ public sealed class OriginalBuildOverlay
                 if (Contains(RoofPitchControl(i, canvas), point))
                     return new Action.RoofPitch(RoofPitchValues[i]);
             }
+            for (int i = 0; i < RoofShapeText.Length; i++)
+            {
+                if (!Contains(RoofShapeTile(i, canvas), point))
+                    continue;
+                return i < AutoRoofCount ? new Action.RoofAuto(i) : new Action.RoofDraw(i - AutoRoofCount);
+            }
+            if (Contains(RoofTrimTile(canvas), point))
+                return new Action.RoofTrim((SelectedRoofTrimChoice + 1) % RoofTrimText.Length);
         }
 
         int capacity = VisibleCapacity(canvas);
@@ -666,7 +870,7 @@ public sealed class OriginalBuildOverlay
             int count = Math.Min(objPage.Items.Count, capacity);
             for (int i = 0; i < count; i++)
             {
-                if (Contains(OriginalBuildLayout.Thumbnail(i, canvas), point))
+                if (Contains(ItemThumbnail(i, canvas), point))
                     return new Action.SelectObject(objPage.Items[i].Guid);
             }
         }
@@ -771,12 +975,12 @@ public sealed class OriginalBuildOverlay
         }
 
         int capacity = VisibleCapacity(canvas);
-        if (ObjectPage is { } objPage)
+        (OriginalCatalogPopup.Item Item, OriginalGameplayOverlay.Part Icon, double AnchorMidX)? ObjectPopup(BuyCatalogPage objPage)
         {
             int count = Math.Min(objPage.Items.Count, capacity);
             for (int i = 0; i < count; i++)
             {
-                var thumbRect = OriginalBuildLayout.Thumbnail(i, canvas);
+                var thumbRect = ItemThumbnail(i, canvas);
                 if (!Contains(thumbRect, point))
                     continue;
 
@@ -789,6 +993,33 @@ public sealed class OriginalBuildOverlay
                     thumbRect.MidX);
             }
             return null;
+        }
+
+        if (ObjectPage is { } objectPage && !ShowsRoofPanel)
+            return ObjectPopup(objectPage);
+
+        if (ShowsFoundationPanel)
+        {
+            for (int i = 0; i < SimsSimulation.SpecialBuildCatalogPage.FoundationHeights.Length; i++)
+            {
+                var heightRect = FoundationHeightButton(i, canvas);
+                if (!Contains(heightRect, point))
+                    continue;
+                var (title, desc) = SimsSimulation.SpecialBuildCatalogPage.FoundationHeights[i];
+                var preview = _foundationHeightPreviews[i];
+                return (new OriginalCatalogPopup.Item(title, 0, desc, []),
+                    new OriginalGameplayOverlay.Part(preview, new CGRect(CGPoint.Zero, preview.Size)), heightRect.MidX);
+            }
+            for (int i = 0; i < SimsSimulation.SpecialBuildCatalogPage.FoundationModes.Length; i++)
+            {
+                var modeRect = FoundationModeTile(i, canvas);
+                if (!Contains(modeRect, point))
+                    continue;
+                var (title, desc, price) = SimsSimulation.SpecialBuildCatalogPage.FoundationModes[i];
+                var preview = _foundationPreviews[i];
+                return (new OriginalCatalogPopup.Item(title, price, desc, []),
+                    new OriginalGameplayOverlay.Part(preview, new CGRect(CGPoint.Zero, preview.Size)), modeRect.MidX);
+            }
         }
 
         if (ShowsRoofPanel)
@@ -806,6 +1037,32 @@ public sealed class OriginalBuildOverlay
                         pitchRect.MidX);
                 }
             }
+
+            for (int i = 0; i < RoofShapeText.Length; i++)
+            {
+                var shapeRect = RoofShapeTile(i, canvas);
+                if (!Contains(shapeRect, point))
+                    continue;
+                var preview = _roofShapePreviews[i];
+                return (
+                    new OriginalCatalogPopup.Item(RoofShapeText[i].Title, 0, RoofShapeText[i].Description, []),
+                    new OriginalGameplayOverlay.Part(preview, new CGRect(CGPoint.Zero, preview.Size)),
+                    shapeRect.MidX);
+            }
+
+            var trimRect = RoofTrimTile(canvas);
+            if (Contains(trimRect, point))
+            {
+                int trim = SelectedRoofTrimChoice;
+                var preview = _roofTrimPreviews[trim];
+                return (
+                    new OriginalCatalogPopup.Item(RoofTrimText[trim].Title, 0, RoofTrimText[trim].Description + " Click to change the trim.", []),
+                    new OriginalGameplayOverlay.Part(preview, new CGRect(CGPoint.Zero, preview.Size)),
+                    trimRect.MidX);
+            }
+
+            if (ObjectPage is { } windowPage)
+                return ObjectPopup(windowPage);
 
             if (Page is not { } roofPage)
                 return null;
@@ -834,7 +1091,7 @@ public sealed class OriginalBuildOverlay
         int pageCount = Math.Min(currentPage.Items.Count, capacity);
         for (int i = 0; i < pageCount; i++)
         {
-            var thumbRect = OriginalBuildLayout.Thumbnail(i, canvas);
+            var thumbRect = ItemThumbnail(i, canvas);
             if (!Contains(thumbRect, point))
                 continue;
 
@@ -888,6 +1145,7 @@ public sealed class OriginalBuildOverlay
                     BuildCatalogPage.CatalogKind.Wall => 3,
                     BuildCatalogPage.CatalogKind.Water => 1,
                     BuildCatalogPage.CatalogKind.Roof => 10,
+                    BuildCatalogPage.CatalogKind.Foundation => -1,
                     _ => 2
                 };
 
@@ -897,6 +1155,36 @@ public sealed class OriginalBuildOverlay
             bool hovered = HoveredPoint is { } hp && Contains(rect, hp);
             float uvX = !EnabledTools.Contains(index) ? 0.75f : index == selectedTool ? 0.25f : hovered ? 0.50f : 0f;
             result.Add(new OriginalGameplayOverlay.Part(_buttons[index], rect, new Vector4(uvX, 0f, 0.25f, 1f)));
+        }
+
+        {
+            var rect = FoundationToolRect(canvas);
+            bool hovered = HoveredPoint is { } hp && Contains(rect, hp);
+            float uvX = !EnabledTools.Contains(2) ? 0.75f : ShowsFoundationPanel ? 0.25f : hovered ? 0.50f : 0f;
+            result.Add(new OriginalGameplayOverlay.Part(_foundationTool, rect, new Vector4(uvX, 0f, 0.25f, 1f)));
+        }
+
+        if (ShowsFoundationPanel)
+        {
+            for (int index = 0; index < _foundationHeightButtons.Length; index++)
+            {
+                var rect = FoundationHeightButton(index, canvas);
+                bool chosen = !FoundationSteps && FoundationHeightIndex == index;
+                bool hovered = !FoundationSteps && HoveredPoint is { } hp && Contains(rect, hp);
+                var art = FoundationSteps ? RoofShapeIconArt.ButtonState.Disabled
+                    : chosen ? RoofShapeIconArt.ButtonState.Selected
+                    : RoofShapeIconArt.ButtonState.Normal;
+                result.Add(new OriginalGameplayOverlay.Part(ActiveFrame, rect, new Vector4((chosen ? 1f : hovered ? 2f : 0f) / 4f, 0f, 0.25f, 1f)));
+                result.Add(new OriginalGameplayOverlay.Part(_foundationHeightButtons[index][(int)art], new CGRect(rect.MinX + 4, rect.MinY + 4, 36, 36)));
+            }
+            for (int index = 0; index < _foundationIcons.Length; index++)
+            {
+                var rect = FoundationModeTile(index, canvas);
+                bool hovered = HoveredPoint is { } hp && Contains(rect, hp);
+                float state = FoundationModeIndex == index ? 1f : hovered ? 2f : 0f;
+                result.Add(new OriginalGameplayOverlay.Part(ActiveFrame, rect, new Vector4(state / 4f, 0f, 0.25f, 1f)));
+                result.Add(new OriginalGameplayOverlay.Part(_foundationIcons[index], new CGRect(rect.MinX + 4, rect.MinY + 4, 36, 36)));
+            }
         }
 
         for (int index = 0; index < _historyIcons.Length; index++)
@@ -918,6 +1206,22 @@ public sealed class OriginalBuildOverlay
                 float uvX = selected ? 0.25f : hovered ? 0.50f : 0f;
                 result.Add(new OriginalGameplayOverlay.Part(_roofPitchButtons[index], rect, new Vector4(uvX, 0f, 0.25f, 1f)));
             }
+
+            for (int index = 0; index < _roofShapeIcons.Length; index++)
+            {
+                var rect = RoofShapeTile(index, canvas);
+                bool hovered = HoveredPoint is { } hp && Contains(rect, hp);
+                float uvX = IsRoofShapeChosen(index) ? 0.25f : hovered ? 0.50f : 0f;
+                result.Add(new OriginalGameplayOverlay.Part(_roofPatternTemplate, rect, new Vector4(uvX, 0f, 0.25f, 1f)));
+                result.Add(new OriginalGameplayOverlay.Part(_roofShapeIcons[index], new CGRect(rect.MinX + 4, rect.MinY + 4, 36, 36)));
+            }
+
+            {
+                var rect = RoofTrimTile(canvas);
+                bool hovered = HoveredPoint is { } th && Contains(rect, th);
+                result.Add(new OriginalGameplayOverlay.Part(_roofPatternTemplate, rect, new Vector4(hovered ? 0.50f : 0f, 0f, 0.25f, 1f)));
+                result.Add(new OriginalGameplayOverlay.Part(_roofTrimIcons[SelectedRoofTrimChoice], new CGRect(rect.MinX + 4, rect.MinY + 4, 36, 36)));
+            }
         }
 
         int capacity = VisibleCapacity(canvas);
@@ -928,18 +1232,28 @@ public sealed class OriginalBuildOverlay
             for (int index = 0; index < count; index++)
             {
                 var item = objPage.Items[index];
-                var rect = OriginalBuildLayout.Thumbnail(index, canvas);
-                bool chosen = (selectedObject ?? SelectedObjectGUID) is { } targetGuid && item.Guid == targetGuid;
+                var rect = ItemThumbnail(index, canvas);
+                bool chosen = (ShowsRoofPanel ? _dormerWindow : selectedObject ?? SelectedObjectGUID) is { } targetGuid && item.Guid == targetGuid;
                 bool hovered = HoveredPoint is { } hp && Contains(rect, hp);
-                float state = chosen ? 1f : hovered ? 2f : 0f;
-                result.Add(new OriginalGameplayOverlay.Part(ActiveFrame, rect, new Vector4(state / 4f, 0f, 0.25f, 1f)));
+                if (ShowsRoofPanel)
+                {
+                    float uvX = chosen ? 0.25f : hovered ? 0.50f : 0f;
+                    result.Add(new OriginalGameplayOverlay.Part(_roofPatternTemplate, rect, new Vector4(uvX, 0f, 0.25f, 1f)));
+                    result.Add(Fit(IconAt(index, item.Icon, highlighted: chosen || hovered), new CGRect(rect.MinX + 4, rect.MinY + 4, 36, 36)));
+                }
+                else
+                {
+                    float state = chosen ? 1f : hovered ? 2f : 0f;
+                    result.Add(new OriginalGameplayOverlay.Part(ActiveFrame, rect, new Vector4(state / 4f, 0f, 0.25f, 1f)));
+                }
                 OriginalGameplayOverlay.Part objThumbPart = SimsBitmapFont.SharpTextEnabled
                     && index < _previews.Count
                     && _previews[index] is { } hdObjPreview
                     && item.Preview is not null
                     ? Icon(hdObjPreview, item.Preview, _unknown)
                     : IconAt(index, item.Icon, highlighted: chosen || hovered);
-                result.Add(Fit(objThumbPart, rect));
+                if (!ShowsRoofPanel)
+                    result.Add(Fit(objThumbPart, rect));
                 if (hovered && ObjectTool != OriginalBuildObjectTool.Hand
                     && PriceTooltip(item.Price, budget is { } b && item.Price > b) is { } tip)
                 {

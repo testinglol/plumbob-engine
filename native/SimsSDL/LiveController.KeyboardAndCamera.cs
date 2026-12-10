@@ -187,7 +187,9 @@ internal sealed partial class LiveController
             && Renderer.WallAt(Simd(point), SimdCanvas) is { EdgeBit: not null } wall
             && wall.Level == Renderer.ViewLevel)
         {
-            return (wall.X, wall.Y);
+            return Renderer.Scene is { } scene
+                ? WallpaperBrush.ViewerSideTile(wall.X, wall.Y, wall.EdgeBit.Value, scene)
+                : (wall.X, wall.Y);
         }
 
         return Renderer.GroundTileAt(Simd(point), SimdCanvas) is { } tile
@@ -220,7 +222,7 @@ internal sealed partial class LiveController
             && nowMs - _edgeScrollStart >= 250.0;
         if (_rightOrigin is not null
             || Renderer.IsZoomInterpolating
-            || (wallpaperTool && OverPanelControls(point))
+            || (wallpaperTool && (OverPanelControls(point) || _wallpaperStroke is not null))
             || activelyEdgeScrolling)
         {
             return;
@@ -495,6 +497,14 @@ internal sealed partial class LiveController
 
         switch (key)
         {
+            case Key.Escape when RoofPieceSelected:
+                ClearRoofSelection(withSound: true);
+                break;
+
+            case Key.Delete or Key.Backspace when RoofPieceSelected:
+                EditSelectedRoof("delete", true);
+                break;
+
             case Key.Escape:
             {
                 bool hasMenuOrSelection = Ui.PieMenu is not null
@@ -673,7 +683,7 @@ internal sealed partial class LiveController
                 break;
 
             case Key.PageDown:
-                SelectStory(EffectiveRoofsVisible ? EffectiveViewLevel : EffectiveViewLevel - 1);
+                SelectStory(EffectiveViewLevel - 1);
                 break;
 
             case Key.Character { Value: "b" }:
@@ -705,6 +715,11 @@ internal sealed partial class LiveController
             case Key.Character { Value: "," or "<" or "." or ">" } mark:
             {
                 int steps = mark.Value is "," or "<" ? -1 : 1;
+                if (TryTurnRoof(steps))
+                {
+                    break;
+                }
+
                 if (!Ui.ObjectEditing || Ui.Buy.Selection.Target is not { } stepRotateTarget || HasBlockingDialog)
                 {
                     RotateCamera(steps);

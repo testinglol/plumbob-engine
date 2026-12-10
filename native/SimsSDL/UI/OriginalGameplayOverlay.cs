@@ -146,6 +146,7 @@ public sealed partial class OriginalGameplayOverlay
     private readonly Image _skillHighlight;
     private readonly Image _jobIcons;
     private readonly Image _vectorJobIcons;
+    private readonly Image? _fanJobIcons;
     private readonly Image _salaryButton;
     private readonly Image _vectorSalaryButton;
     private readonly Image _performanceButton;
@@ -470,6 +471,16 @@ public sealed partial class OriginalGameplayOverlay
         _skillHighlight = CreateImage(device, 1, 1, [0xc3, 0xcd, 0xcd, 0xff]);
         _jobIcons = Bitmap("Buttons/JobIconMultiButton.BMP");
         _vectorJobIcons = SimsVectorUiKit.ToOverlayImage(SimsVectorUiKit.RenderJobIconMultiButton(scale: 4));
+        _fanJobIcons = TryBitmap(asset =>
+        {
+            var bmp = new SimsBitmap(content.Read(asset));
+            return CreateImage(device, bmp.Width, bmp.Height, bmp.Rgba, magenta: true);
+        }, "ExpansionPack8/seasons-career-icons.bmp") is { } fanIcons &&
+            fanIcons.Size.Width == _jobIcons.Size.Width &&
+            fanIcons.Size.Height >= _jobIcons.Size.Height / 22.0 &&
+            fanIcons.Size.Height % (_jobIcons.Size.Height / 22.0) == 0
+                ? fanIcons
+                : null;
         _salaryButton = Bitmap("Buttons/SalaryButton.bmp");
         _vectorSalaryButton = SimsVectorUiKit.ToOverlayImage(SimsVectorUiKit.RenderSalaryButtonStrip(scale: 4));
         _performanceButton = Bitmap("Buttons/PerformanceButton.bmp");
@@ -485,7 +496,12 @@ public sealed partial class OriginalGameplayOverlay
         _interestIcons = new Image[OriginalGameplayLayout.Interests.Count];
         for (int i = 0; i < OriginalGameplayLayout.Interests.Count; i++)
         {
-            _interestIcons[i] = Bitmap("Buttons/Interest" + OriginalGameplayLayout.Interests[i] + ".bmp");
+            string interest = OriginalGameplayLayout.Interests[i];
+            var bitmap = Bitmap("Buttons/Interest" + interest + ".bmp");
+            _interestIcons[i] = SimsBitmapFont.SharpTextEnabled &&
+                SimsVectorUiKit.TryRenderInterestIcons(interest, (int)bitmap.Size.Width, (int)bitmap.Size.Height) is { } vector
+                    ? SimsVectorUiKit.ToOverlayImage(vector)
+                    : bitmap;
         }
 
         _interestBars = Bitmap("InterestBars.bmp");
@@ -1243,14 +1259,21 @@ public sealed partial class OriginalGameplayOverlay
 
                 double sx = layout.JobIconOrigin.X;
                 double summaryW = layout.JobSummaryRect.Width;
-                int jobIconRow = career.HasJob && !career.IsSchool ? Math.Min(21, Math.Max(0, career.Type)) : 0;
+                int jobIconRow = career.HasJob && !career.IsSchool ? Math.Max(0, career.Type) : 0;
                 var activeJobIcons = ActiveJobIcons;
                 double jobIconHeight = activeJobIcons.Size.Height / 22.0;
                 double jobIconWidth = activeJobIcons.Size.Width / 4.0;
-                parts.Add(new Part(
-                    activeJobIcons,
-                    new CGRect(sx, layout.JobIconOrigin.Y, jobIconWidth, jobIconHeight),
-                    new Vector4(0f, jobIconRow / 22f, 0.25f, 1f / 22f)));
+                if (jobIconRow >= 22 && _fanJobIcons is { } fanStrip &&
+                    (int)(fanStrip.Size.Height / (_jobIcons.Size.Height / 22.0)) is var fanRows && jobIconRow - 22 < fanRows)
+                    parts.Add(new Part(
+                        fanStrip,
+                        new CGRect(sx, layout.JobIconOrigin.Y, jobIconWidth, jobIconHeight),
+                        new Vector4(0f, (jobIconRow - 22) / (float)fanRows, 0.25f, 1f / fanRows)));
+                else
+                    parts.Add(new Part(
+                        activeJobIcons,
+                        new CGRect(sx, layout.JobIconOrigin.Y, jobIconWidth, jobIconHeight),
+                        new Vector4(0f, Math.Min(21, jobIconRow) / 22f, 0.25f, 1f / 22f)));
 
                 var jobHeader = Text(_strings.CareerJobLabel(), _careerFont, Device);
                 parts.Add(new Part(jobHeader, new CGRect(layout.HeaderOrigin.X, layout.HeaderOrigin.Y, jobHeader.Size.Width, jobHeader.Size.Height)));

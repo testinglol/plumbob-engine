@@ -937,6 +937,25 @@ public sealed partial class LotRenderer
             }
         }
 
+        bool drewFoundationBuildGrid = false;
+
+        void DrawFoundationBuildGridIfNeeded()
+        {
+            if (shadowDepthOnly || !ShowsPlacement || drewFoundationBuildGrid || _buildGridFoundationBuffer is null)
+            {
+                return;
+            }
+
+            drewFoundationBuildGrid = true;
+            var gridQuad = new Quad(new Vector4(origin.X, origin.Y, scale, scale), canvas);
+            Bind(GPUContext.Program.Placement, GPUContext.DepthMode.Flat);
+            if (BindVertices(_buildGridFoundationBuffer))
+            {
+                Push(in gridQuad);
+                SDL_DrawGPUPrimitives(pass, (uint)_buildGridFoundationBuffer.Count, 1, 0, 0);
+            }
+        }
+
         void DrawFloorBrushIfNeeded()
         {
             if (shadowDepthOnly || !ShowsPlacement || drewFloorBrush || _floorBrushBuffer is null || _floorBrushTexture is null)
@@ -984,9 +1003,14 @@ public sealed partial class LotRenderer
                 sliceEnd += 1;
             }
 
-            if (itemLevel >= scene.SelectedLevel)
+            if (itemLevel >= scene.SelectedLevel || (itemLevel == scene.SelectedLevel - 1 && itemLayer >= 2))
             {
                 DrawLevel2BuildGridIfNeeded();
+            }
+
+            if (itemLevel > 1 || itemLayer >= 1)
+            {
+                DrawFoundationBuildGridIfNeeded();
             }
 
             if (itemLevel > scene.SelectedLevel || (itemLevel == scene.SelectedLevel && itemLayer >= 1))
@@ -1207,7 +1231,7 @@ public sealed partial class LotRenderer
 
                     bool unlit = mesh.Unlit == true;
                     GPUContext.Program prog = unlit ? GPUContext.Program.Surface : GPUContext.Program.Avatar;
-                    GPUContext.DepthMode depthMode = unlit && (mesh.Floor is null || (mesh.Floor.Pattern != 65535 && (mesh.Level ?? 1) == 1))
+                    GPUContext.DepthMode depthMode = unlit && mesh.Raised != true && (mesh.Floor is null || (mesh.Floor.Pattern != 65535 && (mesh.Level ?? 1) == 1))
                         ? GPUContext.DepthMode.Flat
                         : mesh.Roof is { Part: "edge" }
                             ? GPUContext.DepthMode.MeshEdge
@@ -1231,18 +1255,20 @@ public sealed partial class LotRenderer
                     {
                         continue;
                     }
-                    nint samp = mesh.Roof is { Part: not "edge" }
-                        ? GPU.RoofSampler
-                        : mesh.Floor is not null
-                            ? (settledIntegerUi ? artSampler : GPU.AnisoSampler)
-                            : GPU.AnisoSampler;
+                    nint samp = mesh.Roof is { Part: "gable" }
+                        ? (settledIntegerUi && assetZoom == LotZoom.Near ? GPU.PixelRepeatSampler : GPU.RoofSampler)
+                        : mesh.Roof is { Part: not "edge" }
+                            ? GPU.RoofSampler
+                            : mesh.Floor is not null
+                                ? (settledIntegerUi ? artSampler : GPU.AnisoSampler)
+                                : GPU.AnisoSampler;
                     Vector4 tint = EffectiveRoomTint(lighting, mesh.Room);
                     if (mesh.Tint is { Count: 4 } meshTint)
                     {
                         tint *= new Vector4(meshTint[0], meshTint[1], meshTint[2], meshTint[3]);
                     }
                     float uvX = !unlit && mesh.Roof is not null
-                        ? 2f
+                        ? (mesh.Roof.Part == "gable" ? 1f : 2f)
                         : (!unlit && mesh.Roof is null && CharacterDetail == 0) ? 1f : 0f;
                     Vector3 sunDir = !unlit
                         ? (mesh.Roof is not null
@@ -1358,12 +1384,29 @@ public sealed partial class LotRenderer
             }
         }
 
+        if (_floorDepth is { } floorDepth && shadowDepthOnly && !shadowBackLayer && shadowFilter != ShadowItemFilter.DynamicOnly &&
+            (uint)floorDepth.Texture < (uint)_sceneTextures.Count)
+        {
+            var transform = new Quad(new Vector4(origin.X, origin.Y, scale, scale), canvas)
+            {
+                Tint = Vector4.One,
+                DepthInterval = new Vector4(BitConverter.UInt32BitsToSingle(floorDepth.Slice.FirstVertex), 0f, 0f, 0f),
+            };
+            Bind(GPUContext.Program.Surface, GPUContext.DepthMode.MeshDepthPrepass);
+            if (BindTexture(_sceneTextures[floorDepth.Texture], GPU.Sampler) && BindVertices(floorDepth.Slice.Buffer))
+            {
+                Push(in transform);
+                SDL_DrawGPUPrimitives(pass, floorDepth.Slice.VertexCount, 1, 0, 0);
+            }
+        }
+
         if (shadowDepthOnly)
         {
             return;
         }
 
         DrawLevel2BuildGridIfNeeded();
+        DrawFoundationBuildGridIfNeeded();
         DrawFloorBrushIfNeeded();
 
         EncodeLotTail(pass, command, scene, viewport, canvas, sampleCount, clipScissor, deferTranslucentAvatars);
@@ -1433,9 +1476,21 @@ public sealed partial class LotRenderer
             }
         }
 
-        void DrawGhost(PlacementPreview.GhostData ghost, IReadOnlyList<GPUTexture> textures, float opacity)
+        void DrawGhost(PlacementPreview.GhostData ghost, IReadOnlyList<GPUTexture> textures, float opacity, Vector2? tip = null)
         {
             nint lastTex = 0;
+            Vector2 shift = Vector2.Zero;
+            if (tip is { } bristles && ghost.Scene.Sprites.Count > 0)
+            {
+                LotScene.Sprite brush = ghost.Scene.Sprites[0];
+                var held = brush.Image(zoom) is { } shown
+                    ? new Vector4(brush.X + shown.X, brush.Y + shown.Y, shown.Width, shown.Height)
+                    : new Vector4(brush.X, brush.Y, brush.Width, brush.Height);
+                float tipX = ghost.X + held.X + (brush.Flip ? 0.12f : 0.88f) * held.Z;
+                float tipY = ghost.Y + held.Y + 0.1f * held.W;
+                shift = bristles - new Vector2(origin.X + tipX * scale, origin.Y + tipY * scale);
+            }
+
             foreach (LotScene.Sprite sprite in ghost.Scene.Sprites)
             {
                 int texture = sprite.Texture;
@@ -1462,7 +1517,7 @@ public sealed partial class LotRenderer
                     lastTex = ghostTex.Handle;
                 }
                 var quad = new Quad(
-                    new Vector4(origin.X + (ghost.X + rect.X) * scale, origin.Y + (ghost.Y + rect.Y) * scale, rect.Z * scale, rect.W * scale),
+                    new Vector4(origin.X + (ghost.X + rect.X) * scale + shift.X, origin.Y + (ghost.Y + rect.Y) * scale + shift.Y, rect.Z * scale, rect.W * scale),
                     canvas,
                     sprite.Flip,
                     opacity)
@@ -1493,7 +1548,7 @@ public sealed partial class LotRenderer
         if (ShowsBuildCursor && BuildCursor is { } cursorGhost && _buildCursorTextures.Count == cursorGhost.Scene.Textures.Count)
         {
             BindTail(GPUContext.Program.Ghost, GPUContext.DepthMode.Flat);
-            DrawGhost(cursorGhost, _buildCursorTextures, 1f);
+            DrawGhost(cursorGhost, _buildCursorTextures, 1f, BuildCursorTip);
         }
     }
 

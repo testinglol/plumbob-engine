@@ -448,6 +448,13 @@ internal sealed class PluginHost : IDisposable
         .Select(pair => (object)new { packId = pair.Key.Pack, panelId = pair.Key.Panel, values = pair.Value })
         .ToArray();
 
+    public bool PresentsExternalSeasons => loaded.Any(static plugin =>
+    {
+        if (plugin.Failed) return false;
+        try { return plugin.Instance.PresentsExternalSeasons; }
+        catch { return false; }
+    });
+
     public bool AllowInteraction(short simId, PluginObject target, PluginInteraction interaction)
     {
         var allowed = true;

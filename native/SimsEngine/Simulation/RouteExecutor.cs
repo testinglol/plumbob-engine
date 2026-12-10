@@ -362,6 +362,7 @@ internal static partial class RouteExecutor
             if (stack is null)
                 throw new NotSupportedException("A route crossing a portal requires the active BHAV stack.");
             if (stack.Frames.Count > route.PortalCallerDepth) return PrimitiveResult.Stop;
+            if (TryStartDoorDressing(world, person, stack)) return PrimitiveResult.Again;
             route = route with
             {
                 PendingPortalId = 0,
@@ -1313,5 +1314,15 @@ internal static partial class RouteExecutor
             if (dx != 0 || dy != 0) return SimsEngine.Character.AvatarDirection.Toward(dx, dy);
         }
         return route.ArrivalFacing;
+    }
+
+    private const short DressInSpecifiedOutfitTree = 486;
+
+    private static bool TryStartDoorDressing(SimulationWorld world, XPerson person, TreeStack stack)
+    {
+        if (world.FanSeasons is not { } seasons || !seasons.TakeDoorOutfit(person, out var outfit)) return false;
+        if (person.TypeRecord?.BehaviorScope is not { } scope) return false;
+        return stack.PushFor(scope, person.StackObjectKey, DressInSpecifiedOutfitTree, [outfit, 0, 0, 0],
+            world.ResolveCodeOwner(person, scope));
     }
 }

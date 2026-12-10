@@ -89,8 +89,9 @@ public sealed partial class LotRenderer
         GPU.UploadIntoBuffer<AvatarVertex>(ring, _dynamicVertexScratch.AsSpan(0, totalVertices));
     }
 
-    private List<MeshSlice?> MakeCombinedMeshes(IReadOnlyList<LotScene.Mesh> meshes, IReadOnlyList<int>? order = null)
+    private List<MeshSlice?> MakeCombinedMeshes(IReadOnlyList<LotScene.Mesh> meshes, IReadOnlyList<int>? order, out (MeshSlice Slice, int Texture)? floorDepth)
     {
+        floorDepth = null;
         if (meshes.Count == 0)
         {
             return [];
@@ -98,10 +99,15 @@ public sealed partial class LotRenderer
 
         int indexCount = order?.Count ?? meshes.Count;
         int totalVertices = 0;
+        int floorVertices = 0;
         for (int i = 0; i < indexCount; i++)
         {
             int idx = order is not null ? order[i] : i;
             totalVertices += meshes[idx].Vertices.Count;
+            if (IsBiasedFloor(meshes[idx]))
+            {
+                floorVertices += meshes[idx].Vertices.Count;
+            }
         }
 
         if (totalVertices == 0)
@@ -109,7 +115,9 @@ public sealed partial class LotRenderer
             return Enumerable.Repeat<MeshSlice?>(null, meshes.Count).ToList();
         }
 
-        var combined = new AvatarVertex[totalVertices];
+        var combined = new AvatarVertex[totalVertices + floorVertices];
+        int floorPos = totalVertices;
+        int floorTexture = 0;
         var ranges = new (uint First, uint Count)?[meshes.Count];
         int writePos = 0;
         for (int i = 0; i < indexCount; i++)
@@ -134,12 +142,28 @@ public sealed partial class LotRenderer
             }
 
             ranges[idx] = (first, (uint)verts.Count);
+            if (IsBiasedFloor(meshes[idx]))
+            {
+                floorTexture = meshes[idx].Texture;
+                for (uint vi = first; vi < writePos; vi++)
+                {
+                    AvatarVertex v = combined[vi];
+                    v.Position.Z -= SimsSimulation.SceneDepth.FloorBias;
+                    v.Uv = new Vector2(0.5f, 0.5f);
+                    combined[floorPos++] = v;
+                }
+            }
         }
 
         GPUBuffer? buffer = GPU.MakeStorageBuffer(combined);
         if (buffer is null)
         {
             return Enumerable.Repeat<MeshSlice?>(null, meshes.Count).ToList();
+        }
+
+        if (floorVertices > 0)
+        {
+            floorDepth = (new MeshSlice(buffer, (uint)totalVertices, (uint)floorVertices), floorTexture);
         }
 
         List<MeshSlice?> slices = new(meshes.Count);
@@ -150,6 +174,9 @@ public sealed partial class LotRenderer
 
         return slices;
     }
+
+    private static bool IsBiasedFloor(LotScene.Mesh mesh) =>
+        MeshSurfaceKind(mesh) == SurfaceFlat && mesh.Floor?.Pattern is null or < 65534;
 
     private GPUBuffer? MakeTerrain(LotScene scene, IReadOnlyList<LotScene.TerrainVertex>? vertices = null, float[]? depths = null, bool skipOuterSkirtRing = false)
     {
@@ -323,7 +350,7 @@ public sealed partial class LotRenderer
             _surroundingsTerrain = MakeTerrain(scene, surroundings.Terrain, surroundings.Depths);
             Retire(_surroundingsRoadBuffer);
             _surroundingsRoadBuffer = null;
-            List<MeshSlice?> roadSlices = MakeCombinedMeshes(surroundings.Roads);
+            List<MeshSlice?> roadSlices = MakeCombinedMeshes(surroundings.Roads, null, out _);
             List<(LotScene.Mesh Mesh, MeshSlice Slice)> roads = new(surroundings.Roads.Count);
             for (int i = 0; i < surroundings.Roads.Count && i < roadSlices.Count; i++)
             {
@@ -395,7 +422,7 @@ public sealed partial class LotRenderer
 
         if (Scene.Meshes is not null)
         {
-            foreach (LotScene.Mesh mesh in Scene.Meshes)
+            foreach (LotScene.Mesh mesh in Scene.Meshes ?? [])
             {
                 if (mesh.ObjectID != id)
                 {
@@ -522,6 +549,32 @@ public sealed partial class LotRenderer
         return picker.Vertex(location);
     }
 
+    public SimsSDL.Core.LotVertex? WallVertexAt(Vector2 point, Vector2 canvas)
+    {
+        if (Scene is null || LotVertexPicker.Create(Scene) is not { } picker ||
+            PickScenePoint(point, canvas) is not { } location)
+        {
+            return null;
+        }
+
+        if (ViewLevel != 1 || EnsurePicker()?.FoundationSideAt(location, EffectiveVisualZoom) is not { } side)
+        {
+            return picker.Vertex(location);
+        }
+
+        (SimsSDL.Core.LotVertex first, SimsSDL.Core.LotVertex second) = (side.Side & 3) switch
+        {
+            0 => (new SimsSDL.Core.LotVertex(side.X, side.Y), new SimsSDL.Core.LotVertex(side.X, side.Y + 1)),
+            1 => (new SimsSDL.Core.LotVertex(side.X, side.Y), new SimsSDL.Core.LotVertex(side.X + 1, side.Y)),
+            2 => (new SimsSDL.Core.LotVertex(side.X + 1, side.Y), new SimsSDL.Core.LotVertex(side.X + 1, side.Y + 1)),
+            _ => (new SimsSDL.Core.LotVertex(side.X, side.Y + 1), new SimsSDL.Core.LotVertex(side.X + 1, side.Y + 1)),
+        };
+        return WallBrushLine.Point(first, Scene) is { } a && WallBrushLine.Point(second, Scene) is { } b
+            && MathF.Abs(b.X - location.X) < MathF.Abs(a.X - location.X)
+            ? second
+            : first;
+    }
+
     public SimsSDL.Core.SceneViewport? SceneViewport(Vector2 canvas) => Viewport(canvas);
 
     public void SetBuildableAreas(BuildableArea? level1, BuildableArea? level2)
@@ -542,6 +595,8 @@ public sealed partial class LotRenderer
         _buildGridLevel1Buffer = null;
         Retire(_buildGridLevel2Buffer);
         _buildGridLevel2Buffer = null;
+        Retire(_buildGridFoundationBuffer);
+        _buildGridFoundationBuffer = null;
 
         if (Scene is not { } scene ||
             scene.LotWidth is not int width || scene.LotHeight is not int height ||
@@ -555,8 +610,9 @@ public sealed partial class LotRenderer
         bool hasHeights = heights is not null && heights.Count == heightStride * (height + 1);
 
         var level1 = new List<TerrainVertex>(width * height * 12);
-        var flatGridColor = new Vector4(0f, 0f, 0f, 0.38f);
-        var slopedGridColor = new Vector4(0f, 0f, 0f, 0.20f);
+        // Original terrain grid (FUN_004c39dc) dots black every 2nd pixel on flat tiles and every 4th on slopes.
+        var flatGridColor = new Vector4(0f, 0f, 0f, 0.5f);
+        var slopedGridColor = new Vector4(0f, 0f, 0f, 0.25f);
         const float gridHalfWidth = 0.45f;
 
         for (int y = 0; y < height; y++)
@@ -610,6 +666,55 @@ public sealed partial class LotRenderer
             _buildGridLevel1Buffer = GPU.MakeStorageBuffer(level1.ToArray());
         }
 
+        if (scene.Meshes is { } foundationMeshes)
+        {
+            var bare = new HashSet<(int X, int Y)>();
+            var floored = new HashSet<(int X, int Y)>();
+            foreach (LotScene.Mesh mesh in foundationMeshes)
+            {
+                if (mesh.FoundationTop is [var topX, var topY, 0] && topX >= 0 && topX < width && topY >= 0 && topY < height)
+                {
+                    bare.Add((topX, topY));
+                }
+                else if (mesh.Floor is { } floor && (floor.Level ?? 1) == 1)
+                {
+                    floored.Add((floor.X, floor.Y));
+                }
+            }
+
+            bare.ExceptWith(floored);
+            var slab = new List<TerrainVertex>(bare.Count * 12);
+            foreach ((int x, int y) in bare)
+            {
+                if (_buildableLevel1 is not null && !_buildableLevel1.Contains(x, y))
+                {
+                    continue;
+                }
+
+                int start = (y * width + x) * 6;
+                var top = new Vector2(terrain[start + 0].X, terrain[start + 0].Y);
+                var right = new Vector2(terrain[start + 1].X, terrain[start + 1].Y);
+                var bottom = new Vector2(terrain[start + 2].X, terrain[start + 2].Y);
+                var left = new Vector2(terrain[start + 4].X, terrain[start + 4].Y);
+                AppendEdgeQuad(slab, top, left, gridHalfWidth, flatGridColor);
+                AppendEdgeQuad(slab, top, right, gridHalfWidth, flatGridColor);
+                if (!bare.Contains((x + 1, y)))
+                {
+                    AppendEdgeQuad(slab, right, bottom, gridHalfWidth, flatGridColor);
+                }
+
+                if (!bare.Contains((x, y + 1)))
+                {
+                    AppendEdgeQuad(slab, left, bottom, gridHalfWidth, flatGridColor);
+                }
+            }
+
+            if (slab.Count > 0)
+            {
+                _buildGridFoundationBuffer = GPU.MakeStorageBuffer(slab.ToArray());
+            }
+        }
+
         if (scene.SelectedLevel >= 2 && _buildableLevel2 is not null)
         {
             int selectedLevel = scene.SelectedLevel;
@@ -627,10 +732,10 @@ public sealed partial class LotRenderer
             }
 
             var upperGrid = new List<TerrainVertex>();
-            var checkerDark = new Vector4(0f, 0f, 0f, 0.16f);
-            var checkerLight = new Vector4(0.06f, 0.06f, 0.06f, 0.10f);
-            var bevelWhite = new Vector4(0.85f, 0.85f, 0.85f, 0.85f);
-            var bevelBlack = new Vector4(0f, 0f, 0f, 0.75f);
+            // Original empty upper tile (FUN_004a64cc): white top edges, black bottom edges, one black dot per 8 pixels inside.
+            var fill = new Vector4(0f, 0f, 0f, 0.125f);
+            var bevelWhite = new Vector4(1f, 1f, 1f, 1f);
+            var bevelBlack = new Vector4(0f, 0f, 0f, 1f);
             float lift = (selectedLevel - 1) * PlacementPreview.StoryLiftPerLevel;
 
             for (int y = 0; y < height; y++)
@@ -643,16 +748,16 @@ public sealed partial class LotRenderer
                     }
 
                     int start = (y * width + x) * 6;
-                    var top = new Vector2(terrain[start + 0].X, terrain[start + 0].Y - lift);
-                    var right = new Vector2(terrain[start + 1].X, terrain[start + 1].Y - lift);
-                    var bottom = new Vector2(terrain[start + 2].X, terrain[start + 2].Y - lift);
-                    var left = new Vector2(terrain[start + 4].X, terrain[start + 4].Y - lift);
+                    float raised = lift + (scene.OverhangLift is { } overhang && y * width + x < overhang.Length ? overhang[y * width + x] : 0f);
+                    var top = new Vector2(terrain[start + 0].X, terrain[start + 0].Y - raised);
+                    var right = new Vector2(terrain[start + 1].X, terrain[start + 1].Y - raised);
+                    var bottom = new Vector2(terrain[start + 2].X, terrain[start + 2].Y - raised);
+                    var left = new Vector2(terrain[start + 4].X, terrain[start + 4].Y - raised);
                     if (Vector2.DistanceSquared(top, bottom) <= 1f)
                     {
                         continue;
                     }
 
-                    Vector4 fill = ((x + y) & 1) == 0 ? checkerDark : checkerLight;
                     upperGrid.Add(new TerrainVertex { Position = top, Color = fill });
                     upperGrid.Add(new TerrainVertex { Position = right, Color = fill });
                     upperGrid.Add(new TerrainVertex { Position = bottom, Color = fill });
@@ -778,6 +883,7 @@ public sealed partial class LotRenderer
         TerrainVertex[]? upperVertices = null,
         bool reuseGhostTextures = false)
     {
+        _foundationSideBrush = null;
         _placementVertices = vertices;
         _upperPlacementVertices = upperVertices ?? [];
         _placementGhost = ghost;
@@ -989,6 +1095,77 @@ public sealed partial class LotRenderer
         SetPlacement(vertices);
     }
 
+    public void UpdateFoundationBrush(FloorBrushRectangle rectangle, float lift, bool refused)
+    {
+        if (Scene is null)
+        {
+            SetPlacement([]);
+            return;
+        }
+
+        List<(Vector2 Point, FoundationBrush.Face Face)> block = FoundationBrush.Block(Scene, rectangle, lift);
+        var vertices = new TerrainVertex[block.Count];
+        for (int i = 0; i < block.Count; i++)
+        {
+            float shade = block[i].Face switch
+            {
+                FoundationBrush.Face.Top => 1f,
+                FoundationBrush.Face.Left => 0.72f,
+                _ => 0.5f,
+            };
+            Vector3 tone = (refused ? new Vector3(0.42f, 0.08f, 0.03f) : new Vector3(0.07f, 0.15f, 0.40f)) * shade;
+            vertices[i] = new TerrainVertex
+            {
+                Position = block[i].Point,
+                Color = new Vector4(tone, 0.34f),
+            };
+        }
+
+        SetPlacement(vertices);
+    }
+
+    private (int X, int Y, int Side, bool Deleting, long Revision)? _foundationSideBrush;
+
+    public void UpdateFoundationSideBrush((int X, int Y, int Side)? side, bool deleting)
+    {
+        if (side is not { } face || Scene is null)
+        {
+            if (_foundationSideBrush is not null)
+            {
+                _foundationSideBrush = null;
+                SetPlacement([]);
+            }
+
+            return;
+        }
+
+        var key = (face.X, face.Y, face.Side, deleting, _sceneRevision);
+        if (_foundationSideBrush == key)
+        {
+            return;
+        }
+
+        bool steps = face.Side >= SimsEngine.World.LotFoundation.StepsSide;
+        Vector4 wash = deleting ? new Vector4(0.42f, 0.08f, 0.03f, 0.4f) : new Vector4(0.07f, 0.15f, 0.40f, 0.4f);
+        var vertices = new List<TerrainVertex>();
+        foreach (LotScene.Mesh mesh in Scene.Meshes ?? [])
+        {
+            if (mesh.FoundationSide is not [var x, var y, var edge] || x != face.X || y != face.Y
+                || (steps ? edge < SimsEngine.World.LotFoundation.StepsSide : edge != face.Side))
+            {
+                continue;
+            }
+
+            foreach (LotScene.MeshVertex vertex in mesh.Vertices)
+            {
+                vertices.Add(new TerrainVertex { Position = new Vector2(vertex.X, vertex.Y), Color = wash });
+            }
+        }
+
+        SetPlacement([.. vertices]);
+        _foundationSideBrush = key;
+    }
+
     public void UpdatePlacement(PlacementPreview? preview)
     {
         if (preview is null || Scene is null || SceneRoot is null)
@@ -1179,6 +1356,9 @@ public sealed partial class LotRenderer
         return hit;
     }
 
+    public (int X, int Y, int Side)? FoundationSideAt(Vector2 point, Vector2 canvas) =>
+        ViewLevel == 1 && PickScenePoint(point, canvas) is { } location ? EnsurePicker()?.FoundationSideAt(location, EffectiveVisualZoom) : null;
+
     public LotScene.WallSide? WallAt(Vector2 point, Vector2 canvas)
     {
         LotZoom zoom = EffectiveVisualZoom;
@@ -1296,6 +1476,7 @@ public sealed partial class LotRenderer
         GPUTexture? msaaColor = null,
         GPUTexture? msaaDepth = null)
     {
+        EventProfiler.RecordPass("host:encode", (long)color.Width * color.Height);
         var canvas = new Vector2(color.Width, color.Height);
         bool previewing = PreviewPlacement is { } pp && pp.Rects.Keys.Any(k => _previews.ContainsKey(k));
         if (TryEncodeUpscaledFrame(command, color, depth, msaaColor, msaaDepth, canvas, previewing))

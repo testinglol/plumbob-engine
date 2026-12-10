@@ -20,9 +20,11 @@ public sealed class GroundTilePicker
     private readonly int _width;
     private readonly IReadOnlyList<LotScene.TerrainVertex> _vertices;
     private readonly IReadOnlyList<byte> _diagonals;
+    private readonly LotScene _scene;
 
-    private GroundTilePicker(int width, IReadOnlyList<LotScene.TerrainVertex> vertices, IReadOnlyList<byte> diagonals)
+    private GroundTilePicker(LotScene scene, int width, IReadOnlyList<LotScene.TerrainVertex> vertices, IReadOnlyList<byte> diagonals)
     {
+        _scene = scene;
         _width = width;
         _vertices = vertices;
         _diagonals = diagonals;
@@ -57,7 +59,7 @@ public sealed class GroundTilePicker
             }
         }
 
-        return new GroundTilePicker(width, vertices, diagonals);
+        return new GroundTilePicker(scene, width, vertices, diagonals);
     }
 
     public GroundTile? Tile(Vector2 point) => Hit(point)?.Tile;
@@ -94,9 +96,39 @@ public sealed class GroundTilePicker
             return new Vector2(u, v);
         }
 
+        bool InHalf(int start, int half, Vector2 p)
+        {
+            int[] corners = FloorBrushRectangle.HalfCorners(half);
+            return Coordinates(_vertices[start + corners[0]], _vertices[start + corners[1]], _vertices[start + corners[2]], p) is not null;
+        }
+
         for (int index = (_vertices.Count / 6) - 1; index >= 0; index--)
         {
             int start = index * 6;
+            var tile = new GroundTile(index % _width, index / _width);
+            if (_diagonals[index] is var split and not 0)
+            {
+                int first = split == 32 ? 1 : 3;
+                float firstLift = _scene.FloorLift(tile.X, tile.Y, first);
+                float secondLift = _scene.FloorLift(tile.X, tile.Y, first + 1);
+                if (firstLift != secondLift)
+                {
+                    int raised = firstLift > secondLift ? first : first + 1;
+                    int lowered = raised == first ? first + 1 : first;
+                    if (InHalf(start, raised, point + new Vector2(0f, MathF.Max(firstLift, secondLift))))
+                    {
+                        return new FloorTileHit(tile, raised);
+                    }
+
+                    if (InHalf(start, lowered, point + new Vector2(0f, MathF.Min(firstLift, secondLift))))
+                    {
+                        return new FloorTileHit(tile, lowered);
+                    }
+
+                    continue;
+                }
+            }
+
             Vector2 local;
             if (Coordinates(_vertices[start], _vertices[start + 1], _vertices[start + 2], point) is { } w1)
             {
@@ -117,7 +149,7 @@ public sealed class GroundTilePicker
                 : diag == 16
                     ? (local.X + local.Y <= 1f ? 3 : 4)
                     : 0;
-            return new FloorTileHit(new GroundTile(index % _width, index / _width), half);
+            return new FloorTileHit(tile, half);
         }
 
         return null;
@@ -320,6 +352,15 @@ public sealed record FloorBrushRectangle
             Math.Abs(endY - startY));
     }
 
+    internal static int[] HalfCorners(int half) => half switch
+    {
+        1 => [0, 1, 2],
+        2 => [3, 4, 5],
+        3 => [0, 1, 4],
+        4 => [1, 2, 4],
+        _ => [0, 1, 2, 3, 4, 5],
+    };
+
     public static Vector2 CornerUV(int corner, int orientation)
     {
         Vector2 baseUv = corner switch
@@ -392,6 +433,7 @@ public sealed record FloorBrushRectangle
                 }
 
                 int[] corners;
+                float lift = 0f;
                 if (TileCount == 1 && diagonal != 0 && !water)
                 {
                     if (!((diagonal == 32 && (half == 1 || half == 2)) ||
@@ -400,22 +442,18 @@ public sealed record FloorBrushRectangle
                         throw new ContentError("Floor brush half does not match diagonal");
                     }
 
-                    corners = half switch
-                    {
-                        1 => new[] { 0, 1, 2 },
-                        2 => new[] { 3, 4, 5 },
-                        3 => new[] { 0, 1, 4 },
-                        _ => new[] { 1, 2, 4 },
-                    };
+                    corners = HalfCorners(half);
+                    lift = scene.FloorLift(column, row, half);
                 }
                 else
                 {
-                    corners = new[] { 0, 1, 2, 3, 4, 5 };
+                    corners = HalfCorners(0);
                 }
 
                 foreach (int corner in corners)
                 {
-                    result.Add((vertices[start + corner], CornerUV(corner, orientation)));
+                    var vertex = vertices[start + corner];
+                    result.Add((vertex with { Y = vertex.Y - lift }, CornerUV(corner, orientation)));
                 }
             }
         }
@@ -426,8 +464,6 @@ public sealed record FloorBrushRectangle
 
 public sealed record FloorBrushSelection
 {
-    private readonly record struct RoomNode(int X, int Y, int Half);
-
     public FloorBrushRectangle Rectangle { get; }
     public int Half { get; }
     public bool Water { get; }
@@ -507,191 +543,53 @@ public sealed record FloorBrushSelection
                 ? (startHalf is 3 or 4 ? startHalf : 3)
                 : 0;
 
-        static int[] Corners(int half) => half switch
+        var water = new HashSet<(int X, int Y)>();
+        foreach (LotScene.Mesh mesh in scene.Meshes ?? [])
         {
-            1 => new[] { 0, 1, 2 },
-            2 => new[] { 3, 4, 5 },
-            3 => new[] { 0, 1, 4 },
-            4 => new[] { 1, 2, 4 },
-            _ => new[] { 0, 1, 2, 3, 4, 5 },
-        };
-
-        var roomNodes = new List<RoomNode>();
-        if (scene.Meshes is { } meshes)
-        {
-            int? targetRoom = null;
-            foreach (LotScene.Mesh mesh in meshes)
+            if (mesh.Floor is { } floor && (floor.Level ?? mesh.Level ?? 1) == level &&
+                (floor.Water is not null || floor.Pattern is 65534 or 65535))
             {
-                if (mesh.Floor is not { } floor ||
-                    (floor.Level ?? mesh.Level ?? 1) != level ||
-                    floor.X != startX || floor.Y != startY)
+                water.Add((floor.X, floor.Y));
+            }
+        }
+
+        if (water.Contains((startX, startY)) || scene.FloorRoom(startX, startY, resolvedStartHalf) is not { } room)
+        {
+            return new List<(LotScene.TerrainVertex Vertex, Vector2 UV)>();
+        }
+
+        int orientation = scene.CameraOrientation ?? 0;
+        var result = new List<(LotScene.TerrainVertex Vertex, Vector2 UV)>();
+        for (int y = 1; y < rows - 1; y++)
+        {
+            for (int x = 1; x < columns - 1; x++)
+            {
+                if (water.Contains((x, y)))
                 {
                     continue;
                 }
 
-                if (resolvedStartHalf == 0 || floor.Half == resolvedStartHalf || floor.Half == 0)
+                ReadOnlySpan<int> halves = Diagonal(x, y) switch
                 {
-                    if (floor.Water is not null || floor.Pattern is 65534 or 65535)
-                    {
-                        return new List<(LotScene.TerrainVertex Vertex, Vector2 UV)>();
-                    }
-
-                    targetRoom = mesh.Room;
-                    break;
-                }
-            }
-
-            if (targetRoom is { } room)
-            {
-                if (room == 0xFF || room == 0xFFFF || (room & 0x3FF) == 0)
+                    32 => [1, 2],
+                    16 => [3, 4],
+                    _ => [0],
+                };
+                int start = (y * columns + x) * 6;
+                foreach (int half in halves)
                 {
-                    return new List<(LotScene.TerrainVertex Vertex, Vector2 UV)>();
-                }
-
-                var seen = new HashSet<RoomNode>();
-                foreach (LotScene.Mesh mesh in meshes)
-                {
-                    if (mesh.Floor is not { } floor ||
-                        floor.Water is not null ||
-                        floor.Pattern is 65534 or 65535 ||
-                        (floor.Level ?? mesh.Level ?? 1) != level ||
-                        mesh.Room != room ||
-                        floor.X < 1 || floor.Y < 1 || floor.X >= columns - 1 || floor.Y >= rows - 1)
+                    if (scene.FloorRoom(x, y, half) != room || !scene.TakesFloor(x, y, half))
                     {
                         continue;
                     }
 
-                    var node = new RoomNode(floor.X, floor.Y, floor.Half);
-                    if (seen.Add(node))
+                    float lift = scene.FloorLift(x, y, half);
+                    foreach (int corner in FloorBrushRectangle.HalfCorners(half))
                     {
-                        roomNodes.Add(node);
+                        LotScene.TerrainVertex vertex = vertices[start + corner];
+                        result.Add((vertex with { Y = vertex.Y - lift }, FloorBrushRectangle.CornerUV(corner, orientation)));
                     }
                 }
-            }
-        }
-
-        byte[] blocked = new byte[columns * rows];
-        IReadOnlyList<LotScene.Sprite> sprites = scene.Sprites;
-        foreach (LotScene.Sprite sprite in sprites)
-        {
-            if (sprite.Wall is not { } wall || wall.Level != level || wall.Direction < 0 || wall.Direction > 3)
-            {
-                continue;
-            }
-
-            if (wall.X >= 0 && wall.X < columns && wall.Y >= 0 && wall.Y < rows)
-            {
-                blocked[wall.Y * columns + wall.X] |= (byte)(1 << wall.Direction);
-            }
-
-            int nx = wall.X + (wall.Direction == 0 ? -1 : wall.Direction == 2 ? 1 : 0);
-            int ny = wall.Y + (wall.Direction == 1 ? -1 : wall.Direction == 3 ? 1 : 0);
-            int opp = (wall.Direction + 2) % 4;
-            if (nx >= 0 && nx < columns && ny >= 0 && ny < rows)
-            {
-                blocked[ny * columns + nx] |= (byte)(1 << opp);
-            }
-        }
-
-        static ReadOnlySpan<int> AllowedDirections(byte diagonal, int half)
-        {
-            switch (diagonal, half)
-            {
-                case (32, 1): return [1, 2];
-                case (32, 2): return [0, 3];
-                case (16, 3): return [0, 1];
-                case (16, 4): return [2, 3];
-                case (0, _): return [0, 1, 2, 3];
-                default: return [];
-            }
-        }
-
-        static int HalfForIncoming(byte diagonal, int incomingDirection) => diagonal switch
-        {
-            32 => (incomingDirection == 1 || incomingDirection == 2) ? 1 : 2,
-            16 => (incomingDirection == 0 || incomingDirection == 1) ? 3 : 4,
-            _ => 0,
-        };
-
-        var visited = new HashSet<RoomNode>();
-        var startNode = new RoomNode(startX, startY, resolvedStartHalf);
-        var queue = new List<RoomNode> { startNode };
-        visited.Add(startNode);
-        int head = 0;
-        bool touchedPerimeter = false;
-        ReadOnlySpan<(int Dx, int Dy)> offsets = [(-1, 0), (0, -1), (1, 0), (0, 1)];
-
-        while (head < queue.Count && !touchedPerimeter)
-        {
-            RoomNode current = queue[head++];
-            byte diag = Diagonal(current.X, current.Y);
-            byte cellBlocked = blocked[current.Y * columns + current.X];
-            foreach (int dir in AllowedDirections(diag, current.Half))
-            {
-                if ((cellBlocked & (byte)(1 << dir)) != 0)
-                {
-                    continue;
-                }
-
-                int nx = current.X + offsets[dir].Dx;
-                int ny = current.Y + offsets[dir].Dy;
-                int opp = (dir + 2) % 4;
-                if ((uint)nx < (uint)columns && (uint)ny < (uint)rows &&
-                    (blocked[ny * columns + nx] & (byte)(1 << opp)) != 0)
-                {
-                    continue;
-                }
-
-                if (nx < 1 || ny < 1 || nx >= columns - 1 || ny >= rows - 1)
-                {
-                    touchedPerimeter = true;
-                    break;
-                }
-
-                byte nDiag = Diagonal(nx, ny);
-                int nHalf = HalfForIncoming(nDiag, opp);
-                var next = new RoomNode(nx, ny, nHalf);
-                if (visited.Add(next))
-                {
-                    queue.Add(next);
-                }
-            }
-        }
-
-        List<RoomNode> finalNodes;
-        if (roomNodes.Count > 0 && touchedPerimeter)
-        {
-            finalNodes = roomNodes;
-        }
-        else if (roomNodes.Count > 0)
-        {
-            foreach (RoomNode node in roomNodes)
-            {
-                if (visited.Add(node))
-                {
-                    queue.Add(node);
-                }
-            }
-
-            finalNodes = queue;
-        }
-        else if (touchedPerimeter)
-        {
-            return new List<(LotScene.TerrainVertex Vertex, Vector2 UV)>();
-        }
-        else
-        {
-            finalNodes = queue;
-        }
-
-        int orientation = scene.CameraOrientation ?? 0;
-        var result = new List<(LotScene.TerrainVertex Vertex, Vector2 UV)>(finalNodes.Count * 6);
-        foreach (RoomNode node in finalNodes)
-        {
-            int start = (node.Y * columns + node.X) * 6;
-            foreach (int corner in Corners(node.Half))
-            {
-                result.Add((vertices[start + corner], FloorBrushRectangle.CornerUV(corner, orientation)));
             }
         }
 
@@ -700,6 +598,117 @@ public sealed record FloorBrushSelection
 }
 
 public readonly record struct LotVertex(int X, int Y);
+
+public static class FoundationBrush
+{
+    public enum Face
+    {
+        Top,
+        Left,
+        Right,
+    }
+
+    public static float[]? Lifts(LotScene scene)
+    {
+        if (scene.LotWidth is not { } width || scene.LotHeight is not { } height || width < 1 || height < 1 ||
+            scene.ConstructionVertices is not { } vertices || vertices.Count != width * height * 6)
+        {
+            return null;
+        }
+
+        var lifts = new float[width * height];
+        var seen = new bool[width * height];
+        var queue = new Queue<(int X, int Y)>();
+        queue.Enqueue((0, 0));
+        seen[0] = true;
+        ReadOnlySpan<(int Dx, int Dy, int Own, int Theirs)> beside = [(1, 0, 1, 0), (-1, 0, 0, 1), (0, 1, 4, 0), (0, -1, 0, 4)];
+        while (queue.TryDequeue(out var tile))
+        {
+            int index = tile.Y * width + tile.X;
+            foreach ((int dx, int dy, int own, int theirs) in beside)
+            {
+                int x = tile.X + dx;
+                int y = tile.Y + dy;
+                if (x < 0 || y < 0 || x >= width || y >= height || seen[y * width + x])
+                {
+                    continue;
+                }
+
+                int next = y * width + x;
+                seen[next] = true;
+                lifts[next] = lifts[index] + vertices[index * 6 + own].Y - vertices[next * 6 + theirs].Y;
+                queue.Enqueue((x, y));
+            }
+        }
+
+        return lifts;
+    }
+
+    public static List<(Vector2 Point, Face Face)> Block(LotScene scene, FloorBrushRectangle rectangle, float lift)
+    {
+        var result = new List<(Vector2 Point, Face Face)>();
+        if (Lifts(scene) is not { } lifts || scene.LotWidth is not { } width || scene.LotHeight is not { } height ||
+            scene.ConstructionVertices is not { } vertices)
+        {
+            return result;
+        }
+
+        int right = Math.Min(width - 1, rectangle.X + rectangle.Width);
+        int bottom = Math.Min(height - 1, rectangle.Y + rectangle.Height);
+        var raise = new Vector2(0f, lift);
+        ReadOnlySpan<(int From, int To, int Dx, int Dy)> edges = [(0, 1, 0, -1), (1, 2, 1, 0), (2, 4, 0, 1), (4, 0, -1, 0)];
+        for (int y = rectangle.Y; y <= bottom; y++)
+        {
+            for (int x = rectangle.X; x <= right; x++)
+            {
+                int start = (y * width + x) * 6;
+                var ground = new Vector2(0f, lifts[y * width + x]);
+                Vector2 Corner(int corner) => new Vector2(vertices[start + corner].X, vertices[start + corner].Y) + ground;
+                Vector2 centre = (Corner(0) + Corner(2)) * 0.5f;
+                foreach ((int from, int to, int dx, int dy) in edges)
+                {
+                    int nx = x + dx;
+                    int ny = y + dy;
+                    if (nx >= rectangle.X && nx <= right && ny >= rectangle.Y && ny <= bottom)
+                    {
+                        continue;
+                    }
+
+                    Vector2 a = Corner(from);
+                    Vector2 b = Corner(to);
+                    Vector2 middle = (a + b) * 0.5f;
+                    if (middle.Y <= centre.Y)
+                    {
+                        continue;
+                    }
+
+                    Face face = middle.X < centre.X ? Face.Left : Face.Right;
+                    result.Add((a, face));
+                    result.Add((b, face));
+                    result.Add((b - raise, face));
+                    result.Add((b - raise, face));
+                    result.Add((a - raise, face));
+                    result.Add((a, face));
+                }
+            }
+        }
+
+        for (int y = rectangle.Y; y <= bottom; y++)
+        {
+            for (int x = rectangle.X; x <= right; x++)
+            {
+                int start = (y * width + x) * 6;
+                var offset = new Vector2(0f, lifts[y * width + x] - lift);
+                for (int corner = 0; corner < 6; corner++)
+                {
+                    result.Add((new Vector2(vertices[start + corner].X, vertices[start + corner].Y) + offset, Face.Top));
+                }
+            }
+        }
+
+        return result;
+    }
+}
 
 public sealed record WallBrushLine
 {
@@ -748,7 +757,12 @@ public sealed record WallBrushLine
         return new WallBrushLine(start, snappedEnd, length, direction);
     }
 
-    public static Vector2? Point(LotVertex vertex, LotScene scene)
+    private static readonly (int Dx, int Dy, int Corner)[] Sharing = [(0, 0, 0), (-1, 0, 1), (-1, -1, 2), (0, -1, 4)];
+
+    public static Vector2? Point(LotVertex vertex, LotScene scene) =>
+        Copies(vertex, scene) is { } copies ? copies.Highest : null;
+
+    public static (Vector2 Highest, Vector2 Lowest)? Copies(LotVertex vertex, LotScene scene)
     {
         if (scene.LotWidth is not { } width || scene.LotHeight is not { } height ||
             width < 1 || width > 128 || height < 1 || height > 128 ||
@@ -758,11 +772,68 @@ public sealed record WallBrushLine
             return null;
         }
 
-        int x = Math.Min(vertex.X, width - 1);
-        int y = Math.Min(vertex.Y, height - 1);
-        int corner = vertex.X == x ? (vertex.Y == y ? 0 : 4) : (vertex.Y == y ? 1 : 2);
-        LotScene.TerrainVertex value = vertices[(y * width + x) * 6 + corner];
-        return new Vector2(value.X, value.Y);
+        (Vector2 Highest, Vector2 Lowest)? found = null;
+        foreach ((int dx, int dy, int corner) in Sharing)
+        {
+            int x = vertex.X + dx;
+            int y = vertex.Y + dy;
+            if (x < 0 || y < 0 || x >= width || y >= height)
+            {
+                continue;
+            }
+
+            LotScene.TerrainVertex value = vertices[(y * width + x) * 6 + corner];
+            var shown = new Vector2(value.X, value.Y);
+            found = found is { } known
+                ? (shown.Y < known.Highest.Y ? shown : known.Highest, shown.Y > known.Lowest.Y ? shown : known.Lowest)
+                : (shown, shown);
+        }
+
+        return found;
+    }
+
+    public static (Vector2 First, Vector2 Last)? Edge(LotVertex a, LotVertex b, LotScene scene)
+    {
+        if (scene.LotWidth is not { } width || scene.LotHeight is not { } height ||
+            scene.ConstructionVertices is not { } vertices || vertices.Count != width * height * 6)
+        {
+            return null;
+        }
+
+        int tileX = Math.Min(a.X, b.X);
+        int tileY = Math.Min(a.Y, b.Y);
+        Span<(int X, int Y)> beside = stackalloc (int X, int Y)[2];
+        beside[0] = (tileX, tileY);
+        beside[1] = a.Y == b.Y ? (tileX, tileY - 1) : a.X == b.X ? (tileX - 1, tileY) : (tileX, tileY);
+
+        (Vector2 First, Vector2 Last)? highest = null;
+        foreach ((int x, int y) in beside)
+        {
+            if (x < 0 || y < 0 || x >= width || y >= height ||
+                Corner(a, x, y) is not { } first || Corner(b, x, y) is not { } last)
+            {
+                continue;
+            }
+
+            int start = (y * width + x) * 6;
+            var shownFirst = new Vector2(vertices[start + first].X, vertices[start + first].Y);
+            var shownLast = new Vector2(vertices[start + last].X, vertices[start + last].Y);
+            if (highest is not { } known || shownFirst.Y < known.First.Y)
+            {
+                highest = (shownFirst, shownLast);
+            }
+        }
+
+        return highest;
+
+        static int? Corner(LotVertex vertex, int x, int y) => (vertex.X - x, vertex.Y - y) switch
+        {
+            (0, 0) => 0,
+            (1, 0) => 1,
+            (1, 1) => 2,
+            (0, 1) => 4,
+            _ => null,
+        };
     }
 
     public List<LotScene.TerrainVertex> Geometry(LotScene scene)
@@ -775,7 +846,7 @@ public sealed record WallBrushLine
         {
             var a = new LotVertex(Start.X + stepX * offset, Start.Y + stepY * offset);
             var b = new LotVertex(a.X + stepX, a.Y + stepY);
-            if (Point(a, scene) is not { } first || Point(b, scene) is not { } last)
+            if (Edge(a, b, scene) is not var (first, last))
             {
                 throw new ContentError("Wall brush exceeds terrain grid");
             }
@@ -817,35 +888,52 @@ public sealed class LotVertexPicker
 
     public LotVertex? Vertex(Vector2 point)
     {
-        if (_tiles.Tile(point) is not { } tile)
+        if (_tiles.Tile(point) is not { } tile ||
+            _scene.LotWidth is not { } width || _scene.ConstructionVertices is not { } vertices)
         {
             return null;
         }
 
-        ReadOnlySpan<LotVertex> candidates =
+        int start = (tile.Y * width + tile.X) * 6;
+        ReadOnlySpan<(LotVertex Vertex, int Corner)> candidates =
         [
-            new LotVertex(tile.X, tile.Y),
-            new LotVertex(tile.X + 1, tile.Y),
-            new LotVertex(tile.X + 1, tile.Y + 1),
-            new LotVertex(tile.X, tile.Y + 1),
+            (new LotVertex(tile.X, tile.Y), 0),
+            (new LotVertex(tile.X + 1, tile.Y), 1),
+            (new LotVertex(tile.X + 1, tile.Y + 1), 2),
+            (new LotVertex(tile.X, tile.Y + 1), 4),
         ];
 
         LotVertex? best = null;
         float bestDistSq = float.PositiveInfinity;
-
-        foreach (LotVertex candidate in candidates)
+        foreach ((LotVertex candidate, int corner) in candidates)
         {
-            if (WallBrushLine.Point(candidate, _scene) is not { } candidatePoint)
-            {
-                continue;
-            }
-
-            Vector2 delta = candidatePoint - point;
-            float distSq = delta.X * delta.X + delta.Y * delta.Y;
+            LotScene.TerrainVertex shown = vertices[start + corner];
+            float distSq = Vector2.DistanceSquared(new Vector2(shown.X, shown.Y), point);
             if (best is null || distSq < bestDistSq)
             {
                 best = candidate;
                 bestDistSq = distSq;
+            }
+        }
+
+        const float SlabCornerReach = 5f;
+        float raisedDistSq = SlabCornerReach * SlabCornerReach;
+        for (int y = tile.Y - 3; y <= tile.Y + 4; y++)
+        {
+            for (int x = tile.X - 3; x <= tile.X + 4; x++)
+            {
+                var candidate = new LotVertex(x, y);
+                if (WallBrushLine.Copies(candidate, _scene) is not { } copies || copies.Lowest.Y - copies.Highest.Y < 1f)
+                {
+                    continue;
+                }
+
+                float distSq = Vector2.DistanceSquared(copies.Highest, point);
+                if (distSq < raisedDistSq)
+                {
+                    best = candidate;
+                    raisedDistSq = distSq;
+                }
             }
         }
 

@@ -739,7 +739,9 @@ public class RoomMapTests
         var world = new SimulationWorld();
 
         Assert.Equal(0f, world.RoomLightRadiusScalar);
-        Assert.Equal(0f, world.RoomDaylightScalar);
+        Assert.Equal(1f, world.RoomDaylightScalar);
+        Assert.Equal(1f, RoomRuntimeScalarDefaults.DaylightForTimePhase(0, world.RoomDaylightScalar));
+        Assert.Equal(0.5f, RoomRuntimeScalarDefaults.DaylightForTimePhase(1, world.RoomDaylightScalar));
         world.RoomLightRadiusScalar = 6f;
         world.RoomDaylightScalar = 0.5f;
         Assert.Equal(6f, world.RoomLightRadiusScalar);
@@ -954,6 +956,24 @@ public class RoomMapTests
 
         Assert.Equal((byte)1, world.PersonRoomMotiveEntries[roomId].LightsEnabledFlag73);
         Assert.DoesNotContain(world.LotRoomLightMaps[1], value => value != 0);
+    }
+
+    [Fact]
+    public void TimeOfDayPhaseChangeRefreshesEveryRoom()
+    {
+        var map = RoomMap.Build(WallsWithWater(4, 4,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10]), 1, 4, 4);
+        var world = new SimulationWorld();
+        world.Clock.Restore(6, 59, 58);
+        world[SimulationGlobal.TimeOfDay] = checked((short)world.Clock.TimeOfDay);
+        world.LoadRoomMaps(new Dictionary<int, RoomMap> { [1] = map });
+        Assert.DoesNotContain(world.PersonRoomMotiveEntries.Values, room => room.NeedsRefresh);
+
+        world.AdvanceClock();
+
+        Assert.Equal(0, world.Clock.TimeOfDay);
+        Assert.All(world.PersonRoomMotiveEntries.Values, room => Assert.True(room.NeedsRefresh));
+        Assert.Equal(1u, world.RoomManagerRefreshFlags);
     }
 
     [Fact]

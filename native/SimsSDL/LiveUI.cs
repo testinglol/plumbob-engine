@@ -33,6 +33,7 @@ public sealed class LiveUI
     public OriginalCatalogPopup CatalogPopup { get; }
     public OriginalCheatConsoleOverlay CheatConsole { get; }
     public IReadOnlyList<SceneAnimation.OverheadFeedbackDescriptor>? ActiveOverheadFeedback { get; set; }
+    public Action<Vector2, float, SceneViewport?, List<UIDraw>>? WeatherLayer { get; set; }
 
     private readonly Dictionary<uint, UITexture> _overheadBgTextures = new();
     private readonly Dictionary<(string Text, uint FgRgb), OriginalGameplayOverlay.Image> _overheadTextImages = new();
@@ -1382,6 +1383,7 @@ public sealed class LiveUI
             }
         }
 
+        WeatherLayer?.Invoke(canvas, scale, viewport, draws);
         AppendOverheadFeedback(viewport, zoom, scale, draws);
         UpdatePausedBannerState(speed);
         if (_pausedBannerVisible && _pausedBanner is { } pausedBanner && PausedBannerRect(logical) is { } pausedRect)
@@ -1396,8 +1398,6 @@ public sealed class LiveUI
 
         if (!minimizedLive)
         {
-            draws.Add(new UIDraw(_backPatch, new Vector4(168f * scale, top + 50f * scale, _backPatch.Width * scale, _backPatch.Height * scale)));
-
             var panelSlices = OriginalUIScalingLayout.GetPanelBackLayout(
                 logical.Width,
                 expandsToCanvas: true,
@@ -1414,10 +1414,16 @@ public sealed class LiveUI
                 var vecPanelTex = SimsVectorUiKit.ToTexture(SimsVectorUiKit.RenderLivePanelBack(vecPanelW, 100, scale: 3, gradientSpan: buyGradientSpan));
                 draws.Add(new UIDraw(
                     vecPanelTex,
-                    new Vector4(panelOriginX, panelTopY, (float)totalCols * scale, panelHeight)));
+                    new Vector4(
+                        panelOriginX - SimsVectorUiKit.LivePanelShoulderWidth * scale,
+                        panelTopY,
+                        ((float)totalCols + SimsVectorUiKit.LivePanelShoulderWidth) * scale,
+                        panelHeight)));
             }
             else
             {
+                draws.Add(new UIDraw(_backPatch, new Vector4(168f * scale, panelTopY, _backPatch.Width * scale, _backPatch.Height * scale)));
+
                 float invPanelW = 1f / Math.Max(1, _panel.Width);
 
                 if (panelSlices.LeftBodyWidth > 0)

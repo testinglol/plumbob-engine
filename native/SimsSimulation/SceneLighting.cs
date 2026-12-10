@@ -11,7 +11,7 @@ internal static class SceneLighting
     internal record State(RGB Outside, Room[] Rooms, RGB Backdrop, int Minutes, int Phase, Light[]? Lights = null,
         Window[]? Windows = null);
     internal record Light(float X, float Y, float Toward, int Strength, int Level, bool Fire = false);
-    internal record Window(int X, int Y, int Level);
+    internal record Window(int X, int Y, int Level, int Side = -1);
 
     internal enum FireLightKind
     {

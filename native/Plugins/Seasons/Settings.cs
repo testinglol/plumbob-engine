@@ -13,7 +13,7 @@ public sealed partial class SeasonsPlugin
 
     public void OnPanelAction(string panelId, string action)
     {
-        if (panelId != "season-settings") return;
+        if (panelId != "season-settings" || FollowingExternal) return;
         var nextClimate = action switch
         {
             "climate-mild" => "mild",
@@ -46,6 +46,8 @@ public sealed partial class SeasonsPlugin
 
     public string? OnCheat(string command, string[] args)
     {
+        if (FollowingExternal)
+            return "The Seasons Controller decides the season and weather on this lot.";
         if (command == "weather")
         {
             if (args.Length != 1)
@@ -118,5 +120,6 @@ public sealed partial class SeasonsPlugin
         context.SetPanelValue("season-settings", "length-season", $"Current season: {SeasonNames[Season(Day)]}");
         context.SetPanelValue("season-settings", "daysPerSeason", DaysPerSeason.ToString(CultureInfo.InvariantCulture));
         context.SetPanelValue("season-settings", "climate", ClimateName);
+        context.SetPanelValue("season-settings", "ownCalendar", "on");
     }
 }

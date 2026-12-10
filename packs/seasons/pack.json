@@ -29,6 +29,7 @@
           "kind": "stepper",
           "defaultValue": "7",
           "hostEnabledWhen": "homeLot",
+          "enabledWhen": "ownCalendar",
           "choices": [
             { "value": "3", "label": "3 Days", "action": "short" },
             { "value": "7", "label": "7 Days", "action": "normal" },
@@ -44,6 +45,7 @@
           "kind": "stepper",
           "defaultValue": "temperate",
           "hostEnabledWhen": "homeLot",
+          "enabledWhen": "ownCalendar",
           "choices": [
             { "value": "mild", "label": "Mild", "action": "climate-mild" },
             { "value": "temperate", "label": "Temperate", "action": "climate-temperate" },

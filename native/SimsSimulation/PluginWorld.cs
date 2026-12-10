@@ -37,6 +37,19 @@ internal sealed class PluginWorld(
     public int HouseholdFunds => world()?.FamilyBudget?.ReadFamilyBudget() ?? 0;
     public bool FreeWill => World.AutonomyForced ?? (World[SimulationGlobal.FreeWill] != 0);
     public bool AwayLot => awayLot?.Invoke() ?? (House is >= 21 and <= 99);
+    public PluginExternalSeasons? ExternalSeasons => world() is { FanSeasons: { } seasons } current
+        && seasons.State(current) is var state
+            ? new PluginExternalSeasons(Ours(state.Season), (int)state.Weather, state.Intensity, state.SnowCover,
+                state.LeafCover, state.FollowsSeasons)
+            : null;
+    public PluginExternalCalendar? ExternalCalendar => world() is { FanSeasons: { } seasons } current
+        && FanSeasonsCalendar.Read(current, seasons.Options) is var c
+            ? new PluginExternalCalendar(Ours(c.Season), c.DayInSeason, c.SeasonLength, c.Forced, c.Controller, c.SeasonsOff,
+                c.HolidaysOff, c.HolidayForced, c.DaysToHoliday, c.NextHolidayForced, c.DaysToHalloween, c.DaysToWinterLights,
+                Ours(c.NextSeason), c.DaysToNextSeason)
+            : null;
+
+    private static int Ours(FanSeason season) => ((int)season + 1) % 4;
     public bool SimlessBuildMode => world() is { } currentWorld && currentWorld[SimulationGlobal.SimlessBuildMode] != 0;
 
     private IEnumerable<XPerson> Persons() => World.Objects.Values.OfType<XPerson>();

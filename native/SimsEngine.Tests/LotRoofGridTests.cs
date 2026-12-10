@@ -158,4 +158,25 @@ public sealed class LotRoofGridTests
         item.RoomWord84 = (short)rooms.RoomAt(2, 6);
         Tile(LotRoofGrid.Seed(lot, 1, [item]), 2, 6, false);
     }
+
+    [Fact]
+    public void RoomsMostlyUnderAHandDrawnRoofGetNoAutomaticRoof()
+    {
+        var lot = Lot();
+        var corner = LotRoofPlan.Read(lot);
+        corner.Add(new DrawnRoof(1, 4, 4, 2, 2, RoofShape.Gable, 0));
+        Tile(LotRoofGrid.Seed(corner.WriteTo(lot), 1, []), 6, 6, true);
+
+        var dormer = LotRoofPlan.Read(lot);
+        dormer.Add(new DrawnRoof(1, 4, 4, 5, 5, RoofShape.Dormer, 0));
+        Tile(LotRoofGrid.Seed(dormer.WriteTo(lot), 1, []), 6, 6, true);
+
+        var whole = LotRoofPlan.Read(lot);
+        whole.Add(new DrawnRoof(1, 4, 4, 5, 5, RoofShape.Gable, 0));
+        var covered = whole.WriteTo(lot);
+        Tile(LotRoofGrid.Seed(covered, 1, []), 6, 6, false);
+        Tile(LotRoofGrid.Build(covered, 1, []), 6, 6, false);
+        Assert.Empty(RoofFootprint.AutoRoofs(covered, 1, [], AutoRoofStyle.Gable));
+        Assert.NotEmpty(RoofFootprint.AutoRoofs(lot, 1, [], AutoRoofStyle.Gable));
+    }
 }

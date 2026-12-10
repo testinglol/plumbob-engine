@@ -33,6 +33,7 @@ public sealed class PoolTool(SimulationWorld world, LotFloors floors, LotPool po
             if (pools.IsPool(x, y, 1) != erase) continue;
             if (!tiles.InsideLot(x, y) || (!erase && (!tiles.Buildable(x, y, 1) || !SameCorners(x, y, reference)))) return Refused("unbuildable");
             if (!erase && water?.IsWater(x, y, 1) == true) return Refused("water");
+            if (!erase && world.LotFoundation?.Occupies(x, y) == true) return Refused("foundation");
             if (!erase && world.ObjectsAtTile(x, y, 1).Any(item =>
                     item[ObjectData.Hidden] == 0 && item.Definition[(int)ObjdField.Type] != CursorObjectType &&
                     !(item.Definition[(int)ObjdField.RoomSort] == 0 &&

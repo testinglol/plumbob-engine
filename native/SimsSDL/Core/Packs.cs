@@ -458,6 +458,11 @@ public sealed class PackManifest
     [JsonPropertyName("defaultEnabled")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? DefaultEnabled { get; set; }
+
+    public const string GameFolderFeature = "gameFolder";
+
+    [JsonIgnore]
+    public bool IsGameFolderOverlay => Features?.Contains(GameFolderFeature, StringComparer.Ordinal) == true;
 }
 
 public sealed partial class ContentPack
@@ -546,7 +551,7 @@ public sealed partial class ContentPack
             var root = slashIdx >= 0 ? key[..slashIdx] : key;
             var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
 
-            if ((!SupportedRoots.Contains(root) && !IsTownRoot(root)) ||
+            if ((!SupportedRoots.Contains(root) && !IsTownRoot(root) && !(Manifest.IsGameFolderOverlay && IsExpansionRoot(root))) ||
                 (!SupportedExtensions.Contains(ext) && !(IsTownRoot(root) && ext == "json")))
             {
                 throw new ContentError($"Unsupported pack asset: {relative}");
@@ -588,6 +593,12 @@ public sealed partial class ContentPack
             _ = migration.ObjectMap(Manifest.Id);
         }
     }
+
+    internal static bool IsSupportedExtension(string extension) => SupportedExtensions.Contains(extension.TrimStart('.'));
+
+    internal static bool IsExpansionRoot(string root) =>
+        root == "deluxe" || root == "expansionpackgold" ||
+        (root.StartsWith("expansionpack", StringComparison.Ordinal) && root["expansionpack".Length..].All(char.IsAsciiDigit));
 
     internal static bool IsTownRoot(string root)
     {
@@ -707,7 +718,10 @@ public sealed partial class PackStack
             }
         }
 
-        var (avatarDefinitions, avatarContainers) = CollectAvatarResources(resources, owners);
+        var gameFolderPacks = ordered.Where(static p => p.Manifest.IsGameFolderOverlay).Select(static p => p.Manifest.Id).ToHashSet(StringComparer.Ordinal);
+        var (avatarDefinitions, avatarContainers) = CollectAvatarResources(
+            gameFolderPacks.Count == 0 ? resources : resources.Where(kv => !gameFolderPacks.Contains(owners[kv.Key])).ToDictionary(StringComparer.Ordinal),
+            owners);
         AvatarResources = avatarDefinitions;
         AvatarContainers = avatarContainers;
 
@@ -716,7 +730,7 @@ public sealed partial class PackStack
         {
             var slash = k.IndexOf('/');
             var root = slash >= 0 ? k[..slash] : k;
-            if (!ContentPack.IsTownRoot(root))
+            if (!ContentPack.IsTownRoot(root) && !gameFolderPacks.Contains(owners[k]))
             {
                 objectAssets[k] = v;
             }

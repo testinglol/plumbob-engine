@@ -92,6 +92,15 @@ public sealed class TerrainTool(SimulationWorld world, LotTerrain terrain, IFami
         return changedCount;
     }
 
+    public int LevelUnder(IEnumerable<(int X, int Y)> area, int height)
+    {
+        var vertices = area.SelectMany(tile => new[] { (tile.X, tile.Y), (tile.X + 1, tile.Y), (tile.X, tile.Y + 1), (tile.X + 1, tile.Y + 1) })
+            .Distinct().Where(vertex => terrain.Height(vertex.Item1, vertex.Item2) != height).ToList();
+        Refused = false;
+        InsufficientFunds = false;
+        return vertices.Count == 0 ? 0 : Apply(vertices, (_, _) => height, vertices);
+    }
+
     public int Level(int left, int top, int right, int bottom, int height)
     {
         var vertices = new List<(int X, int Y)>();
@@ -200,6 +209,7 @@ public sealed class TerrainTool(SimulationWorld world, LotTerrain terrain, IFami
         foreach (var (tileX, tileY) in new[] { (x, y), (x - 1, y), (x - 1, y - 1), (x, y - 1) })
         {
             if (tiles is not null && !tiles.InsideLot(tileX, tileY)) return false;
+            if (world.LotFoundation?.Occupies(tileX, tileY) == true) return false;
             if (floors is not null && floors.Any(level => level[tileX, tileY] != 0)) return false;
             if (walls is not null && walls.Any(level => level[tileX, tileY][0] != 0)) return false;
             if (pool?.Occupies(tileX, tileY, 1) == true) return false;

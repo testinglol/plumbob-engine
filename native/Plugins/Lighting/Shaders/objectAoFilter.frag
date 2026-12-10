@@ -58,8 +58,8 @@ void main() {
         return;
     }
 
-    vec2 rawPx = (floor(gl_FragCoord.xy) + 0.5) * ambScale;
-    if (rawPx.x >= ambient.extent.x || rawPx.y >= ambient.extent.y) {
+    vec2 rawPx = termPixel(floor(gl_FragCoord.xy), ambScale);
+    if (rawPx.x >= ambient.extent.x + ambScale || rawPx.y >= ambient.extent.y + ambScale) {
         color = vec4(1.0);
         return;
     }
@@ -92,7 +92,7 @@ void main() {
                 continue;
             }
             vec2 tapAoCoord = clamp(gl_FragCoord.xy + sceneOff * strideAo, vec2(0.5), vec2(aoSize) - 0.5);
-            ivec2 tapFull = clamp(ivec2(floor(tapAoCoord * ambScale)), ivec2(0), limitPx);
+            ivec2 tapFull = clamp(ivec2(floor(termPixel(tapAoCoord - 0.5, ambScale) + 0.5)), ivec2(0), limitPx);
             float tapD = closeFilterDepth(tapFull, texelFetch(depthMap, tapFull, 0).r, scale, limitPx);
             if (tapD >= 1.0) continue;
             vec2 tapScene = (vec2(tapFull) + 0.5 - ambient.view.xy) / scale;

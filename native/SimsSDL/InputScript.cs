@@ -81,7 +81,7 @@ internal sealed class InputScript
     {
         "lot", "adjacent-lots", "wide-map", "album", "illustrated", "scene", "menu", "head", "panel", "dialog", "nodialog", "quiet",
         "neighborhood", "picker", "creation", "preview", "popup", "catalog", "placement", "cursor", "noheld",
-        "built", "canundo", "canredo", "idle", "freewill", "appearance-override", "default-appearance"
+        "built", "canundo", "canredo", "idle", "pip", "freewill", "appearance-override", "default-appearance"
     };
 
     private static readonly HashSet<string> AllowedHoldKeys = new(StringComparer.Ordinal)
@@ -455,6 +455,30 @@ internal sealed class InputScript
                     return new Action.None();
                 }
 
+                case "press" or "dragmove" or "release":
+                {
+                    if (words.Length != 3 || !TryParseDouble(words[1], out double px) || !TryParseDouble(words[2], out double py))
+                    {
+                        Fail($"line {number}: {words[0]} needs x y", live);
+                        return new Action.None();
+                    }
+                    CGPoint at = live.ScriptWindowPoint(px, py);
+                    if (words[0] == "press")
+                    {
+                        live.Hover(at, live.ScriptCanvas);
+                        Press(at, live);
+                    }
+                    else if (words[0] == "dragmove")
+                    {
+                        live.Drag(at);
+                    }
+                    else
+                    {
+                        live.Release(at);
+                    }
+                    return new Action.None();
+                }
+
                 case "hold":
                 {
                     var keys = new HashSet<string>(words.Skip(1).Select(static w => w.ToLowerInvariant()), StringComparer.Ordinal);
@@ -479,6 +503,22 @@ internal sealed class InputScript
                     }
                     live.Hover(live.ScriptWindowPoint(moveX, moveY), live.ScriptCanvas);
                     return new Action.None();
+
+                case "probe":
+                {
+                    if (words.Length != 3 || !TryParseDouble(words[1], out double probeX) || !TryParseDouble(words[2], out double probeY))
+                    {
+                        Fail($"line {number}: probe needs x y", live);
+                        return new Action.None();
+                    }
+                    CGPoint probed = live.ScriptWindowPoint(probeX, probeY);
+                    SimsSDL.Core.GroundTile? tile = live.ScriptGroundTileAt(probed);
+                    SimsSDL.Core.LotVertex? corner = live.ScriptLotVertexAt(probed);
+                    System.Numerics.Vector2? shown = corner is { } picked ? live.ScriptLotVertexPoint(picked) : null;
+                    Log(FormattableString.Invariant(
+                        $"script: probe {probeX},{probeY} tile {(tile is { } t ? FormattableString.Invariant($"{t.X},{t.Y}") : "none")} corner {(corner is { } c ? FormattableString.Invariant($"{c.X},{c.Y}") : "none")} at {(shown is { } s ? FormattableString.Invariant($"{s.X:0.0},{s.Y:0.0}") : "none")} {live.ScriptWallAt(probed)}"));
+                    return new Action.None();
+                }
 
                 case "moveground":
                 {
@@ -865,6 +905,15 @@ internal sealed class InputScript
                         return new Action.None();
                     }
                     live.ScriptRunCheat(argument);
+                    break;
+
+                case "drop":
+                    if (string.IsNullOrWhiteSpace(argument))
+                    {
+                        Fail($"line {number}: drop needs a path", live);
+                        return new Action.None();
+                    }
+                    live.FileDropped(argument.Trim());
                     break;
 
                 case "plugin-action":
@@ -1297,6 +1346,7 @@ internal sealed class InputScript
             case "built": return live.Renderer.SceneRevisionNumber > _revisionBefore;
             case "canundo": return live.Ui.Gameplay.State?.CanUndo == true;
             case "canredo": return live.Ui.Gameplay.State?.CanRedo == true;
+            case "pip": return live.Ui.PictureInPicture is not null;
             case "idle": return live.ScriptSimIdle;
             case "freewill": return live.ScriptFreeWill == true;
             case "appearance-override": return live.ScriptSimAppearanceOverride == true;
@@ -1457,6 +1507,13 @@ internal sealed class InputScript
 
     private static (string Label, CGRect Rect)? FindControlContains(IReadOnlyList<(string Label, CGRect Rect)> controls, string needle)
     {
+        foreach (var control in controls)
+        {
+            if (control.Label.Equals(needle, StringComparison.OrdinalIgnoreCase))
+            {
+                return control;
+            }
+        }
         foreach (var control in controls)
         {
             if (control.Label.ToLowerInvariant().Contains(needle, StringComparison.Ordinal))

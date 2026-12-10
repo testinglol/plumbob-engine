@@ -15,7 +15,7 @@ namespace SimsSDL.UI;
 
 internal sealed class LotThumbnailGenerator : IDisposable
 {
-    private const int CacheFormatVersion = 6;
+    private const int CacheFormatVersion = 7;
     private const int MaxMemoryEntries = 128;
     private static readonly byte[] FileMagic = "LTHB"u8.ToArray();
 

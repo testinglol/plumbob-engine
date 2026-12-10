@@ -269,7 +269,10 @@ internal static partial class SceneExporter
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ZoomImage? FloorShadowNear = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ZoomImage? FloorShadowFar = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float[]? Tint = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Indicator = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Indicator = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Raised = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? FoundationSide = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? FoundationTop = null);
     internal readonly record struct TerrainVertex(float X, float Y, int R, int G, int B, int Dr, int Dg, int Db, int Grass);
     internal sealed record WallStyleArt(IffFile? File, ushort SpriteBase, ushort BaseStyle)
     {
@@ -327,7 +330,7 @@ internal static partial class SceneExporter
         int StoriesCount,
         ushort[][] Floors,
         LotArray?[] Walls,
-        RoofGrid?[] Roofs,
+        LotRoofCoverage?[] Roofs,
         RoomMap?[] Rooms,
         HashSet<ushort>?[] RoofableRooms)
     {
@@ -377,7 +380,7 @@ internal static partial class SceneExporter
                     MixSpan(chunk.Data.Span);
                 }
             }
-            else if (chunk.Type == RoofType)
+            else if (chunk.Type == RoofType || chunk.Type == LotRoofPlan.ChunkType || chunk.Type == LotFoundation.ChunkType)
             {
                 Mix(chunk.Id);
                 MixSpan(chunk.Data.Span);
@@ -450,7 +453,7 @@ internal static partial class SceneExporter
                 walls[level] = ReadWalls(lot, level);
             }
             var maxRoofLevel = stories;
-            var roofs = new RoofGrid?[maxRoofLevel + 1];
+            var roofs = new LotRoofCoverage?[maxRoofLevel + 1];
             var rooms = new RoomMap?[maxRoofLevel + 1];
             var roofableRooms = new HashSet<ushort>?[maxRoofLevel + 1];
             var terrain = ReadArray(lot, 0) is { Rows: Size, Width: Size, ElementSize: 4 }
@@ -459,12 +462,10 @@ internal static partial class SceneExporter
             if (terrain is not null)
             {
                 var items = world.WalkOrder.ToArray();
-                RoofGrid? upper = null;
+                var coverage = LotRoofCoverage.Build(lot, maxRoofLevel, items);
                 for (var buildLevel = maxRoofLevel; buildLevel >= 1; buildLevel--)
                 {
-                    var grid = LotRoofGrid.Build(lot, buildLevel, items, upper);
-                    roofs[buildLevel] = grid;
-                    upper = grid;
+                    roofs[buildLevel] = coverage[buildLevel];
 
                     var levelRooms = RoomMap.Build(lot, buildLevel, Size, Size);
                     rooms[buildLevel] = levelRooms;
@@ -530,7 +531,35 @@ internal static partial class SceneExporter
     {
         if (rLevel < 1 || rLevel >= cache.Roofs.Length) return false;
         if (worldTileX < 0f || worldTileY < 0f || worldTileX >= Size || worldTileY >= Size) return false;
-        if (cache.Roofs[rLevel] is not { } grid || cache.Rooms[rLevel] is not { } rooms || cache.RoofableRooms[rLevel] is not { } roofable)
+        if (cache.Roofs[rLevel] is not { } coverage) return false;
+        var row = Math.Clamp((int)MathF.Floor(worldTileY * 2f), 0, coverage.Size - 1);
+        var col = Math.Clamp((int)MathF.Floor(worldTileX * 2f), 0, coverage.Size - 1);
+        if (coverage.HasShaped(row, col)) return true;
+        if (coverage.Classic is not { } grid || cache.Rooms[rLevel] is not { } rooms || cache.RoofableRooms[rLevel] is not { } roofable)
+            return false;
+        var wx = Math.Clamp((int)MathF.Floor(worldTileX * 16f), 0, Size * 16 - 1);
+        var wy = Math.Clamp((int)MathF.Floor(worldTileY * 16f), 0, Size * 16 - 1);
+        var room = rooms.RoomAtPosition(wx, wy);
+        if (room == RoomMap.NoRoom || !roofable.Contains(room)) return false;
+        return grid.Has(row, col);
+    }
+
+    private static bool IsRoofFootprintAt(ShelterCacheEntry cache, int rLevel, float worldTileX, float worldTileY)
+    {
+        if (rLevel < 1 || rLevel >= cache.Roofs.Length) return false;
+        if (worldTileX < 0f || worldTileY < 0f || worldTileX >= Size || worldTileY >= Size) return false;
+        if (cache.Roofs[rLevel] is not { } coverage) return false;
+        var tx = (int)MathF.Floor(worldTileX);
+        var ty = (int)MathF.Floor(worldTileY);
+        if (!coverage.UnderUpperFloor(tx, ty))
+        {
+            foreach (var roof in coverage.Roofs)
+            {
+                if (roof.Shape != RoofShape.Dormer && roof.Covers(tx, ty))
+                    return true;
+            }
+        }
+        if (coverage.Classic is not { } grid || cache.Rooms[rLevel] is not { } rooms || cache.RoofableRooms[rLevel] is not { } roofable)
             return false;
         var wx = Math.Clamp((int)MathF.Floor(worldTileX * 16f), 0, Size * 16 - 1);
         var wy = Math.Clamp((int)MathF.Floor(worldTileY * 16f), 0, Size * 16 - 1);
@@ -539,6 +568,14 @@ internal static partial class SceneExporter
         var row = Math.Clamp((int)MathF.Floor(worldTileY * 2f), 0, grid.Size - 1);
         var col = Math.Clamp((int)MathF.Floor(worldTileX * 2f), 0, grid.Size - 1);
         return grid.Has(row, col);
+    }
+
+    private static bool OutsideDiagonalWall(ShelterCacheEntry cache, int level, int tx, int ty, int wx16, int wy16)
+    {
+        if (cache.Walls[level] is not { } walls || tx >= walls.Rows || ty >= walls.Width ||
+            (walls.Element(tx, ty)[0] & 0x30) == 0 || cache.Rooms[level] is not { } rooms) return false;
+        var room = rooms.RoomAtPosition(wx16, wy16);
+        return room == RoomMap.NoRoom || rooms.IsOutside(room);
     }
 
     private static bool IsCoveredSubtile(ShelterCacheEntry cache, int level, int tx, int ty, float fx, float fy)
@@ -641,7 +678,11 @@ internal static partial class SceneExporter
         bool LotThumbnail = false,
         float? ThumbnailFootprintMinX = null,
         float? ThumbnailFootprintMaxX = null,
-        float? ThumbnailFootprintMaxY = null);
+        float? ThumbnailFootprintMaxY = null,
+        byte[]? RoofStories = null,
+        float[]? OverhangLift = null,
+        int[]? FloorRooms = null,
+        float[]? FloorLifts = null);
 
     internal sealed record DirectAnimationMesh(
         int Texture,
@@ -736,13 +777,17 @@ internal static partial class SceneExporter
 
     internal static ushort WallMaskId(ushort wallStyle, bool down, int zoom = 1)
     {
-        var style = wallStyle is >= 1 and <= 21 ? wallStyle : (ushort)1;
+        var style = wallStyle is (>= 1 and <= 21) or ScaffoldWallStyle ? wallStyle : (ushort)1;
         var origin = zoom switch { 0 => 2, 2 => 1026, _ => 514 };
         return (ushort)(origin + (style - 1) * 2 + (down ? 1 : 0));
     }
 
+    internal const ushort ScaffoldWallStyle = 0xff;
+
     // Styles 2, 12, 13, and 14 are walls.iff opening cutouts; all other stored styles fall back to 1.
-    internal static ushort NormalizedWallStyle(ushort style) => style is 1 or 2 or 12 or 13 or 14 ? style : (ushort)1;
+    internal static ushort NormalizedWallStyle(ushort style) => style is 1 or 2 or 12 or 13 or 14 or ScaffoldWallStyle ? style : (ushort)1;
+
+    internal static bool IsSolidWallStyle(int style) => style is not (2 or 12 or 13 or 14 or ScaffoldWallStyle);
 
     internal static (int Slot, int Side) DiagonalFacingSlotAndSide(int sourceDiag, int cameraOrientation)
     {
@@ -790,8 +835,7 @@ internal static partial class SceneExporter
         {
             if ((segments & bit) == 0) return false;
             if (CutawayEdge(otherX, otherY)) return false;
-            var style = rawStyle is 2 or 12 or 13 or 14 ? rawStyle : (byte)1;
-            return style == 1;
+            return IsSolidWallStyle(rawStyle);
         }
 
         if (Thick(1, styleSide0, x - 1, y))
@@ -804,7 +848,7 @@ internal static partial class SceneExporter
             junctions[y * s + x] |= 8;
             if (x + 1 < lotSize) junctions[y * s + x + 1] |= 2;
         }
-        var diagThick = diagStyle is not (2 or 12 or 13 or 14) &&
+        var diagThick = IsSolidWallStyle(diagStyle) &&
                         (cutawayMask is null || !cutawayMask[y * lotSize + x]);
         if ((segments & 0x30) == 0x20 && diagThick)
         {

@@ -95,6 +95,7 @@ public static class SavedLotObjectLoader
         world.LotTerrain = lot.Find(ResourceType.Parse("Arry"), 0) is not null
             ? SimsEngine.World.LotTerrain.Read(lot)
             : null;
+        world.LotFoundation = SimsEngine.World.LotFoundation.Read(lot);
         world.LoadRoomMaps(ReadRoomMaps(lot, simulationState?.Version ?? 0));
         world.RefreshSavedPortalWallStyles();
         world.PlacementEligibilityGrids[1] = ReadPlacementEligibilityGrid(lot, simulationState?.Version ?? 0);
@@ -426,6 +427,16 @@ public static class SavedLotObjectLoader
             world.CurrentDate = SimulationDate.Initial;
         }
         world[SimulationGlobal.GameEdition] = typeRegistry?.GameEditionMask ?? 0xff;
+        if (FanSeasons.IsInstalled(typeRegistry))
+        {
+            world[SimulationGlobal.GameEdition] |= FanSeasons.EditionBit;
+            var catalog = WardrobeSuitService.FanCatalog(typeRegistry);
+            world.FanSeasons = new FanSeasons(FanSeasonsOptions.Current,
+                FanSeasons.RainwearArtFor(WardrobeSuitService.AppearanceNames(typeRegistry)),
+                (typeRegistry!.GameEditionMask & 0x08) != 0,
+                person => catalog is not null && FanRainwear.Resolve(FanRainwear.WearerOf(person), catalog) is not null);
+            world.FanSeasons.Update(world);
+        }
         if (savedNeighbors is not null)
         {
             world.SavedNeighbors = savedNeighbors;

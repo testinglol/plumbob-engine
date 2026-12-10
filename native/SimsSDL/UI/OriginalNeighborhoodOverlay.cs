@@ -891,9 +891,23 @@ public sealed class OriginalNeighborhoodOverlay
             foreach (var spec in specs)
             {
                 if (TryBannerImage($"UIGraphics/NghUI/Filter{spec.ButtonName}Btn.bmp") is { } buttonImg)
-                    _filterButtons.Add(buttonImg);
+                {
+                    _filterButtons.Add(SimsBitmapFont.SharpTextEnabled
+                        ? SimsVectorUiKit.ToOverlayImage(SvgIconRenderer.RenderFilterDiscStrip(
+                            $"NghUI.filter_{spec.ButtonName}",
+                            (int)buttonImg.Size.Width / 4,
+                            (int)buttonImg.Size.Height))
+                        : buttonImg);
+                }
                 if (TryBannerImage($"UIGraphics/CPanel/{spec.MarkerName}.bmp") is { } markerImg)
-                    _filterMarkers[spec.Mask] = markerImg;
+                {
+                    _filterMarkers[spec.Mask] = SimsBitmapFont.SharpTextEnabled
+                        ? SimsVectorUiKit.ToOverlayImage(SvgIconRenderer.RenderFilterMarkerStrip(
+                            $"NghUI.marker_{spec.ButtonName}",
+                            (int)markerImg.Size.Width / 3,
+                            (int)markerImg.Size.Height))
+                        : markerImg;
+                }
             }
         }
 
@@ -2158,6 +2172,9 @@ public sealed class OriginalNeighborhoodOverlay
 
     public BannerAction? BannerActionAt(CGPoint point, CGSize canvas, float uiScale = 1f)
     {
+        if (_travelFilter is not null)
+            return null;
+
         var (left, _, factor) = Transform(canvas, uiScale);
         BannerAction? best = null;
         double bestDx = double.PositiveInfinity;

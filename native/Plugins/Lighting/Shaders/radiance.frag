@@ -125,9 +125,7 @@ vec3 bounceWallRay(vec3 here) {
                 float wallTop = floorAt(cell, wRow, floorAt(to, wRow, base0 + float(wRow) * STORY_HEIGHT)) + STORY_HEIGHT;
                 if (here.z < wallTop - 0.12 && zCross < wallTop) {
                     float winOpen = 0.0;
-                    int cM = maskCatFast(cell, 0, wRow, maskTexSize, maskBandH, stories);
-                    int nM = maskCatFast(to, 0, wRow, maskTexSize, maskBandH, stories);
-                    if ((cM & 1) != 0 && (nM & 1) != 0) {
+                    if (windowEdge(cell, to, wRow, maskTexSize, maskBandH, stories)) {
                         float winFloor = floorAt(cell, wRow, floorAt(to, wRow, base0 + float(wRow) * STORY_HEIGHT));
                         float relH = zCross - winFloor;
                         float along = fract(alongX ? crossing.y : crossing.x);

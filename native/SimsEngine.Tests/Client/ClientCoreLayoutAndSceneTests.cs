@@ -263,7 +263,9 @@ public sealed class ClientCoreLayoutAndSceneTests
         static LotScene CreateScene(
             int level = 1,
             IReadOnlyList<LotScene.Mesh>? meshes = null,
-            IReadOnlyList<LotScene.Sprite>? sprites = null)
+            int[]? rooms = null,
+            byte[]? diagonals = null,
+            float[]? lifts = null)
         {
             const int width = 8;
             const int height = 8;
@@ -290,7 +292,10 @@ public sealed class ClientCoreLayoutAndSceneTests
                 LotHeight = height,
                 ViewLevel = level,
                 Textures = [],
-                Sprites = sprites ?? [],
+                Sprites = [],
+                FloorRooms = rooms,
+                FloorDiagonals = diagonals,
+                FloorLifts = lifts,
                 Meshes = meshes ?? [],
                 PlacementVertices = verts,
                 Limitations = [],
@@ -314,16 +319,18 @@ public sealed class ClientCoreLayoutAndSceneTests
                 level: level),
         };
 
-        static LotScene.Sprite MakeWall(int x, int y, int direction, int level = 1) => new()
+        static int[] Rooms(int outside, params (int X, int Y, int First, int Second)[] tiles)
         {
-            Texture = 0,
-            X = 0,
-            Y = 0,
-            Width = 1,
-            Height = 1,
-            Flip = false,
-            Wall = new LotScene.WallSide(x, y, level, direction),
-        };
+            var rooms = new int[8 * 8 * 2];
+            Array.Fill(rooms, outside);
+            foreach (var (x, y, first, second) in tiles)
+            {
+                rooms[(y * 8 + x) * 2] = first;
+                rooms[(y * 8 + x) * 2 + 1] = second;
+            }
+
+            return rooms;
+        }
 
         var bareGroundScene = CreateScene();
         var bareTile = FloorBrushRectangle.Create(2, 2, 2, 2)!;
@@ -335,50 +342,36 @@ public sealed class ClientCoreLayoutAndSceneTests
         var perimeterTile = FloorBrushRectangle.Create(0, 0, 0, 0)!;
         Assert.Empty(FloorBrushSelection.Create(perimeterTile, half: 0, roomFill: true)!.TexturedGeometry(bareGroundScene));
 
-        var outdoorWalkwayScene = CreateScene(meshes:
-        [
-            MakeFloorMesh(2, 2, level: 1, room: 0),
-            MakeFloorMesh(2, 3, level: 1, room: 0),
-        ]);
-        Assert.Empty(bareShift.TexturedGeometry(outdoorWalkwayScene));
+        Assert.Empty(bareShift.TexturedGeometry(CreateScene(rooms: Rooms(0))));
+        Assert.Empty(bareShift.TexturedGeometry(CreateScene(level: 2, rooms: Rooms(0x400))));
+        Assert.Empty(bareShift.TexturedGeometry(CreateScene(rooms: Rooms(0xFF))));
 
-        var level2ExteriorScene = CreateScene(level: 2, meshes:
-        [
-            MakeFloorMesh(2, 2, level: 2, room: 0x0400),
-        ]);
-        Assert.Empty(bareShift.TexturedGeometry(level2ExteriorScene));
-
-        var poolScene = CreateScene(meshes:
-        [
-            MakeFloorMesh(2, 2, level: 1, room: 1, pattern: 65535, water: true),
-            MakeFloorMesh(2, 3, level: 1, room: 1, pattern: 65535, water: true),
-        ]);
+        var poolScene = CreateScene(
+            meshes: [MakeFloorMesh(2, 2, level: 1, room: 1, pattern: 65535, water: true)],
+            rooms: Rooms(0, (2, 2, 1, 1)));
         Assert.Empty(bareShift.TexturedGeometry(poolScene));
 
-        var indoorFlooredLeakedScene = CreateScene(meshes:
-        [
-            MakeFloorMesh(3, 3, level: 1, room: 1),
-            MakeFloorMesh(4, 3, level: 1, room: 1),
-            MakeFloorMesh(2, 2, level: 1, room: 0),
-        ]);
-        var indoorRect = FloorBrushRectangle.Create(3, 3, 3, 3)!;
-        var indoorShift = FloorBrushSelection.Create(indoorRect, half: 0, roomFill: true)!;
-        Assert.Equal(12, indoorShift.TexturedGeometry(indoorFlooredLeakedScene).Count);
+        const int kitchen = 1;
+        const int hall = 2;
+        var diagonals = new byte[64];
+        diagonals[4 * 8 + 3] = 32;
+        var lifts = new float[128];
+        lifts[(4 * 8 + 3) * 2] = 30f;
+        var house = CreateScene(
+            rooms: Rooms(0, (2, 2, hall, hall), (3, 3, kitchen, kitchen), (4, 3, kitchen, kitchen), (3, 4, kitchen, hall)),
+            diagonals: diagonals,
+            lifts: lifts);
+        var indoorShift = FloorBrushSelection.Create(FloorBrushRectangle.Create(3, 3, 3, 3)!, half: 0, roomFill: true)!;
+        var kitchenFill = indoorShift.TexturedGeometry(house);
+        Assert.Equal(15, kitchenFill.Count);
+        Assert.Contains(kitchenFill, item => item.Vertex.X == 300 && item.Vertex.Y == 370);
+        Assert.Equal(9, bareShift.TexturedGeometry(house).Count);
+        var hallHalf = FloorBrushSelection.Create(FloorBrushRectangle.Create(3, 4, 3, 4)!, half: 2, roomFill: true)!;
+        Assert.Equal(9, hallHalf.TexturedGeometry(house).Count);
 
-        var unflooredEnclosedScene = CreateScene(sprites:
-        [
-            MakeWall(3, 3, direction: 0),
-            MakeWall(3, 4, direction: 0),
-            MakeWall(3, 3, direction: 1),
-            MakeWall(4, 3, direction: 1),
-            MakeWall(5, 3, direction: 0),
-            MakeWall(5, 4, direction: 0),
-            MakeWall(3, 5, direction: 1),
-            MakeWall(4, 5, direction: 1),
-        ]);
-        var unflooredVerts = indoorShift.TexturedGeometry(unflooredEnclosedScene);
-        Assert.Equal(24, unflooredVerts.Count);
-        Assert.Empty(bareShift.TexturedGeometry(unflooredEnclosedScene));
+        var stairwell = CreateScene(
+            rooms: Rooms(0, (2, 2, hall | 0x10000, hall | 0x10000), (3, 2, hall, hall)));
+        Assert.Equal(6, bareShift.TexturedGeometry(stairwell).Count);
     }
 
     [Fact]

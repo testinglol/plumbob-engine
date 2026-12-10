@@ -147,12 +147,13 @@ internal static partial class SceneExporter
             missingResources?.Add($"wall-palette:{pattern}");
             return -1;
         }
-        if (wallRgbaBytesCache.Count > 512) wallRgbaBytesCache.Clear();
+        TrimCacheIfNeeded(wallRgbaBytesCache, 2048);
         var rendered = wallRgbaBytesCache.GetOrAdd((patternFile, patternChunk.Id, maskFile, maskChunk.Id, frame, zoom, effectiveSealTop), k =>
         {
             var mask = maskSprite.Frames[k.Frame];
             var topPad = k.SealTop ? (k.Zoom switch { 0 => 1, 2 => 4, _ => 2 }) : 0;
             var extraTop = k.SealTop && k.Frame == 3 ? topPad : 0;
+            if (k.SealTop && k.Frame != 3 && k.Zoom == 2) topPad++;
             var outHeight = art.Height + extraTop;
             var buffer = new byte[art.Width * outHeight * 4];
             for (var py = 0; py < art.Height; py++)
@@ -190,10 +191,10 @@ internal static partial class SceneExporter
                         }
                     }
                     if (topPy <= 0 || topPy > maxCeilingPy) continue;
-                    var srcAt = (topPy * art.Width + px) * 4;
                     var fillStart = Math.Max(0, topPy - topPad);
                     for (var py = fillStart; py < topPy; py++)
                     {
+                        var srcAt = (Math.Min(2 * topPy - 1 - py, outHeight - 1) * art.Width + px) * 4;
                         var dstAt = (py * art.Width + px) * 4;
                         buffer[dstAt] = buffer[srcAt];
                         buffer[dstAt + 1] = buffer[srcAt + 1];
@@ -374,7 +375,7 @@ internal static partial class SceneExporter
         if (palette is null) return null;
         var doubleAlpha = (part.Flags & 0x10) != 0;
         var spriteKey = part.SpriteId | (doubleAlpha ? 0x1000000 : 0);
-        if (partRgbaBytesCache.Count > 1024) partRgbaBytesCache.Clear();
+        TrimCacheIfNeeded(partRgbaBytesCache, 4096);
         var cacheKey = (file, paletteId, spriteKey | (frame is null ? 0x2000000 : 0), part.Frame);
         return partRgbaBytesCache.GetOrAdd(cacheKey, _ =>
         {
@@ -399,7 +400,7 @@ internal static partial class SceneExporter
 
     private static byte[] GetPartDepthBytes(IffFile file, DrawGroupSprite part, DepthFrame frame)
     {
-        if (partDepthBytesCache.Count > 1024) partDepthBytesCache.Clear();
+        TrimCacheIfNeeded(partDepthBytesCache, 4096);
         return partDepthBytesCache.GetOrAdd((file, part.SpriteId, part.Frame), _ =>
         {
             var srcDepth = frame.Depth;
@@ -468,7 +469,8 @@ internal static partial class SceneExporter
         Vector3 RootPosition(ObjectPosition tile) =>
             new(tile.X / 16f, tile.Y / 16f,
                 (tile.Height - 1) * EntityTransform.StoryHeight +
-                ElevationAt(kept.Heights, kept.BaseHeight, tile.X / 16f + 0.5f, tile.Y / 16f + 0.5f) / 40);
+                (ElevationAt(kept.Heights, kept.BaseHeight, tile.X / 16f + 0.5f, tile.Y / 16f + 0.5f) +
+                 (kept.StoryFoundation(tile.Height)?.PointLift(tile.X / 16f, tile.Y / 16f) ?? 0f)) / 40);
 
         bool TryResolveSlotPosition(XObject container, int index, out Vector3 position)
         {
@@ -628,11 +630,11 @@ internal static partial class SceneExporter
             ? new Vector3(
                 position.X / 16f,
                 position.Y / 16f,
-                (position.Height - 1) * EntityTransform.StoryHeight + ElevationAt(kept.Heights, kept.BaseHeight, position.X / 16f + 0.5f, position.Y / 16f + 0.5f) / 40)
+                (position.Height - 1) * EntityTransform.StoryHeight + (ElevationAt(kept.Heights, kept.BaseHeight, position.X / 16f + 0.5f, position.Y / 16f + 0.5f) + (kept.StoryFoundation(position.Height)?.PointLift(position.X / 16f, position.Y / 16f) ?? 0f)) / 40)
             : new Vector3(
                 source.Position.X / 16f,
                 source.Position.Y / 16f,
-                (source.Position.Height - 1) * EntityTransform.StoryHeight + ElevationAt(kept.Heights, kept.BaseHeight, source.Position.X / 16f + 0.5f, source.Position.Y / 16f + 0.5f) / 40);
+                (source.Position.Height - 1) * EntityTransform.StoryHeight + (ElevationAt(kept.Heights, kept.BaseHeight, source.Position.X / 16f + 0.5f, source.Position.Y / 16f + 0.5f) + (kept.StoryFoundation(source.Position.Height)?.PointLift(source.Position.X / 16f, source.Position.Y / 16f) ?? 0f)) / 40);
         var subtileRoom = ResolveGhostSubtileRoom(world.LotRoomMaps.GetValueOrDefault(position.Height), origin, source);
 
         var textures = new List<Texture>();
@@ -969,7 +971,7 @@ internal static partial class SceneExporter
             {
                 var uTile = upperWalls.Element(x, y);
                 var uStyle1 = WallStyle1(uTile);
-                if ((uTile[0] & 0x30) == diag && uStyle1 is not (2 or 12 or 13 or 14) &&
+                if ((uTile[0] & 0x30) == diag && IsSolidWallStyle(uStyle1) &&
                     !((upperForcedDown || (upperCutaway && cutawayMask is not null && cutawayMask[y * activeLotSize + x])) && IsUpperDoorEdge(x, y, 1, uStyle1)))
                     return true;
             }
@@ -1044,7 +1046,8 @@ internal static partial class SceneExporter
                     : ResolveWallStyle(style, objectStyle);
                 var texture = WallTexture(pattern, wallStyle, face, faceDown, 1, sealTop);
                 if (texture < 0) return;
-                var altitude = Elevation(sourceX, sourceY) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
+                var altitude = (Elevation(sourceX, sourceY) + (kept.StoryFoundation(wallLevel)?.EdgeLift(sourceX, sourceY, neighbourX, neighbourY) ?? 0f)) / 40f +
+                    (wallLevel - 1) * EntityTransform.StoryHeight;
                 var interval = camera.SpriteDepthCamera(u, v, altitude);
                 var point = camera.ProjectCamera(u, v, altitude * 40);
                 var rectangle = WallRectangles[face];
@@ -1081,9 +1084,9 @@ internal static partial class SceneExporter
                     return;
                 var style = storedStyle;
                 var diagDown = levelForcedDown ||
-                    (levelCutaway && style is not (2 or 12 or 13 or 14) && cutawayMask is not null && cutawayMask[sourceY * activeLotSize + sourceX]);
+                    (levelCutaway && IsSolidWallStyle(style) && cutawayMask is not null && cutawayMask[sourceY * activeLotSize + sourceX]);
                 if (diagDown && IsDoorEdge(sourceX, sourceY, 1, storedStyle)) return;
-                var sealTop = !diagDown && style is not (2 or 12 or 13 or 14) &&
+                var sealTop = !diagDown && IsSolidWallStyle(style) &&
                     CoveredByUpperDiagonal(sourceX, sourceY, sourceDiag);
                 var extraDiagTop = face == 3 && sealTop ? 2 : 0;
                 var (primarySlot, facingSide) = DiagonalFacingSlotAndSide(sourceDiag, camera.Orientation);
@@ -1111,7 +1114,7 @@ internal static partial class SceneExporter
                 }
                 var texture = DiagTexture(1);
                 if (texture < 0) return;
-                var altitude = Elevation(sourceX, sourceY) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
+                var altitude = (Elevation(sourceX, sourceY) + (kept.StoryFoundation(wallLevel)?.TileTopLift(sourceX, sourceY) ?? 0f)) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
                 var interval = camera.SpriteDepthCamera(u, v, altitude);
                 var point = camera.ProjectCamera(u, v, altitude * 40);
                 var rectangle = WallRectangles[face];
@@ -1431,7 +1434,7 @@ internal static partial class SceneExporter
 
     internal static PaletteColor[]? PaletteFor(IffFile file, int paletteId)
     {
-        if (objectPaletteCache.Count > 512) objectPaletteCache.Clear();
+        TrimCacheIfNeeded(objectPaletteCache, 1024);
         return objectPaletteCache.GetOrAdd((file, paletteId), static key =>
         {
             // SPR2/SPR# PaletteId is a PALT chunk ID (often >= 1000), not an index.
@@ -1528,5 +1531,8 @@ internal static partial class SceneExporter
         [property: JsonPropertyName("lotThumbnail"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LotThumbnail = false,
         [property: JsonPropertyName("thumbnailFootprintMinX"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThumbnailFootprintMinX = null,
         [property: JsonPropertyName("thumbnailFootprintMaxX"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThumbnailFootprintMaxX = null,
-        [property: JsonPropertyName("thumbnailFootprintMaxY"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThumbnailFootprintMaxY = null);
+        [property: JsonPropertyName("thumbnailFootprintMaxY"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThumbnailFootprintMaxY = null,
+        [property: JsonPropertyName("roofStories"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? RoofStories = null,
+        [property: JsonPropertyName("floorRooms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? FloorRooms = null,
+        [property: JsonPropertyName("floorLifts"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float[]? FloorLifts = null);
 }

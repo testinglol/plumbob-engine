@@ -101,8 +101,22 @@ internal sealed partial class LiveController
         }
     }
 
+    private bool TryFanSeasonsAction(string packId, string panelId, string action)
+    {
+        if (_fanSeasons is not { } fanSeasons || packId != fanSeasons.PackId || panelId != FanSeasonsSettings.PanelId)
+            return false;
+        if (fanSeasons.Apply(action))
+        {
+            Ui.OptionsPanel.UpdatePluginPageValues(fanSeasons.PackId, FanSeasonsSettings.PanelId, fanSeasons.Values);
+            _ = Send("fanSeasonsOptions", fanSeasons.Request);
+        }
+        return true;
+    }
+
     public void ScriptPluginAction(string packId, string panelId, string action)
     {
+        if (TryFanSeasonsAction(packId, panelId, action))
+            return;
         _ = Send("pluginAction", new Dictionary<string, object?>
         {
             ["packId"] = packId,
@@ -203,6 +217,26 @@ internal sealed partial class LiveController
 
     public SimsSDL.Core.GroundTile? ScriptGroundTileAt(CGPoint point) =>
         Renderer.GroundTileAt(new Vector2((float)point.X, (float)point.Y), SimdCanvas);
+
+    public SimsSDL.Core.LotVertex? ScriptLotVertexAt(CGPoint point) =>
+        Renderer.WallVertexAt(new Vector2((float)point.X, (float)point.Y), SimdCanvas);
+
+    public string ScriptWallAt(CGPoint point)
+    {
+        Vector2 at = new((float)point.X, (float)point.Y);
+        string wall = Renderer.WallAt(at, SimdCanvas) is { } hit
+            ? FormattableString.Invariant($"{hit.X},{hit.Y} level {hit.Level} direction {hit.Direction} edge {hit.Edge?.ToString(CultureInfo.InvariantCulture) ?? "-"} side {hit.Side?.ToString(CultureInfo.InvariantCulture) ?? "-"}")
+            : "none";
+        string slab = Renderer.FoundationSideAt(at, SimdCanvas) is { } side
+            ? FormattableString.Invariant($"{side.X},{side.Y} side {side.Side}")
+            : "none";
+        return $"wall {wall} slab {slab}";
+    }
+
+    public Vector2? ScriptLotVertexPoint(SimsSDL.Core.LotVertex vertex) =>
+        Renderer.Scene is { } scene && Renderer.SceneViewport(SimdCanvas) is { } viewport && WallBrushLine.Point(vertex, scene) is { } shown
+            ? (viewport.Origin + shown * viewport.Scale) / (float)ScriptPixelDensity
+            : null;
 
     public string ScriptGroundProjectionInfo => Renderer.GroundProjectionInfo(SimdCanvas);
 
@@ -807,13 +841,14 @@ internal sealed partial class LiveController
                 return;
             }
 
-            if (shift && FillRoom(point, removing: deleting))
+            if ((shift || RaisingHouse) && FillRoom(point, removing: deleting))
             {
                 PrimaryGesture = false;
                 return;
             }
 
             PrimaryGesture = StartTerrainStroke(point)
+                || StartRoofStroke(point, deleting: deleting)
                 || StartWallStroke(point, rectangle: shift, deleting: deleting)
                 || StartWallpaperStroke(point, deleting: deleting)
                 || StartFloorStroke(point, deleting: deleting);
@@ -1024,6 +1059,7 @@ internal sealed partial class LiveController
         }
 
         FinishTerrainStroke(point);
+        FinishRoofStroke(point);
         FinishWallStroke(point);
         FinishWallpaperStroke();
         FinishFloorStroke(point);
@@ -1388,6 +1424,8 @@ internal sealed partial class LiveController
             if (Ui.OptionsMode && Ui.OptionsPanel.PluginOptionAt(local, LogicalCanvas) is { } pluginOption)
             {
                 PlayUISound("button_press");
+                if (TryFanSeasonsAction(pluginOption.PackId, pluginOption.PanelId, pluginOption.Action))
+                    return;
                 _ = Send("pluginAction", new Dictionary<string, object?>
                 {
                     ["packId"] = pluginOption.PackId,
@@ -1444,14 +1482,25 @@ internal sealed partial class LiveController
                         case OriginalBuildOverlay.Action.Kind kindAction:
                             BuildCatalogPage.CatalogKind kind = kindAction.Value;
                             PlayUISound("ui_click");
+                            CancelRoofStroke();
+                            ClearRoofSelection(withSound: false);
                             DismissMenu();
                             ClearBuildCursor();
                             Ui.Buy.CancelSelection();
                             _desiredPlacement = null;
                             _checkedPlacement = null;
                             Renderer.UpdatePlacement(null);
+                            bool leavingRoof = Ui.Build.Kind == BuildCatalogPage.CatalogKind.Roof && kind != BuildCatalogPage.CatalogKind.Roof;
+                            int groundedLevel = kind is BuildCatalogPage.CatalogKind.Water or BuildCatalogPage.CatalogKind.Foundation
+                                ? 1
+                                : leavingRoof ? _levelBeforeRoofTool ?? EffectiveViewLevel : EffectiveViewLevel;
                             if (kind == BuildCatalogPage.CatalogKind.Roof)
                             {
+                                if (Ui.Build.Kind != BuildCatalogPage.CatalogKind.Roof)
+                                {
+                                    _levelBeforeRoofTool = EffectiveViewLevel;
+                                }
+
                                 _pendingRoofsVisible = true;
                                 _pendingWallMode = "up";
                                 var roofPayload = new Dictionary<string, object?>
@@ -1468,9 +1517,10 @@ internal sealed partial class LiveController
                                 _pendingViewSceneRevision = null;
                                 _pendingViewRequestID = Send("roofs", roofPayload);
                             }
-                            else if (kind == BuildCatalogPage.CatalogKind.Water && EffectiveViewLevel != 1)
+                            else if (groundedLevel != EffectiveViewLevel)
                             {
-                                SelectStory(1, doorWindowTool: false);
+                                Ui.Build.ChangeKind(kind);
+                                SelectStory(groundedLevel, doorWindowTool: false);
                             }
                             else if (EffectiveRoofsVisible)
                             {
@@ -1498,8 +1548,34 @@ internal sealed partial class LiveController
                             }
 
                             break;
+                        case OriginalBuildOverlay.Action.FoundationHeight heightAction:
+                            PlayUISound("ui_click");
+                            Ui.Build.FoundationHeightIndex = heightAction.Index;
+                            break;
+                        case OriginalBuildOverlay.Action.FoundationMode modeAction:
+                            PlayUISound("ui_click");
+                            Ui.Build.FoundationModeIndex = modeAction.Mode;
+                            _floorBrush = null;
+                            ForgetFoundationQuote();
+                            ShowBuildRefusal(null);
+                            break;
+                        case OriginalBuildOverlay.Action.RoofAuto autoAction:
+                            ChooseAutoRoof(autoAction.Style);
+                            break;
+                        case OriginalBuildOverlay.Action.RoofTrim trimAction:
+                            ChooseRoofTrim(trimAction.Choice);
+                            break;
+                        case OriginalBuildOverlay.Action.RoofDraw drawAction:
+                            ChooseRoofDrawShape(drawAction.Shape);
+                            break;
                         case OriginalBuildOverlay.Action.RoofPitch pitchAction:
                             PlayUISound("ui_click");
+                            if (RoofPieceSelected)
+                            {
+                                EditSelectedRoof("pitch", pitchAction.Pitch);
+                                break;
+                            }
+
                             Ui.RoofPitch = pitchAction.Pitch;
                             _ = Send("roof", new Dictionary<string, object?> { ["pitch"] = pitchAction.Pitch });
                             break;
@@ -1567,6 +1643,9 @@ internal sealed partial class LiveController
                                 RequestBuildCatalog(offset: 0);
                             }
 
+                            break;
+                        case OriginalBuildOverlay.Action.SelectObject dormerWindow when RoofToolShowsRoofs:
+                            ChooseDormerWindow(dormerWindow.Guid);
                             break;
                         case OriginalBuildOverlay.Action.SelectObject selectObj:
                             ClearBuildCursor();
@@ -1916,7 +1995,9 @@ internal sealed partial class LiveController
 
             if (!Ui.OptionsMode
                 && Ui.Gameplay.PluginWidgetAt(local, LogicalCanvas, Ui.PanelMinimized) is { } clickedWidget
-                && _clientPlugins?.DispatchHudClick(clickedWidget.PackId, clickedWidget.WidgetId) == true)
+                && (clickedWidget.WidgetId == FanSeasonsPanelIcon.WidgetId && _fanSeasons?.PackId == clickedWidget.PackId
+                    ? Send("fanSeasonsCalendar") is not null
+                    : _clientPlugins?.DispatchHudClick(clickedWidget.PackId, clickedWidget.WidgetId) == true))
             {
                 DismissMenu();
                 PlayUISound("ui_click");
@@ -2519,6 +2600,11 @@ internal sealed partial class LiveController
         else if (Ui.Gameplay.PluginHudWidgets.Count > 0)
         {
             Ui.Gameplay.PluginHudWidgets = [];
+        }
+        if (_fanWeather.IconSeason is int fanSeason && _fanSeasons is { } fanPack
+            && Ui.ShowsLot && !Ui.BuyMode && !Ui.BuildMode && !Ui.OptionsMode && !Ui.Camera.Visible && !Ui.PanelMinimized)
+        {
+            Ui.Gameplay.PluginHudWidgets = [.. Ui.Gameplay.PluginHudWidgets, FanSeasonsPanelIcon.Widget(fanPack.PackId, fanSeason, Ui.Device)];
         }
         EnsureSimlessEditingMode();
         if (Ui.Loading && Ui.TravelLoadScreen is null && _splashProgressQueue.Count > 0)

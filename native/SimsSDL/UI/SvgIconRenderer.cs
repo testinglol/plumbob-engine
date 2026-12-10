@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Numerics;
 using System.Xml.Linq;
 using SimsSDL.Core;
 
@@ -175,7 +176,7 @@ public static class SvgIconRenderer
         return img;
     }
 
-    private sealed record SvgLayer(string Role, (byte R, byte G, byte B) Fill, IReadOnlyList<(float X, float Y)> PackedContours);
+    private sealed record SvgLayer(string Role, (byte R, byte G, byte B) Fill, IReadOnlyList<(float X, float Y)> PackedContours, float BlurSigma = 0f);
     private sealed record ParsedIconSvg(float ViewWidth, float ViewHeight, IReadOnlyList<SvgLayer> Layers);
 
     private static readonly ConcurrentDictionary<string, ParsedIconSvg> SvgCache = new(StringComparer.OrdinalIgnoreCase);
@@ -204,6 +205,191 @@ public static class SvgIconRenderer
         }
 
         var img = new VectorBannerRenderer.RasterImage(pw, ph, rgba, new CGSize(w1x, h1x));
+        StripCache[key] = img;
+        return img;
+    }
+
+    public static VectorBannerRenderer.RasterImage RenderFilterDiscStrip(
+        string iconStem,
+        int w1x,
+        int h1x,
+        int scale = 4)
+    {
+        scale = Math.Clamp(scale, 1, 6);
+        string key = $"filterdisc:{iconStem}:{w1x}:{h1x}:{scale}";
+        if (StripCache.TryGetValue(key, out var cached))
+            return cached;
+
+        int cellW = w1x * scale;
+        int cellH = h1x * scale;
+        int stripW = cellW * 4;
+        byte[] rgba = new byte[stripW * cellH * 4];
+        var disc = LoadSvg("NghUI.filterbase");
+        var icon = LoadSvg(iconStem);
+        for (int state = 0; state < 4; state++)
+        {
+            Vector3 Pick(Vector3 normal, Vector3 hover, Vector3 selected, Vector3 disabled) =>
+                state switch { 1 => hover, 2 => selected, 3 => disabled, _ => normal };
+
+            var well = Pick(new(0, 16, 148), new(0, 25, 186), new(0, 25, 186), new(15, 24, 138));
+            var ring = Pick(new(207, 212, 213), new(3, 233, 247), new(3, 233, 247), new(129, 129, 168));
+            var glyph = Pick(new(205, 210, 222), new(2, 234, 248), new(240, 246, 254), new(117, 125, 191));
+            var shadow = Pick(new(0, 6, 56), new(0, 6, 72), new(0, 6, 72), new(10, 14, 88));
+
+            byte[] cell = new byte[cellW * cellH * 4];
+            foreach (var layer in disc.Layers)
+            {
+                var color = layer.Role switch { "ring" => ring, "well" => well, _ => shadow };
+                float alpha = layer.Role switch { "shadow" => 0.85f, "inner" => 0.6f, _ => 1f };
+                float[] mask = RasterizeEvenOdd(layer.PackedContours, disc.ViewWidth, disc.ViewHeight, cellW, cellH);
+                CompositeLayer(cell, mask, (byte)color.X, (byte)color.Y, (byte)color.Z, alpha);
+            }
+
+            var iconLayers = icon.Layers
+                .Select(layer => (layer.Role, Mask: RasterizeEvenOdd(layer.PackedContours, icon.ViewWidth, icon.ViewHeight, cellW, cellH)))
+                .ToList();
+            float[] silhouette = new float[cellW * cellH];
+            foreach (var (_, mask) in iconLayers)
+            {
+                for (int p = 0; p < silhouette.Length; p++)
+                    silhouette[p] = Math.Max(silhouette[p], mask[p]);
+            }
+            CompositeLayer(cell, OffsetMask(silhouette, cellW, cellH, scale), (byte)shadow.X, (byte)shadow.Y, (byte)shadow.Z, 0.7f);
+
+            foreach (var (role, mask) in iconLayers)
+            {
+                var color = role == "fg-shade" ? Vector3.Lerp(glyph, well, 0.3f) : glyph;
+                CompositeLayer(cell, mask, (byte)color.X, (byte)color.Y, (byte)color.Z, 1f);
+            }
+
+            for (int y = 0; y < cellH; y++)
+                Buffer.BlockCopy(cell, y * cellW * 4, rgba, (y * stripW + state * cellW) * 4, cellW * 4);
+        }
+
+        var img = new VectorBannerRenderer.RasterImage(stripW, cellH, rgba, new CGSize(w1x * 4, h1x));
+        StripCache[key] = img;
+        return img;
+    }
+
+    public static VectorBannerRenderer.RasterImage RenderFilterMarkerStrip(
+        string iconStem,
+        int w1x,
+        int h1x,
+        int scale = 4)
+    {
+        const int frameRise1x = 6;
+        scale = Math.Clamp(scale, 1, 6);
+        string key = $"filtermarker:{iconStem}:{w1x}:{h1x}:{scale}";
+        if (StripCache.TryGetValue(key, out var cached))
+            return cached;
+
+        int cellW = w1x * scale;
+        int cellH = h1x * scale;
+        int stripW = cellW * 3;
+        byte[] rgba = new byte[stripW * cellH * 4];
+        var marker = LoadSvg("NghUI.markerbase");
+        var icon = LoadSvg(iconStem);
+        var outline = new Vector3(24, 24, 33);
+        ReadOnlySpan<Vector3> bodies = [new(140, 140, 239), new(115, 115, 198), new(74, 74, 123)];
+
+        float[] glyph = new float[cellW * cellH];
+        foreach (var layer in icon.Layers)
+        {
+            float[] mask = RasterizeEvenOdd(layer.PackedContours, icon.ViewWidth, icon.ViewHeight, cellW, cellH);
+            for (int p = 0; p < glyph.Length; p++)
+                glyph[p] = Math.Max(glyph[p], mask[p]);
+        }
+
+        float[] face = new float[glyph.Length];
+        float[] fromLowerRight = OffsetMask(glyph, cellW, cellH, -Math.Max(1, scale / 2));
+        for (int p = 0; p < face.Length; p++)
+            face[p] = Math.Min(glyph[p], fromLowerRight[p]);
+
+        for (int frame = 0; frame < bodies.Length; frame++)
+        {
+            byte[] cell = new byte[cellW * cellH * 4];
+            foreach (var layer in marker.Layers)
+            {
+                var color = layer.Role switch
+                {
+                    "body" => bodies[frame],
+                    "edge" => Vector3.Lerp(bodies[frame], outline, 0.5f),
+                    _ => outline,
+                };
+                float[] mask = RasterizeEvenOdd(layer.PackedContours, marker.ViewWidth, marker.ViewHeight, cellW, cellH);
+                CompositeLayer(cell, mask, (byte)color.X, (byte)color.Y, (byte)color.Z, 1f);
+            }
+
+            CompositeLayer(cell, OffsetMask(glyph, cellW, cellH, scale), (byte)outline.X, (byte)outline.Y, (byte)outline.Z, 0.85f);
+            CompositeLayer(cell, glyph, 156, 156, 165, 1f);
+            CompositeLayer(cell, face, 239, 247, 255, 1f);
+
+            int rise = frame * frameRise1x * scale;
+            for (int y = rise; y < cellH; y++)
+                Buffer.BlockCopy(cell, y * cellW * 4, rgba, ((y - rise) * stripW + frame * cellW) * 4, cellW * 4);
+        }
+
+        var img = new VectorBannerRenderer.RasterImage(stripW, cellH, rgba, new CGSize(w1x * 3, h1x));
+        StripCache[key] = img;
+        return img;
+    }
+
+    private static float[] OffsetMask(float[] mask, int width, int height, int offset)
+    {
+        float[] moved = new float[mask.Length];
+        for (int y = Math.Max(0, offset); y < Math.Min(height, height + offset); y++)
+        {
+            for (int x = Math.Max(0, offset); x < Math.Min(width, width + offset); x++)
+                moved[y * width + x] = mask[(y - offset) * width + x - offset];
+        }
+        return moved;
+    }
+
+    public static VectorBannerRenderer.RasterImage RenderFlatIconRow(
+        IReadOnlyList<string> resourceStems,
+        int w1x,
+        int h1x,
+        int scale = 4)
+    {
+        scale = Math.Clamp(scale, 1, 6);
+        string key = $"flatrow:{string.Join(',', resourceStems)}:{w1x}:{h1x}:{scale}";
+        if (StripCache.TryGetValue(key, out var cached))
+            return cached;
+
+        int iconW = w1x * scale;
+        int rowW = iconW * resourceStems.Count;
+        int rowH = h1x * scale;
+        byte[] rgba = new byte[rowW * rowH * 4];
+        for (int icon = 0; icon < resourceStems.Count; icon++)
+        {
+            var svg = LoadSvg(resourceStems[icon]);
+            var premultiplied = new Vector4[iconW * rowH];
+            foreach (var layer in svg.Layers)
+            {
+                float[] coverage = RasterizeEvenOdd(layer.PackedContours, svg.ViewWidth, svg.ViewHeight, iconW, rowH);
+                var paint = layer.Role == "fg-cut"
+                    ? Vector4.Zero
+                    : new Vector4(layer.Fill.R, layer.Fill.G, layer.Fill.B, 255f);
+                for (int p = 0; p < premultiplied.Length; p++)
+                    premultiplied[p] = Vector4.Lerp(premultiplied[p], paint, coverage[p]);
+            }
+
+            for (int p = 0; p < premultiplied.Length; p++)
+            {
+                var pixel = premultiplied[p];
+                if (pixel.W <= 0f)
+                    continue;
+
+                int target = (p / iconW * rowW + icon * iconW + p % iconW) * 4;
+                float unpremultiply = 255f / pixel.W;
+                rgba[target] = (byte)Math.Clamp(MathF.Round(pixel.X * unpremultiply), 0f, 255f);
+                rgba[target + 1] = (byte)Math.Clamp(MathF.Round(pixel.Y * unpremultiply), 0f, 255f);
+                rgba[target + 2] = (byte)Math.Clamp(MathF.Round(pixel.Z * unpremultiply), 0f, 255f);
+                rgba[target + 3] = (byte)Math.Clamp(MathF.Round(pixel.W), 0f, 255f);
+            }
+        }
+
+        var img = new VectorBannerRenderer.RasterImage(rowW, rowH, rgba, new CGSize(w1x * resourceStems.Count, h1x));
         StripCache[key] = img;
         return img;
     }
@@ -966,12 +1152,28 @@ public static class SvgIconRenderer
         for (int i = 0; i < layersToRasterize.Count; i++)
             masks[i] = RasterizeEvenOdd(layersToRasterize[i].PackedContours, effVw, effVh, fw, fh);
 
-        var effectiveLayers = new List<(string Role, (byte R, byte G, byte B) Fill, float[] Mask)>();
+        var effectiveLayers = new List<(string Role, (byte R, byte G, byte B) Fill, float[] Mask, bool Blurred)>();
         float[]? accumFg = null;
+        float accumBlur = 0f;
         (byte R, byte G, byte B) accumFill = (220, 228, 236);
+
+        float[] SoftenMask(float[] mask, float blurSigma) =>
+            blurSigma > 0f ? GaussianBlur(mask, fw, fh, blurSigma * fw / effVw) : mask;
+
+        void FlushForeground()
+        {
+            if (accumFg is null)
+                return;
+            effectiveLayers.Add(("fg", accumFill, SoftenMask(accumFg, accumBlur), accumBlur > 0f));
+            accumFg = null;
+        }
+
         for (int i = 0; i < layersToRasterize.Count; i++)
         {
             var layer = layersToRasterize[i];
+            if (layer.BlurSigma != accumBlur)
+                FlushForeground();
+            accumBlur = layer.BlurSigma;
             if (layer.Role == "fg")
             {
                 if (accumFg is null)
@@ -995,16 +1197,22 @@ public static class SvgIconRenderer
             }
             else
             {
-                if (accumFg is not null)
-                {
-                    effectiveLayers.Add(("fg", accumFill, accumFg));
-                    accumFg = null;
-                }
-                effectiveLayers.Add((layer.Role, layer.Fill, masks[i]));
+                FlushForeground();
+                effectiveLayers.Add((layer.Role, layer.Fill, SoftenMask(masks[i], layer.BlurSigma), layer.BlurSigma > 0f));
             }
         }
-        if (accumFg is not null)
-            effectiveLayers.Add(("fg", accumFill, accumFg));
+        FlushForeground();
+
+        float[]? sharedShadowMask = null;
+        if (theme == IconTheme.OptionsButton && effectiveLayers.Any(static layer => layer.Role == "fg-shade"))
+        {
+            sharedShadowMask = new float[fw * fh];
+            foreach (var layer in effectiveLayers.Where(static layer => !layer.Blurred && layer.Role is ("fg" or "fg-shade")))
+            {
+                for (int p = 0; p < sharedShadowMask.Length; p++)
+                    sharedShadowMask[p] += layer.Mask[p] * (1f - sharedShadowMask[p]);
+            }
+        }
 
         byte[] cell = new byte[fw * fh * 4];
         for (int row = 0; row < rows; row++)
@@ -1017,6 +1225,12 @@ public static class SvgIconRenderer
                 else if (theme == IconTheme.SubpanelTab)
                     DrawSubpanelTabBase(cell, fw, fh, w1x, h1x, scale, state);
 
+                if (sharedShadowMask is not null)
+                {
+                    var (shR, shG, shB, shOp) = ResolveCastShadowColor(theme, state);
+                    CompositePhotoshopLayerStyle(cell, sharedShadowMask, fw, fh, scale, 0, 0, 0, 0f, shR, shG, shB, shOp, flatFill: true);
+                }
+
                 for (int l = 0; l < effectiveLayers.Count; l++)
                 {
                     var layer = effectiveLayers[l];
@@ -1027,9 +1241,19 @@ public static class SvgIconRenderer
                     if (aMul <= 0.001f)
                         continue;
 
-                    if (layer.Role is "fg" or "ring" && theme is IconTheme.WheelDisc or IconTheme.OptionsDisc or IconTheme.Architectural or IconTheme.HelpTile or IconTheme.ModeMedallion or IconTheme.SubpanelTab or IconTheme.OptionsButton)
+                    if (layer.Blurred)
+                    {
+                        CompositeLayer(cell, layer.Mask, r, g, b, aMul);
+                    }
+                    else if (layer.Role == "fg-shade" && theme == IconTheme.OptionsButton)
+                    {
+                        CompositeLayer(cell, layer.Mask, r, g, b, aMul);
+                    }
+                    else if (layer.Role is "fg" or "ring" && theme is IconTheme.WheelDisc or IconTheme.OptionsDisc or IconTheme.Architectural or IconTheme.HelpTile or IconTheme.ModeMedallion or IconTheme.SubpanelTab or IconTheme.OptionsButton)
                     {
                         var (shR, shG, shB, shOp) = ResolveCastShadowColor(theme, state);
+                        if (sharedShadowMask is not null)
+                            shOp = 0f;
                         CompositePhotoshopLayerStyle(cell, layer.Mask, fw, fh, scale, r, g, b, aMul, shR, shG, shB, shOp, flatFill: state == 3);
                     }
                     else if (layer.Role is "fg" or "ring" && theme != IconTheme.SpeedControl && state != 3)
@@ -1189,11 +1413,21 @@ public static class SvgIconRenderer
                 };
 
             case IconTheme.OptionsButton:
+                if (role == "fg-shade")
+                {
+                    return state switch
+                    {
+                        1 => (6, 184, 193, 1f),
+                        2 => (186, 186, 195, 1f),
+                        3 => (226, 226, 250, 0.19f),
+                        _ => (151, 155, 168, 1f),
+                    };
+                }
                 return state switch
                 {
                     1 => (0, 252, 255, 1f),
                     2 => (252, 254, 255, 1f),
-                    3 => (148, 148, 182, 1f),
+                    3 => (226, 226, 250, 0.285f),
                     _ => (204, 210, 216, 1f),
                 };
 
@@ -1679,12 +1913,29 @@ public static class SvgIconRenderer
                 packed.AddRange(contour);
             }
             if (packed.Count > 0)
-                layers.Add(new SvgLayer(role, fill, packed));
+                layers.Add(new SvgLayer(role, fill, packed, ParseBlurSigma(root, pathEl)));
         }
 
         var parsed = new ParsedIconSvg(vw, vh, layers);
         SvgCache[resourceStem] = parsed;
         return parsed;
+    }
+
+    private static float ParseBlurSigma(XElement root, XElement path)
+    {
+        string? reference = path.AncestorsAndSelf()
+            .Select(static e => e.Attribute("filter")?.Value)
+            .FirstOrDefault(static value => value is not null);
+        if (reference is null)
+            return 0f;
+
+        string id = reference.Replace("url(#", string.Empty, StringComparison.Ordinal).TrimEnd(')');
+        string? deviation = root.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "filter" && e.Attribute("id")?.Value == id)?
+            .Elements()
+            .FirstOrDefault(static e => e.Name.LocalName == "feGaussianBlur")?
+            .Attribute("stdDeviation")?.Value;
+        return float.TryParse(deviation, NumberStyles.Float, CultureInfo.InvariantCulture, out float sigma) ? sigma : 0f;
     }
 
     private static (byte R, byte G, byte B) ParseHexColor(string? hex)
@@ -1742,7 +1993,7 @@ public static class SvgIconRenderer
             var pts = new List<(float X, float Y)>(layer.PackedContours.Count);
             foreach (var pt in layer.PackedContours)
                 pts.Add(float.IsNaN(pt.X) ? pt : (pt.X * s + tx, pt.Y * s + ty));
-            fitted.Add(new SvgLayer(layer.Role, layer.Fill, pts));
+            fitted.Add(new SvgLayer(layer.Role, layer.Fill, pts, layer.BlurSigma * s));
         }
         return fitted;
     }

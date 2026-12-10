@@ -71,7 +71,7 @@ public sealed partial class SeasonsPlugin
 
     public bool AllowInteraction(short simId, PluginObject target, PluginInteraction interaction)
     {
-        if (interaction.Global) return true;
+        if (interaction.Global || FollowingExternal) return true;
         var lot = context.Simulation;
         if (IsSnowDay(lot, Day, (lot.Hours * 60 + lot.Minutes) / 60f)
             && lot.HouseholdSims.Any(s => s.ObjectId == simId && s.Child)

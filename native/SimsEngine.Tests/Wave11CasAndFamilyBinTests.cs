@@ -285,6 +285,36 @@ public sealed class Wave11CasAndFamilyBinTests
         Assert.Equal("HfRC,HAND=huacdrk", femaleStrings[22]);
         Assert.Equal("fffit_01,BODY=fffitdrk_01", femaleStrings[27]);
 
+        var skinnyFemaleStrings = RoundTrip(HouseholdAppearance.BuildCharacterBodyStrings(
+            templateTable: null,
+            game: string.Empty,
+            registry: null,
+            isChild: false,
+            isFemale: true,
+            bodyChoice: "b009faskn_01|B009FASknmed_Libr",
+            headChoice: "c001fa_test|C001FAmed_test",
+            skin: "med")).ForLanguage(1);
+        Assert.Equal("nuskn_01,BODY=nfsknmed_01", skinnyFemaleStrings[15]);
+        Assert.Equal("nuskn_01,BODY=ufsknmed_undies01", skinnyFemaleStrings[16]);
+        Assert.Equal("ffskn_01,BODY=ffsknmed_01", skinnyFemaleStrings[27]);
+
+        var wornTemplate = Enumerable.Repeat(string.Empty, 35).ToList();
+        wornTemplate[30] = "f100mafat_original,BODY=F100MaFatlgt_original";
+        wornTemplate[31] = "S100MaFat_original,BODY=S100MaFatlgt_original";
+        wornTemplate[32] = "L100mafat_original,BODY=L100MaFatlgt_original";
+        wornTemplate[33] = "W100mafat_original,BODY=W100MaFatlgt_original";
+        wornTemplate[34] = "H551MAFat_TuxedoBasic,BODY=H551MAFatlgt_TuxedoBasic";
+        var fromWornTemplate = RoundTrip(HouseholdAppearance.BuildCharacterBodyStrings(
+            templateTable: RoundTrip(StringTable.CreateLanguageValues(wornTemplate, 1)),
+            game: string.Empty,
+            registry: null,
+            isChild: false,
+            isFemale: true,
+            bodyChoice: "b003fafit_01|B003FAFitdrk_casual",
+            headChoice: "c001fa_test|C001FAdrk_test",
+            skin: "drk")).ForLanguage(1);
+        Assert.All(Enumerable.Range(30, 5), i => Assert.Equal(string.Empty, fromWornTemplate[i]));
+
         var childBytes = HouseholdAppearance.BuildCharacterBodyStrings(
             templateTable: null,
             game: string.Empty,

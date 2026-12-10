@@ -7,7 +7,10 @@ public sealed class CareerCatalog : SimsEngine.Simulation.ISimulationCareerHost
 {
     private sealed record Level(int[] Requirements, int[] MotiveDeltas, int Salary, int StartHour, int EndHour, int CarType,
         string MaleUniformMesh, string FemaleUniformMesh, string UniformSkin);
-    private sealed record Track(ushort Id, string Name, string[] JobNames, Level[] Levels);
+    private sealed record Track(ushort Id, string Name, string[] JobNames, Level[] Levels)
+    {
+        public IffFile? Strings { get; init; }
+    }
 
     private const ushort SchoolGradeStringTableId = 0x1001;
 
@@ -38,19 +41,21 @@ public sealed class CareerCatalog : SimsEngine.Simulation.ISimulationCareerHost
 
     public string? JobString(short career, int index, byte language)
     {
-        if (!_tracks.ContainsKey(career) || index < 0) return null;
-        var chunk = _file.Find(ResourceType.Str, unchecked((ushort)career));
+        if (!_tracks.TryGetValue(career, out var track) || index < 0) return null;
+        var file = track.Strings ?? _file;
+        var chunk = file.Find(ResourceType.Str, unchecked((ushort)career));
         if (chunk is null) return null;
-        var strings = StringTable.Read(_file, chunk).ForLanguage(language);
+        var strings = StringTable.Read(file, chunk).ForLanguage(language);
         return (uint)index < strings.Count ? strings[index] : null;
     }
 
     public string? JobText(short career, int level, JobTextKind kind, bool female, byte language)
     {
         if (!_tracks.TryGetValue(career, out var track) || (uint)level >= track.Levels.Length) return null;
-        var chunk = _file.Find(ResourceType.Str, unchecked((ushort)career));
+        var file = track.Strings ?? _file;
+        var chunk = file.Find(ResourceType.Str, unchecked((ushort)career));
         if (chunk is null) return null;
-        var strings = StringTable.Read(_file, chunk).ForLanguage(language);
+        var strings = StringTable.Read(file, chunk).ForLanguage(language);
         string? At(int index) => (uint)index < strings.Count ? strings[index] : null;
         string? Pick(int male, int femaleIndex) => female && !string.IsNullOrEmpty(At(femaleIndex)) ? At(femaleIndex) : At(male);
         return kind switch
@@ -117,6 +122,31 @@ public sealed class CareerCatalog : SimsEngine.Simulation.ISimulationCareerHost
             ids.Add(key);
         }
         return new CareerCatalog(file, tracks, ids.ToArray());
+    }
+
+    public CareerCatalog WithExtraCareers(IffFile extra)
+    {
+        ArgumentNullException.ThrowIfNull(extra);
+        var tracks = new Dictionary<short, Track>(_tracks);
+        var ids = _ids.ToList();
+        foreach (var chunk in extra.OfType(ResourceType.Parse("CARR")))
+        {
+            var key = unchecked((short)chunk.Id);
+            if (key <= 0 || tracks.ContainsKey(key)) continue;
+            Track track;
+            try
+            {
+                track = ReadTrack(extra, chunk) with { Strings = extra };
+            }
+            catch (ResourceFormatException)
+            {
+                continue;
+            }
+            if (track.Levels.Length != 10) continue;
+            tracks[key] = track;
+            ids.Add(key);
+        }
+        return new CareerCatalog(_file, tracks, ids.ToArray());
     }
 
     private static Track ReadTrack(IffFile file, IffChunk chunk)

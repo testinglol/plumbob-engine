@@ -442,14 +442,18 @@ public sealed class ScenePicker
         return py >= top && py <= bottom;
     }
 
-    private readonly record struct HitResult(bool IsWall, int ObjectID, LotScene.WallSide? WallSide)
+    private readonly record struct HitResult(bool IsWall, int ObjectID, LotScene.WallSide? WallSide, (int X, int Y, int Side)? FoundationSide = null)
     {
         public static HitResult Object(int id) => new(false, id, null);
         public static HitResult Wall(LotScene.WallSide wall) => new(true, 0, wall);
+        public static HitResult Foundation(int x, int y, int side) => new(false, 0, null, (x, y, side));
     }
 
+    public (int X, int Y, int Side)? FoundationSideAt(Vector2 point, LotZoom zoom = LotZoom.Medium) =>
+        Hit(point, zoom) is { FoundationSide: { } side } ? side : null;
+
     public int? ObjectAt(Vector2 point, LotZoom zoom = LotZoom.Medium) =>
-        Hit(point, zoom) is { IsWall: false } hit ? hit.ObjectID : null;
+        Hit(point, zoom) is { IsWall: false, FoundationSide: null } hit ? hit.ObjectID : null;
 
     public LotScene.WallSide? WallAt(Vector2 point, LotZoom zoom = LotZoom.Medium)
     {
@@ -616,7 +620,7 @@ public sealed class ScenePicker
                         continue;
 
                     float depth = a.Z * weightA + b.Z * weightB + c.Z * weightC;
-                    bool usesDepth = mesh.Unlit != true || mesh.Floor?.Pattern == 65535 || (mesh.Level ?? 1) > 1;
+                    bool usesDepth = mesh.Unlit != true || mesh.Raised == true || mesh.Floor?.Pattern == 65535 || (mesh.Level ?? 1) > 1;
                     if (usesDepth && depth > storedDepth)
                         continue;
 
@@ -626,7 +630,8 @@ public sealed class ScenePicker
 
                     if (usesDepth)
                         storedDepth = depth;
-                    visibleHit = mesh.ObjectID == 0 ? null : HitResult.Object(mesh.ObjectID);
+                    visibleHit = mesh.FoundationSide is [var sideX, var sideY, var sideEdge] ? HitResult.Foundation(sideX, sideY, sideEdge)
+                        : mesh.ObjectID == 0 ? null : HitResult.Object(mesh.ObjectID);
                 }
             }
         }

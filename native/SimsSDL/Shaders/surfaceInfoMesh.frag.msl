@@ -1,0 +1,77 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct main0_out
+{
+    float4 color [[color(0)]];
+    float gl_FragDepth [[depth(any)]];
+};
+
+struct main0_in
+{
+    float2 inUV [[user(locn0)]];
+    float4 inTint [[user(locn1), flat]];
+    float3 inNormal [[user(locn2)]];
+};
+
+fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> art [[texture(0)]], sampler artSmplr [[sampler(0)]], float4 gl_FragCoord [[position]])
+{
+    main0_out out = {};
+    if (art.sample(artSmplr, in.inUV).w < 0.00999999977648258209228515625)
+    {
+        discard_fragment();
+    }
+    float3 n = float3(in.inNormal.x, in.inNormal.z, in.inNormal.y);
+    float len = length(n);
+    float3 _50;
+    if (len > 9.9999997473787516355514526367188e-05)
+    {
+        _50 = n / float3(len);
+    }
+    else
+    {
+        _50 = float3(0.0, 0.0, 1.0);
+    }
+    n = _50;
+    bool _67 = in.inTint.w > 0.4000000059604644775390625;
+    bool _74;
+    if (_67)
+    {
+        _74 = in.inTint.w < 0.60000002384185791015625;
+    }
+    else
+    {
+        _74 = _67;
+    }
+    if (_74)
+    {
+        n = float3(n.xy, 0.0);
+        float h = length(n.xy);
+        float3 _88;
+        if (h > 9.9999997473787516355514526367188e-05)
+        {
+            _88 = n / float3(h);
+        }
+        else
+        {
+            _88 = float3(0.707106769084930419921875, 0.707106769084930419921875, 0.0);
+        }
+        n = _88;
+        if ((n.x + n.y) < 0.0)
+        {
+            n = -n;
+        }
+    }
+    else
+    {
+        if (n.z < 0.0)
+        {
+            n = -n;
+        }
+    }
+    out.color = float4((n * 0.5) + float3(0.5), in.inTint.w);
+    out.gl_FragDepth = fast::max(0.0, gl_FragCoord.z - 9.9999997473787516355514526367188e-06);
+    return out;
+}

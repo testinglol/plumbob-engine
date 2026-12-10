@@ -581,7 +581,19 @@ internal sealed partial class LiveController
                     && Renderer.SceneRoot is { } buildRoot)
                 {
                     string rawJson = buildCatEl.GetRawText();
-                    if (Ui.Build.ObjectTool is { } tool && tool.Category() is int category)
+                    bool objectPage = buildCatEl.TryGetProperty("category", out _);
+                    bool roofPanel = Ui.Build.ObjectTool is null && Ui.Build.Kind == BuildCatalogPage.CatalogKind.Roof;
+                    if (roofPanel && objectPage != DormerChosen)
+                    {
+                        RequestBuildCatalog(offset: 0);
+                    }
+                    else if (roofPanel && objectPage)
+                    {
+                        var page = JsonSerializer.Deserialize<BuyCatalogPage>(rawJson, PackContentPaths.JsonReadOptions)
+                            ?? throw new ContentError("Buy catalog page decoded to null");
+                        Ui.Build.UpdateDormerWindows(page, buildRoot);
+                    }
+                    else if (Ui.Build.ObjectTool is { } tool && tool.Category() is int category)
                     {
                         var page = JsonSerializer.Deserialize<BuyCatalogPage>(rawJson, PackContentPaths.JsonReadOptions)
                             ?? throw new ContentError("Buy catalog page decoded to null");
@@ -833,7 +845,13 @@ internal sealed partial class LiveController
 
             if (type == "response" && id is not null && _pendingResponseSounds.Remove(id, out var sounds))
             {
-                if (ok)
+                string? refusal = ok ? BuildRefusalText(evt.JsonDict("result")) : null;
+                if (refusal is not null)
+                {
+                    ShowBuildRefusal(refusal);
+                    PlayUISound("ui_error");
+                }
+                else if (ok)
                 {
                     PlayUISound(sounds.Success);
                 }
@@ -926,6 +944,13 @@ internal sealed partial class LiveController
                 && !Ui.BuildMode)
             {
                 _ = Send("speed", new Dictionary<string, object?>(StringComparer.Ordinal) { ["value"] = dialogSpeed });
+            }
+
+            if (type == "response" && id is not null)
+            {
+                RoofAnswered(id, ok, evt);
+                WallScaffoldAnswered(id, ok, evt);
+                FoundationQuoteAnswered(id, ok, evt);
             }
 
             if (type == "response" && id is not null && id == _pendingViewRequestID)
@@ -1123,6 +1148,7 @@ internal sealed partial class LiveController
 
     private void ApplyState(IReadOnlyDictionary<string, JsonElement> state, int speed)
     {
+        _fanWeather.Update(state);
         _lastHouseStateClass = state.JsonInt("houseStateClass");
         _lastLotTransitInfo = state.JsonInt("lotTransitInfo") ?? 0;
         if (state.JsonInt("homeHouse") is int hh && hh > 0)
@@ -1385,6 +1411,10 @@ internal sealed partial class LiveController
             _liveModePaused = false;
         }
 
+        Ui.Build.SelectedRoofAuto = state.JsonInt("roofAuto") ?? 0;
+        Ui.Build.SelectedRoofTrim = state.JsonInt("roofTrim") ?? (int)SimsEngine.World.LotRoofPlan.DefaultTrim;
+        Ui.Build.SelectedRoofTrimColor = state.JsonInt("roofTrimColor") ?? 0;
+        SyncRoofSelection(state.JsonDict("roofSelected"));
         float pitch = (float)(state.JsonDouble("roofPitch") ?? 0.66);
         Ui.RoofPitch = pitch;
         Ui.Build.SelectedRoofPitch = pitch;

@@ -147,12 +147,39 @@ public static partial class SimsVectorUiKit
         return img;
     }
 
+    public const int LivePanelShoulderWidth = 52;
+    private const float LivePanelChinTop = 88.4f;
+
+    private static float LivePanelShoulderEdge(float y)
+    {
+        const float side = 47.8f;
+        const float neckTop = 58f, neckBottom = 68f, chinTop = LivePanelChinTop;
+        if (y < 1f)
+            return 60f;
+        if (y < 14f)
+        {
+            float v = (14f - y) / 13f;
+            return 60f - 12.2f * MathF.Sqrt(1f - v * v);
+        }
+        if (y < neckTop)
+            return side;
+        if (y < neckBottom)
+        {
+            float v = (y - neckTop) / (neckBottom - neckTop);
+            return side - 9.8f * (1f - MathF.Sqrt(1f - v * v));
+        }
+        if (y < chinTop)
+            return 36f;
+        float u = y - 93.2f;
+        return 47.6f + u - 0.048f * u * u;
+    }
+
     public static VectorBannerRenderer.RasterImage RenderLivePanelBack(int w1x, int h1x = 100, int scale = 4, float gradientSpan = 248f)
     {
-        w1x = Math.Max(64, w1x);
+        w1x = Math.Max(64, w1x) + LivePanelShoulderWidth;
         scale = Math.Clamp(scale, 1, 4);
         int spanKey = Math.Max(64, (int)MathF.Round(gradientSpan));
-        string key = $"panelback:{w1x}:{h1x}:{scale}:{spanKey}";
+        string key = $"panelback_v5:{w1x}:{h1x}:{scale}:{spanKey}";
         if (Cache.TryGetValue(key, out var cached))
             return cached;
 
@@ -171,22 +198,37 @@ public static partial class SimsVectorUiKit
             float botSh = Math.Clamp(1f - (h1x - y) / 2.6f, 0f, 1f) * 0.28f;
             float ySh = MathF.Max(topSh, botSh);
             int rowOff = py * pw;
+            Span<float> edges = stackalloc float[8];
+            for (int k = 0; k < edges.Length; k++)
+                edges[k] = LivePanelShoulderEdge((py + (k + 0.5f) / edges.Length) * inv);
 
             for (int px = 0; px < pw; px++)
             {
                 float x = (px + 0.5f) * inv;
-                float dBox = SdRoundedBox4(x, y, hw, hh, hw - 0.2f, hh - 0.2f, 6.5f, 2f, 2f, 6.5f);
+                float dBox = SdRoundedBox4(x, y, hw - 0.1f, hh, hw - 0.1f, hh, 0f, 2f, 2f, 0f);
                 float cov = Math.Clamp(0.5f - dBox * scale, 0f, 1f);
                 if (cov <= 0.001f)
                     continue;
 
-                float tx = MathF.Pow(Math.Clamp((x - 6f) / span, 0f, 1f), 0.92f);
-                float r = 126f * (1f - tx);
-                float g = 126f * (1f - tx);
-                float b = 166f * (1f - tx) + 82f * tx;
+                float body = 1f;
+                if (x < 64f)
+                {
+                    body = 0f;
+                    foreach (float edge in edges)
+                        body += Math.Clamp((x - edge) * scale + 0.5f, 0f, 1f);
+                    body /= edges.Length;
+                }
+
+                float tx = MathF.Pow(Math.Clamp((x - LivePanelShoulderWidth - 6f) / span, 0f, 1f), 0.92f);
+                float chin = Math.Clamp((x - 48f) / 5f, 0f, 1f);
+                float backG = y > LivePanelChinTop ? Lerp(42f, 38f, chin) : 0f;
+                float backB = y > LivePanelChinTop ? Lerp(60f, 54f, chin) : 82f;
+                float r = 126f * (1f - tx) * body;
+                float g = Lerp(backG, 126f * (1f - tx), body);
+                float b = Lerp(backB, 166f * (1f - tx) + 82f * tx, body);
 
                 float rSh = Math.Clamp(1f - (w1x - x) / 3f, 0f, 1f) * 0.42f;
-                float sh = MathF.Max(ySh, rSh);
+                float sh = MathF.Max(y > LivePanelChinTop ? ySh * body : ySh, rSh);
                 r *= 1f - sh;
                 g *= 1f - sh;
                 b = Lerp(b, 46f, sh);
@@ -297,6 +339,10 @@ public static partial class SimsVectorUiKit
                 SvgIconRenderer.RenderStateStrip("CPanel.optsound", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
             OriginalOptionsPanelOverlay.Button.Play =>
                 SvgIconRenderer.RenderStateStrip("CPanel.optplay", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
+            OriginalOptionsPanelOverlay.Button.Quit =>
+                SvgIconRenderer.RenderStateStrip("CPanel.optexit", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
+            OriginalOptionsPanelOverlay.Button.ResetTutorial =>
+                SvgIconRenderer.RenderStateStrip("CPanel.opttutreset", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
             _ => null,
         };
 
@@ -396,8 +442,40 @@ public static partial class SimsVectorUiKit
             _ => SvgIconRenderer.RenderStateStrip("CPanel.inv_dots3", SvgIconRenderer.IconTheme.SubpanelTab, 20, 20, scale: scale),
         };
 
+    public static VectorBannerRenderer.RasterImage? TryRenderInterestIcons(string interest, int w1x, int h1x, int scale = 4) =>
+        interest.ToLowerInvariant() switch
+        {
+            var stem and ("travel" or "violence" or "politics" or "the60s" or "weather" or "sports" or "music" or "outdoors" or "toys" or "aliens" or "pets" or "school" or "exercise" or "food" or "parties" or "style" or "charisma" or "health" or "romance") =>
+                SvgIconRenderer.RenderFlatIconRow(
+                    [.. Enumerable.Range(1, 3).Select(number => $"CPanel.Interests.{stem}_{number}")],
+                    w1x / 3,
+                    h1x,
+                    scale),
+            _ => null,
+        };
+
     public static VectorBannerRenderer.RasterImage RenderCameraModeButtonStrip(int w1x = 29, int h1x = 29, int scale = 4) =>
         SvgIconRenderer.RenderStateStrip("CPanel.camera", SvgIconRenderer.IconTheme.ModeMedallion, w1x, h1x, scale: scale);
+
+    public static VectorBannerRenderer.RasterImage? TryRenderCameraOptionStrip(string name, int w1x, int h1x, int scale = 4) =>
+        name.ToLowerInvariant() switch
+        {
+            "camframecust" => RenderCustomFrameStrip(w1x, h1x, scale),
+            var stem and ("camframesmall" or "camframemed" or "camframelarge" or "camquallow" or "camqualmed" or "camqualhigh") =>
+                SvgIconRenderer.RenderStateStrip("CPanel." + stem, SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
+            _ => null,
+        };
+
+    private static VectorBannerRenderer.RasterImage RenderCustomFrameStrip(int w1x, int h1x, int scale)
+    {
+        var strip = SvgIconRenderer.RenderStateStrip("CPanel.camframecust", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale);
+        byte[] selectedOnly = new byte[strip.Rgba.Length];
+        int rowBytes = strip.PixelWidth * 4;
+        int cellBytes = rowBytes / 4;
+        for (int y = 0; y < strip.PixelHeight; y++)
+            Buffer.BlockCopy(strip.Rgba, y * rowBytes + cellBytes, selectedOnly, y * rowBytes + cellBytes, cellBytes);
+        return new VectorBannerRenderer.RasterImage(strip.PixelWidth, strip.PixelHeight, selectedOnly, strip.LogicalSize);
+    }
 
     public static VectorBannerRenderer.RasterImage RenderCameraViewAlbumStrip(int w1x = 61, int h1x = 35, int scale = 4) =>
         SvgIconRenderer.RenderStateStrip("CPanel.camviewalbum", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale);
@@ -430,6 +508,8 @@ public static partial class SimsVectorUiKit
             "buyrbathroom" => SvgIconRenderer.RenderStateStrip("CPanel.Buy.buyr_bathroom", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
             "buyroutside" => SvgIconRenderer.RenderStateStrip("CPanel.Buy.buyr_outside", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
             "buyrmisc" => SvgIconRenderer.RenderStateStrip("CPanel.Buy.buyr_misc", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
+            var subSort when subSort.StartsWith("buysub_", StringComparison.Ordinal) =>
+                SvgIconRenderer.RenderStateStrip("CPanel.Buy." + subSort, SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
             "buysubsortpets" => SvgIconRenderer.RenderStateStrip("CPanel.Buy.buysub_pets", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
             _ => null,
         };
@@ -451,6 +531,7 @@ public static partial class SimsVectorUiKit
             "hand" or "handtool" => SvgIconRenderer.RenderStateStrip("CPanel.Build.tool_hand", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale, fitInset1x: 2.0f),
             "undo" => SvgIconRenderer.RenderStateStrip("CPanel.Build.undo", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
             "redo" => SvgIconRenderer.RenderStateStrip("CPanel.Build.redo", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
+            "roofflat" or "roofshallow" or "roofmedium" or "roofsteep" => SvgIconRenderer.RenderStateStrip("CPanel.Build." + key.ToLowerInvariant(), SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale),
             "terraindownicon" => SvgIconRenderer.RenderStateStrip("CPanel.Build.terrain_down", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale, fitInset1x: 2.2f),
             "terrainlevelicon" => SvgIconRenderer.RenderStateStrip("CPanel.Build.terrain_level", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale, fitInset1x: 2.2f),
             "terrainupicon" => SvgIconRenderer.RenderStateStrip("CPanel.Build.terrain_up", SvgIconRenderer.IconTheme.OptionsButton, w1x, h1x, scale: scale, fitInset1x: 2.2f),

@@ -142,7 +142,8 @@ public sealed record BuildCatalogPage
         Wall,
         WallStyle,
         Water,
-        Roof
+        Roof,
+        Foundation
     }
 
     public readonly record struct Target
@@ -270,7 +271,7 @@ public sealed record BuildCatalogPage
                 throw new ContentError("Invalid build catalog pattern");
             }
 
-            if (previous is not null
+            if (previous is not null && Kind != CatalogKind.WallStyle
                 && (item.Price < previous.Price || (item.Price == previous.Price && item.SortKey <= previous.SortKey)))
             {
                 throw new ContentError("Build catalog patterns are out of order");

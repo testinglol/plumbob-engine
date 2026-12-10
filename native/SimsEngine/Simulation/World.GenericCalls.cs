@@ -533,8 +533,12 @@ public sealed partial class SimulationWorld
         if (resources.Length < 6)
             throw new InvalidOperationException("Sims.exe FUN_00410b89 requires six Magic Master Spells resource attributes.");
         for (var i = 0; i < 6; i++)
-            if (resources[i] < minResources[i])
+        {
+            if (FanSeasons is not null)
+                resources[i] |= minResources[i];
+            else if (resources[i] < minResources[i])
                 resources[i] = minResources[i];
+        }
     }
 
     public void UpdatePersonRoomMotive(XPerson person)
@@ -758,7 +762,7 @@ public sealed partial class SimulationWorld
             neighbor.Name = personName;
             changed = true;
         }
-        foreach (var field in PersonRecordFieldsVersion10)
+        foreach (var field in PersonRecordFieldsVersion10.Select(static field => (int)field).Concat(FanSeasons is null ? [] : FanRainwearPersonRecordFields))
         {
             if (field >= neighbor.PersonData.Length || field >= person.PersonData.Length) continue;
             if (neighbor.PersonData[field] == person.PersonData[field]) continue;
@@ -960,10 +964,18 @@ public sealed partial class SimulationWorld
             this[SimulationGlobal.Hour] = checked((short)Clock.Hour);
             this[SimulationGlobal.Minute] = checked((short)Clock.Minute);
             this[SimulationGlobal.Second] = checked((short)Clock.Second);
+            var phaseChanged = this[SimulationGlobal.TimeOfDay] != Clock.TimeOfDay;
             this[SimulationGlobal.TimeOfDay] = checked((short)Clock.TimeOfDay);
+            if (phaseChanged && RoomManagerRecordsLoaded)
+                foreach (var roomId in PersonRoomMotiveEntries.Keys.ToArray())
+                    RefreshRoomRecord(roomId);
         }
 
-        if (!result.DayChanged) return;
+        if (!result.DayChanged)
+        {
+            if (result.MinuteChanged) FanSeasons?.Update(this);
+            return;
+        }
 
         var date = CurrentDate ?? SimulationDate.Initial;
         var day = date.Day + 1;
@@ -992,6 +1004,7 @@ public sealed partial class SimulationWorld
             DepreciateObjectForDay(item);
         }
         FamilyBudget?.AdvanceBudgetDay();
+        FanSeasons?.Update(this);
     }
 
     private void RefreshPendingRoomGroups()

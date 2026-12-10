@@ -40,7 +40,8 @@ internal sealed record SeasonsWireState(
     bool Atmosphere = false,
     bool DisplacedSurface = false,
     float TrailRecovery = 0f,
-    SeasonTrailMark[]? Prints = null);
+    SeasonTrailMark[]? Prints = null,
+    bool ExternalSounds = false);
 
 public sealed partial class SeasonsPlugin : ISimsPlugin
 {
@@ -227,6 +228,11 @@ public sealed partial class SeasonsPlugin : ISimsPlugin
 
     private void SyncWeatherAndClientState()
     {
+        if (External is { } external)
+        {
+            SyncExternalState(external);
+            return;
+        }
         EnsureCalendarInitialized();
         int house = 0;
         bool simless = false;
@@ -437,7 +443,7 @@ public sealed partial class SeasonsPlugin : ISimsPlugin
 
     public bool? OnSimAnticsGlobalCall(ushort subroutineId, PluginObject caller, short stackObjectId)
     {
-        if (subroutineId != 428 || !SnowLotObjects.Contains(caller.Guid))
+        if (subroutineId != 428 || !SnowLotObjects.Contains(caller.Guid) || FollowingExternal)
             return null;
         var lot = context.Simulation;
         if (IsSimlessBuildMode(lot))

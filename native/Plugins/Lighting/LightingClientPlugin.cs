@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -10,10 +11,10 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
     private const string Assets = "Downloads/local.lighting/shaders/";
     private const int MaxLamps = 16;
     private const int UniformVec4Count = 19 + MaxLamps;
-    private const int CacheSlots = 6;
-    private static readonly string[] TermSlotKeys = ["term0", "term1", "term2", "term3", "term4", "term5"];
-    private static readonly string[] SunSlotKeys = ["sun0", "sun1", "sun2", "sun3", "sun4", "sun5"];
-    private static readonly string[] AoSlotKeys = ["ao0", "ao1", "ao2", "ao3", "ao4", "ao5"];
+    private const int CacheSlots = 3;
+    private static readonly string[] TermSlotKeys = ["term0", "term1", "term2"];
+    private static readonly string[] SunSlotKeys = ["sun0", "sun1", "sun2"];
+    private static readonly string[] AoSlotKeys = ["ao0", "ao1", "ao2"];
     private static readonly PluginRenderStage[] ActiveStages = [PluginRenderStage.Lighting];
     private static readonly PluginRenderStage[] EmptyStages = [];
 
@@ -176,6 +177,12 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
     private float _latchedSet = 20f;
     private float _speed3HoldElapsed;
     private int _lastFireTick = int.MinValue;
+    private float _latchedLiveSeconds;
+    private long _lastRenderTimestamp;
+    private float _frameTimeEma = 0.016f;
+    private int _slowFrameStreak;
+    private int _fastFrameStreak;
+    private int _adaptiveScaleBoost;
 
     public void Initialize(IClientPluginContext context)
     {
@@ -419,11 +426,46 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
             : render.AcquireSceneBuffer(SceneBufferKind.EmptyFloat16);
         var simMask = render.AcquireSceneBuffer(SceneBufferKind.AvatarMask);
 
+        long nowTs = Stopwatch.GetTimestamp();
+        if (_lastRenderTimestamp != 0 && scene.DebugViewMode == 0)
+        {
+            float wallDt = (float)(nowTs - _lastRenderTimestamp) / Stopwatch.Frequency;
+            if (wallDt is > 0.002f and < 0.25f)
+            {
+                _frameTimeEma += (wallDt - _frameTimeEma) * 0.12f;
+                if (_frameTimeEma > 0.055f)
+                {
+                    _slowFrameStreak++;
+                    _fastFrameStreak = 0;
+                    if (_slowFrameStreak >= 30 && _adaptiveScaleBoost == 0)
+                    {
+                        _adaptiveScaleBoost = 1;
+                        _slowFrameStreak = 0;
+                    }
+                }
+                else if (_frameTimeEma < 0.022f)
+                {
+                    _fastFrameStreak++;
+                    _slowFrameStreak = 0;
+                    if (_fastFrameStreak >= 90 && _adaptiveScaleBoost > 0)
+                    {
+                        _adaptiveScaleBoost = 0;
+                        _fastFrameStreak = 0;
+                    }
+                }
+                else
+                {
+                    _slowFrameStreak = 0;
+                    _fastFrameStreak = 0;
+                }
+            }
+        }
+        _lastRenderTimestamp = nowTs;
+
+        int baseScale = (sceneColor.Width > 1280 || sceneColor.Height > 900) ? 2 : 1;
         int scaleFactor = scene.DebugViewMode > 0
             ? 1
-            : (sceneColor.Width > 1280 || sceneColor.Height > 900)
-                ? 2
-                : 1;
+            : Math.Min(3, baseScale + _adaptiveScaleBoost);
         float ambScale = scaleFactor;
         int termW = (sceneColor.Width + scaleFactor - 1) / scaleFactor;
         int termH = (sceneColor.Height + scaleFactor - 1) / scaleFactor;
@@ -471,8 +513,29 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
             : 0;
         bool fireTicked = hasFireLight && _lastFireTick != int.MinValue && curFireTick != _lastFireTick;
         _lastFireTick = hasFireLight ? curFireTick : int.MinValue;
-        if (hasFireLight)
-            uniforms[10].Z = curFireTick / 18f;
+
+        bool thunderActive = (rain > 0.6f || thunder > 0.5f) && snowfall < 0.5f;
+        bool needsLiveSeconds = thunderActive || (rain > 0.001f && wetness > 0.001f && snowPack <= 0.5f);
+        float liveSeconds = 0f;
+        if (needsLiveSeconds)
+        {
+            if (activelyPanning)
+            {
+                liveSeconds = _latchedLiveSeconds;
+            }
+            else
+            {
+                float liveHz = thunderActive ? 30f : 15f;
+                liveSeconds = MathF.Round(seconds * liveHz) / liveHz;
+                _latchedLiveSeconds = liveSeconds;
+            }
+            uniforms[10].Z = liveSeconds;
+        }
+        else
+        {
+            _latchedLiveSeconds = 0f;
+            uniforms[10].Z = hasFireLight ? curFireTick / 18f : 0f;
+        }
 
         int ext = 12 + MaxLamps;
         float bounceActive = aoOn && hasHeightFrame ? 1f : 0f;
@@ -493,16 +556,11 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
             return h;
         }
 
-        bool needsLiveSeconds = ((rain > 0.6f || thunder > 0.5f) && snowfall < 0.5f)
-            || (rain > 0.001f && wetness > 0.001f && snowPack <= 0.5f);
-        if (needsLiveSeconds && activelyPanning)
-            needsLiveSeconds = false;
-
         Span<Vector4> scratchUniforms = stackalloc Vector4[UniformVec4Count];
         uniforms.CopyTo(scratchUniforms);
         scratchUniforms[0] = new Vector4(0f, 0f, scene.ViewportScale, Default("groundOffset"));
         scratchUniforms[9] = new Vector4(0f, 0f, scene.LotWidth, scene.LotHeight);
-        scratchUniforms[10].Z = needsLiveSeconds ? MathF.Round(seconds * 15f) / 15f : 0f;
+        scratchUniforms[10].Z = needsLiveSeconds ? liveSeconds : 0f;
         scratchUniforms[ext + 2] = Vector4.Zero;
         ulong ambientUniformHash = HashVectors(scratchUniforms);
 
@@ -1547,6 +1605,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
             var voxelMap = render.AcquireSceneBuffer(SceneBufferKind.VoxelMap);
             var sceneryDepth = render.AcquireSceneBuffer(SceneBufferKind.WorldSceneryShadowDepth);
             var emptyColor = render.AcquireSceneBuffer(SceneBufferKind.EmptyTransparent);
+            var builtSurface = render.AcquireSceneBuffer(SceneBufferKind.BuiltSurface);
             ReadOnlySpan<byte> uniformBytes = MemoryMarshal.AsBytes(uniforms);
 
             PluginTextureHandle bounceMap;
@@ -1685,6 +1744,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                         voxelMap,
                         simMask,
                         sceneryDepth,
+                        builtSurface,
                     ];
                     render.DrawFullscreenPass(
                         Assets + "sunShadow.frag",
@@ -1878,6 +1938,7 @@ public sealed class LightingClientPlugin : ISimsClientPlugin
                 bounceMap,
                 sunShadowMap,
                 objectAoMap,
+                builtSurface,
             ];
             string ambientShader = scene.DebugViewMode == 0 && hasHeightFrame
                 ? Assets + "ambient.frag"

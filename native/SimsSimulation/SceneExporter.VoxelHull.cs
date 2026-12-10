@@ -26,7 +26,8 @@ internal static partial class SceneExporter
         int lotSize,
         int cameraOrientation,
         List<VoxelStamp> stamps,
-        Func<float, float, float>? elevation = null)
+        Func<float, float, float>? elevation = null,
+        Func<float, float, float>? foundationLift = null)
     {
         var cam0Orientation = cameraOrientation & 3;
         var cam1Orientation = (cameraOrientation + 1) & 3;
@@ -213,7 +214,6 @@ internal static partial class SceneExporter
             }
         }
 
-        // Fill 1-texel reprojection gaps in back depth inside each native silhouette.
         static void FillBackHoles(ushort[] front, ushort[] back, int w, int h)
         {
             for (var y = 1; y < h - 1; y++)
@@ -501,6 +501,11 @@ internal static partial class SceneExporter
                                     var u = (sx * 2 + qx + 0.5f) * (1f / 16f);
                                     var cx = tx + u;
                                     var z0 = (z00 + (z10 - z00) * u) * (1f - v) + (z01 + (z11 - z01) * u) * v;
+                                    if (foundationLift is not null)
+                                    {
+                                        var source = cam0.SourcePoint(cx, cy);
+                                        z0 += foundationLift(source.X, source.Y) * (1f / 40f);
+                                    }
                                     var h0 = HullOcc(cx, cy, z0 + 0.04f, 0.05f);
                                     var h1 = HullOcc(cx, cy, z0 + 0.12f, 0.06f);
                                     var h2 = HullOcc(cx, cy, z0 + 0.26f, 0.07f);

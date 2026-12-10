@@ -40,9 +40,21 @@ public static class WardrobeSuitService
         public Dictionary<string, string> PrimaryMeshByAppearance { get; }
         public CharacterSearchPath SkinsPath { get; }
         public CharacterSearchPath AnimPath { get; }
+        public HashSet<string> AccessorySuits { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
+    private sealed class FanCatalogView(CatalogCache cache) : FanRainwear.ICatalog
+    {
+        public bool HasSuit(string name) => cache.AppearanceSet.Contains(name) || cache.AccessorySuits.Contains(name);
+        public bool HasTexture(string name) => cache.TextureSet.Contains(name);
+    }
+
+    public static FanRainwear.ICatalog? FanCatalog(ObjectRegistry? registry) =>
+        GetCatalog(registry) is { } cache ? new FanCatalogView(cache) : null;
+
     public static bool HasCatalog(ObjectRegistry? registry) => GetCatalog(registry) is not null;
+
+    public static IReadOnlyList<string> AppearanceNames(ObjectRegistry? registry) => GetCatalog(registry)?.Appearances ?? [];
 
     public static InteractionBehaviorRuntimeContext BeginPersonScope(
         SimulationWorld world,
@@ -507,15 +519,14 @@ public static class WardrobeSuitService
         var build = ExtractAdultBuild(everyday);
         if (build.Length == 3)
         {
-            var nudeCandidate = $"n{genderChar}{build}_01";
+            var nudeCandidate = build.Equals("skn", StringComparison.OrdinalIgnoreCase) ? "nuskn_01" : $"n{genderChar}{build}_01";
             var nudeTex = FindMatchingTexture(catalog, $"n{genderChar}{build}{skin}_") ?? FindMatchingTexture(catalog, $"n{genderChar}{build}{skin}");
             if (catalog.AppearanceSet.Contains(nudeCandidate) && nudeTex is not null)
                 context.SetString(0x10, $"{nudeCandidate},BODY={nudeTex}");
 
-            var undiesCandidate = $"n{genderChar}{build}_01";
             var undiesTex = FindMatchingTexture(catalog, $"u{genderChar}{build}{skin}_");
-            if (catalog.AppearanceSet.Contains(undiesCandidate) && undiesTex is not null)
-                context.SetString(0x11, $"{undiesCandidate},BODY={undiesTex}");
+            if (catalog.AppearanceSet.Contains(nudeCandidate) && undiesTex is not null)
+                context.SetString(0x11, $"{nudeCandidate},BODY={undiesTex}");
 
             SyncAdultCategorySlot(catalog, context, 0x1f, 'f', genderMode, build, skin, fallbackAdded: true);
             SyncAdultCategorySlot(catalog, context, 0x20, 's', genderMode, build, skin, fallbackAdded: false);
@@ -796,6 +807,7 @@ public static class WardrobeSuitService
         var appearances = new List<string>();
         var appearanceSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var primaryMesh = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var accessorySuits = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var file in skinsPath.Files.Concat(animPath.Files))
         {
@@ -819,6 +831,8 @@ public static class WardrobeSuitService
             foreach (var appearance in data.Appearances)
             {
                 var name = appearance.Name.Trim();
+                if (name.StartsWith("suit-", StringComparison.OrdinalIgnoreCase))
+                    accessorySuits.Add(name);
                 if (name.Length == 0 || name.StartsWith("suit-", StringComparison.OrdinalIgnoreCase))
                     continue;
                 if (appearanceSet.Add(name))
@@ -848,7 +862,10 @@ public static class WardrobeSuitService
                 textures.Add(baseName);
         }
 
-        return new CatalogCache(appearances.ToArray(), appearanceSet, textures.ToArray(), textureSet, primaryMesh, skinsPath, animPath);
+        return new CatalogCache(appearances.ToArray(), appearanceSet, textures.ToArray(), textureSet, primaryMesh, skinsPath, animPath)
+        {
+            AccessorySuits = accessorySuits,
+        };
     }
 
     private static char FoldAscii(char c) => c is >= 'A' and <= 'Z' ? (char)(c + ('a' - 'A')) : c;

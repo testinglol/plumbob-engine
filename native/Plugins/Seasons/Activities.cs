@@ -91,6 +91,7 @@ public sealed partial class SeasonsPlugin
 
     public IEnumerable<PluginMenuEntry> GetMenuEntries(short simId, PluginObject target)
     {
+        if (FollowingExternal) return [];
         var lot = context.Simulation;
         if (SeasonalLot(lot) && simId == target.ObjectId && lot.HouseholdSims.Any(sim => sim.ObjectId == simId))
         {
@@ -104,6 +105,7 @@ public sealed partial class SeasonsPlugin
 
     public void OnMenuEntry(short simId, PluginObject target, string entryId)
     {
+        if (FollowingExternal) return;
         var lot = context.Simulation;
         if (entryId == "toggle-coat" && SeasonalLot(lot) && simId == target.ObjectId)
         {

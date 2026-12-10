@@ -352,6 +352,11 @@ vec3 marchSnowDrift(
     float top = full * 1.95;
     if (h0 >= top) return baseCol;
     if (!isGround) {
+        if (pt.z < baseZ - 0.02 && nearIndoorWall(pt.xy, baseZ + 0.1, 0.12) >= 0.05) return baseCol;
+        for (int i = 0; i < 3; i++) {
+            float toCamera = i == 0 ? 0.08 : i == 1 ? 0.20 : 0.32;
+            if (indoors(vec3(pt.xy + toCamera, baseZ + 0.1)) > 0.30) return baseCol;
+        }
         float mWallR = 0.42 * smoothstep(0.08, 0.22, h0);
         if (mWallR > 0.005) {
             float wall = max(nearIndoorWall(pt.xy, baseZ + 0.1, mWallR),

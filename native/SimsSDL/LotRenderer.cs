@@ -158,6 +158,11 @@ public sealed partial class LotRenderer : IDisposable
     private Dictionary<string, int> _textureIndexByFile = new();
     private Dictionary<string, GPUTexture> _cachedTextures = new();
     private Dictionary<string, PickerAlphaMask> _cachedMasks = new();
+    private const long MaxLotTextureLruBytes = 128L * 1024 * 1024;
+    private readonly Dictionary<string, (GPUTexture Texture, PickerAlphaMask? Mask, long EstimatedBytes)> _lotTextureLru = new();
+    private readonly LinkedList<string> _lotTextureLruOrder = new();
+    private readonly Dictionary<string, LinkedListNode<string>> _lotTextureLruNodes = new();
+    private long _lotTextureLruBytes;
     private readonly Dictionary<string, GPUTexture> _dynamicTextureCache = new();
     private readonly Dictionary<string, PickerAlphaMask> _dynamicMaskCache = new();
     private readonly List<string> _dynamicTextureOrder = [];
@@ -208,6 +213,7 @@ public sealed partial class LotRenderer : IDisposable
     private int _staticSpriteCount;
     private int _staticMeshCount;
     private List<MeshSlice?> _staticMeshSlices = [];
+    private (MeshSlice Slice, int Texture)? _floorDepth;
     private Vector4[] _staticMeshBounds = [];
     private List<OrderedDrawEntry> _staticDrawEntries = [];
     private int[] _staticShadowSpriteIndices = [];
@@ -239,6 +245,7 @@ public sealed partial class LotRenderer : IDisposable
     private BuildableArea? _buildableLevel2;
     private GPUBuffer? _buildGridLevel1Buffer;
     private GPUBuffer? _buildGridLevel2Buffer;
+    private GPUBuffer? _buildGridFoundationBuffer;
     private bool _buildGridDirty;
     private AvatarVertex[] _floorBrushVertices = [];
     private GPUBuffer? _floorBrushBuffer;
@@ -265,6 +272,8 @@ public sealed partial class LotRenderer : IDisposable
     public bool ShowsPlacement { get; set; }
     public bool ShowsGhost { get; set; }
     public bool ShowsBuildCursor { get; set; }
+
+    public Vector2? BuildCursorTip { get; set; }
     public bool LiveMode { get; set; }
     public bool SuppressControlPanelInset { get; set; }
 
@@ -636,6 +645,7 @@ public sealed partial class LotRenderer : IDisposable
         Collect(all, _upperPlacementBuffer);
         Collect(all, _buildGridLevel1Buffer);
         Collect(all, _buildGridLevel2Buffer);
+        Collect(all, _buildGridFoundationBuffer);
         Collect(all, _floorBrushBuffer);
         Collect(all, _floorBrushTexture);
         Collect(all, _heightMapTexture);
@@ -657,6 +667,8 @@ public sealed partial class LotRenderer : IDisposable
         Collect(all, _emptyLiftTexture);
         Collect(all, _simMaskTexture);
         Collect(all, _emptySimMaskTexture);
+        Collect(all, _surfaceInfoTexture);
+        Collect(all, _drawnDepth);
         Collect(all, _surfaceSourceTexture);
         Collect(all, _frameUpscaleColor);
         Collect(all, _frameUpscaleDepth);
@@ -675,6 +687,7 @@ public sealed partial class LotRenderer : IDisposable
         foreach (GPUBuffer? ring in _depthColorBatchRing) Collect(all, ring);
         foreach (GPUTexture tex in _sceneTextures) all.Add(tex);
         foreach (GPUTexture tex in _cachedTextures.Values) all.Add(tex);
+        foreach (var entry in _lotTextureLru.Values) all.Add(entry.Texture);
         foreach (GPUTexture tex in _dynamicTextureCache.Values) all.Add(tex);
         foreach (GPUTexture tex in _pluginRenderTargets.Values) all.Add(tex);
         foreach (var entry in _pluginUploadedTextures.Values) all.Add(entry.Texture);
@@ -690,6 +703,10 @@ public sealed partial class LotRenderer : IDisposable
 
         _sceneTextures = [];
         _cachedTextures = [];
+        _lotTextureLru.Clear();
+        _lotTextureLruOrder.Clear();
+        _lotTextureLruNodes.Clear();
+        _lotTextureLruBytes = 0;
         _dynamicTextureCache.Clear();
         _pluginRenderTargets.Clear();
         _pluginUploadedTextures.Clear();
@@ -732,6 +749,7 @@ public sealed partial class LotRenderer : IDisposable
         _emptySceneryDepthCleared = false;
         _meshSlices = [];
         _staticMeshSlices = [];
+        _floorDepth = null;
         _dynamicMeshHashes.Clear();
         _dynamicMeshHashesScratch.Clear();
         _lastPluginSceneRevision = -1;
@@ -935,7 +953,15 @@ public sealed partial class LotRenderer : IDisposable
 
     private Dictionary<string, (int Width, int Height, bool Depth8, PickerAlphaMask? Mask)> SnapshotCachedTextureSpecs()
     {
-        var specs = new Dictionary<string, (int Width, int Height, bool Depth8, PickerAlphaMask? Mask)>(_cachedTextures.Count + _dynamicTextureCache.Count);
+        var specs = new Dictionary<string, (int Width, int Height, bool Depth8, PickerAlphaMask? Mask)>(_cachedTextures.Count + _lotTextureLru.Count + _dynamicTextureCache.Count);
+        foreach (var (key, entry) in _lotTextureLru)
+        {
+            if (entry.Mask.HasValue)
+            {
+                specs[key] = (entry.Texture.Width, entry.Texture.Height, entry.Texture.Format == SDL_GPU_TEXTUREFORMAT_R8_UNORM, entry.Mask);
+            }
+        }
+
         foreach (var (key, tex) in _dynamicTextureCache)
         {
             PickerAlphaMask? mask = _dynamicMaskCache.TryGetValue(key, out var dynMask) ? dynMask : null;
@@ -955,6 +981,98 @@ public sealed partial class LotRenderer : IDisposable
         }
 
         return specs;
+    }
+
+    private static long EstimateTextureVramBytes(GPUTexture tex)
+    {
+        long bpp = tex.Format == SDL_GPU_TEXTUREFORMAT_R8_UNORM ? 1L : 4L;
+        long baseBytes = Math.Max(1L, (long)tex.Width * tex.Height * bpp);
+        return tex.NumLevels > 1 ? (baseBytes * 4L) / 3L : baseBytes;
+    }
+
+    private void AddToLotTextureLru(string key, GPUTexture texture, PickerAlphaMask? mask)
+    {
+        if (texture.Handle == nint.Zero)
+            return;
+        if (_lotTextureLru.TryGetValue(key, out var existing))
+        {
+            if (ReferenceEquals(existing.Texture, texture))
+            {
+                if (_lotTextureLruNodes.TryGetValue(key, out var node))
+                {
+                    _lotTextureLruOrder.Remove(node);
+                    _lotTextureLruOrder.AddLast(node);
+                }
+                if (mask.HasValue && !existing.Mask.HasValue)
+                    _lotTextureLru[key] = (texture, mask, existing.EstimatedBytes);
+                return;
+            }
+            RemoveFromLotTextureLru(key, retire: true);
+        }
+
+        long bytes = EstimateTextureVramBytes(texture);
+        _lotTextureLru[key] = (texture, mask, bytes);
+        var newNode = _lotTextureLruOrder.AddLast(key);
+        _lotTextureLruNodes[key] = newNode;
+        _lotTextureLruBytes += bytes;
+    }
+
+    private void RemoveFromLotTextureLru(string key, bool retire)
+    {
+        if (_lotTextureLru.Remove(key, out var entry))
+        {
+            _lotTextureLruBytes -= entry.EstimatedBytes;
+            if (_lotTextureLruNodes.Remove(key, out var node))
+                _lotTextureLruOrder.Remove(node);
+            if (retire && !IsTextureReferencedByActiveCaches(entry.Texture))
+                Retire(entry.Texture);
+        }
+    }
+
+    private void TrimLotTextureLru(HashSet<GPUTexture>? protectedTextures = null)
+    {
+        while (_lotTextureLruBytes > MaxLotTextureLruBytes && _lotTextureLruOrder.First is { } oldest)
+        {
+            string key = oldest.Value;
+            _lotTextureLruOrder.RemoveFirst();
+            _lotTextureLruNodes.Remove(key);
+            if (_lotTextureLru.Remove(key, out var entry))
+            {
+                _lotTextureLruBytes -= entry.EstimatedBytes;
+                if ((protectedTextures is null || !protectedTextures.Contains(entry.Texture)) &&
+                    !IsTextureReferencedByActiveCaches(entry.Texture))
+                {
+                    Retire(entry.Texture);
+                }
+            }
+        }
+    }
+
+    private void ClearLotTextureLru(HashSet<GPUTexture>? protectedTextures = null)
+    {
+        foreach (var entry in _lotTextureLru.Values)
+        {
+            if ((protectedTextures is null || !protectedTextures.Contains(entry.Texture)) &&
+                !IsTextureReferencedByActiveCaches(entry.Texture))
+            {
+                Retire(entry.Texture);
+            }
+        }
+        _lotTextureLru.Clear();
+        _lotTextureLruOrder.Clear();
+        _lotTextureLruNodes.Clear();
+        _lotTextureLruBytes = 0;
+    }
+
+    private bool IsTextureReferencedByActiveCaches(GPUTexture target)
+    {
+        foreach (GPUTexture tex in _sceneTextures)
+            if (ReferenceEquals(tex, target)) return true;
+        foreach (GPUTexture tex in _cachedTextures.Values)
+            if (ReferenceEquals(tex, target)) return true;
+        foreach (GPUTexture tex in _dynamicTextureCache.Values)
+            if (ReferenceEquals(tex, target)) return true;
+        return false;
     }
 
     private static PreparedScene PrepareScene(
@@ -1178,6 +1296,11 @@ public sealed partial class LotRenderer : IDisposable
             if (ReferenceEquals(tex, target)) return true;
         }
 
+        foreach (var entry in _lotTextureLru.Values)
+        {
+            if (ReferenceEquals(entry.Texture, target)) return true;
+        }
+
         return false;
     }
 
@@ -1361,9 +1484,12 @@ public sealed partial class LotRenderer : IDisposable
         List<string> keys = new(textureCount);
         string rootDir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
 
+        var previousCachedByKey = _cachedTextures;
+        var previousMasksByKey = _cachedMasks;
         var previousTextures = new HashSet<GPUTexture>(ReferenceEqualityComparer.Instance);
         foreach (GPUTexture oldTex in _sceneTextures) previousTextures.Add(oldTex);
         foreach (GPUTexture oldTex in _cachedTextures.Values) previousTextures.Add(oldTex);
+        foreach (var lruEntry in _lotTextureLru.Values) previousTextures.Add(lruEntry.Texture);
 
         var batchDedup = new Dictionary<GPUContext.SharedTextureKey, GPUTexture>();
 
@@ -1377,7 +1503,9 @@ public sealed partial class LotRenderer : IDisposable
                 : GPUContext.ColorFormat;
             bool wantsMip = !string.Equals(image.Encoding, "depth8", StringComparison.Ordinal)
                 && (image.Width > 1 || image.Height > 1);
-            GPUTexture? cached = _cachedTextures.GetValueOrDefault(key) ?? _dynamicTextureCache.GetValueOrDefault(key);
+            GPUTexture? cached = _cachedTextures.GetValueOrDefault(key)
+                ?? _dynamicTextureCache.GetValueOrDefault(key)
+                ?? (_lotTextureLru.TryGetValue(key, out var lruHit) ? lruHit.Texture : null);
             if (cached is not null && cached.Handle != nint.Zero && cached.Width == image.Width && cached.Height == image.Height && cached.Format == format
                 && (!wantsMip || cached.NumLevels > 1))
             {
@@ -1683,9 +1811,10 @@ public sealed partial class LotRenderer : IDisposable
         }
 
         RetireDistinctBuffers(_meshSlices);
-        List<MeshSlice?> builtStaticSlices = MakeCombinedMeshes(keptMeshes, staticMeshOrder);
-        List<MeshSlice?> builtDynamicSlices = dynamicMeshesInitial.Count == 0 ? [] : MakeCombinedMeshes(dynamicMeshesInitial);
+        List<MeshSlice?> builtStaticSlices = MakeCombinedMeshes(keptMeshes, staticMeshOrder, out (MeshSlice, int)? builtFloorDepth);
+        List<MeshSlice?> builtDynamicSlices = dynamicMeshesInitial.Count == 0 ? [] : MakeCombinedMeshes(dynamicMeshesInitial, null, out _);
         _staticMeshSlices = builtStaticSlices;
+        _floorDepth = builtFloorDepth;
 
         List<MeshSlice?> initialSlices = Enumerable.Repeat<MeshSlice?>(null, allMeshes.Count).ToList();
         for (int staticIdx = 0; staticIdx < staticAllIndices.Count; staticIdx++)
@@ -1744,11 +1873,38 @@ public sealed partial class LotRenderer : IDisposable
         _cachedTextures = nextCachedTextures;
         _cachedMasks = nextCachedMasks;
 
+        bool sameHouse = previousScene is not null && previousScene.House == loaded.Scene.House;
+        var activeKept = new HashSet<GPUTexture>(ReferenceEqualityComparer.Instance);
+        foreach (GPUTexture keep in resolved) activeKept.Add(keep);
+        foreach (GPUTexture keep in nextCachedTextures.Values) activeKept.Add(keep);
+        foreach (GPUTexture keep in _dynamicTextureCache.Values) activeKept.Add(keep);
+
+        if (sameHouse)
+        {
+            foreach (string activeKey in nextCachedTextures.Keys)
+            {
+                if (_lotTextureLru.ContainsKey(activeKey))
+                    RemoveFromLotTextureLru(activeKey, retire: false);
+            }
+            foreach (var (oldKey, oldTex) in previousCachedByKey)
+            {
+                if (!nextCachedTextures.ContainsKey(oldKey) && !activeKept.Contains(oldTex))
+                {
+                    PickerAlphaMask? oldMask = previousMasksByKey.TryGetValue(oldKey, out var m) ? m : null;
+                    AddToLotTextureLru(oldKey, oldTex, oldMask);
+                }
+            }
+            TrimLotTextureLru(activeKept);
+        }
+        else
+        {
+            ClearLotTextureLru(activeKept);
+        }
+
         if (previousTextures.Count > 0)
         {
-            foreach (GPUTexture keep in resolved) previousTextures.Remove(keep);
-            foreach (GPUTexture keep in nextCachedTextures.Values) previousTextures.Remove(keep);
-            foreach (GPUTexture keep in _dynamicTextureCache.Values) previousTextures.Remove(keep);
+            foreach (GPUTexture keep in activeKept) previousTextures.Remove(keep);
+            foreach (var lruEntry in _lotTextureLru.Values) previousTextures.Remove(lruEntry.Texture);
             foreach (GPUTexture dead in previousTextures) Retire(dead);
         }
 

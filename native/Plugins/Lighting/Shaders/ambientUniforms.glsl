@@ -27,6 +27,11 @@ const vec3 LAMP_COLOR = vec3(1.0, 0.82, 0.58);
 const vec3 FIRE_COLOR = vec3(1.0, 0.34, 0.05);
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
+// The reduced-resolution grid follows the scroll, so a texel keeps covering the same scenery while the camera pans.
+vec2 termShift(float s) { return mod(floor(ambient.view.xy + 0.5), s); }
+
+vec2 termPixel(vec2 texel, float s) { return s * texel + termShift(s); }
+
 vec2 sceneOf(vec3 q) { return vec2(32.0 * (q.x - q.y), 16.0 * (q.x + q.y) - 40.0 * q.z) + ambient.frame.xy; }
 
 float hash12(vec2 q) {

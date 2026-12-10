@@ -9,6 +9,9 @@ public static partial class SimsVectorUiKit
     private static readonly ConcurrentDictionary<string, FittedPanel> FittedPanels = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<int, float[]> MasterRibbonSdfByScale = new();
 
+    private const float LivePanelOriginX = 220f - LivePanelShoulderWidth;
+    private const float LivePanelOriginY = 83f;
+
     public enum ModePatchKind
     {
         Live,
@@ -21,7 +24,7 @@ public static partial class SimsVectorUiKit
     public static VectorBannerRenderer.RasterImage RenderControlPanelModePatch(ModePatchKind kind, int scale = 8)
     {
         scale = Math.Clamp(scale, 1, 8);
-        string key = $"modepatch_v1:{kind}:{scale}";
+        string key = $"modepatch_v4:{kind}:{scale}";
         if (Cache.TryGetValue(key, out var cached))
             return cached;
 
@@ -112,6 +115,11 @@ public static partial class SimsVectorUiKit
                 float x = ox + (px + 0.5f) * inv;
                 float dCb = SdCradleAndBead(x, y);
                 float dRib = SampleRibbon(x, y);
+                if (x > 208f)
+                {
+                    float panelEdge = LivePanelOriginX + LivePanelShoulderEdge(y - LivePanelOriginY);
+                    dRib = MathF.Max(dRib, MathF.Min(x - panelEdge, MathF.Min(y - 152f, 179f - y)));
+                }
                 float dAll = MathF.Max(dCb, dRib);
                 float afg = Math.Clamp(0.5f + dAll * scale, 0f, 1f);
 
@@ -132,13 +140,10 @@ public static partial class SimsVectorUiKit
                 float cr = Math.Clamp(254f - MathF.Max(0f, 3.60311f * x - 0.00248f * y - 655.47535f), 100f, 254f);
                 float cg = Math.Clamp(254f - MathF.Max(0f, 2.81570f * x - 0.09701f * y - 493.59143f), 100f, 254f);
                 float cb = Math.Clamp(254f - MathF.Max(0f, 2.39775f * x - 0.11034f * y - 412.32616f), 100f, 254f);
-                if (x > 210.5f && dRib > -1f)
-                {
-                    float rightRim = SmoothStep(210.5f, 212.8f, x) * (1f - SmoothStep(0.6f, 2.0f, dRib));
-                    cr = Lerp(cr, 136f, rightRim);
-                    cg = Lerp(cg, 137f, rightRim);
-                    cb = Lerp(cb, 165f, rightRim);
-                }
+                float panelBlend = SmoothStep(201f, 212f, x);
+                cr = Lerp(cr, 126f, panelBlend);
+                cg = Lerp(cg, 126f, panelBlend);
+                cb = Lerp(cb, 166f, panelBlend);
 
                 float scaleRgb = afg / outA;
                 int dst = (rowOff + px) * 4;

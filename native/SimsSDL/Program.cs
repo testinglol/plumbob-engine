@@ -550,7 +550,7 @@ internal static unsafe partial class Program
 
                 AppLog.WriteShaderDirectorySummary(GPUContext.ResolvedShaderDirectory);
                 AppLog.SetStage("Creating SDL GPU device");
-                using var gpu = new GPUContext(options.GpuDriver);
+                using var gpu = new GPUContext(options.GpuDriver, dataRoot);
                 AppLog.Info(FormattableString.Invariant(
                     $"SDL GPU device initialized (driver: {gpu.DriverName}, shaderFormats: 0x{SDL_GetGPUShaderFormats(gpu.Device):X}, preferredMsaa: {gpu.PreferredSampleCount})"));
 
@@ -2034,7 +2034,7 @@ internal static unsafe partial class Program
                         }
 
                         framesInFlight.Add(fence);
-                        if (framesInFlight.Count > 2)
+                        if (framesInFlight.Count > (profiler.SyncGpu ? 0 : 2))
                         {
                             nint oldest = framesInFlight[0];
                             framesInFlight.RemoveAt(0);
@@ -2049,6 +2049,7 @@ internal static unsafe partial class Program
                             }
                         }
 
+                        live?.CapturePendingPictureInPicture();
                         if (photoTarget is not null)
                         {
                             live?.CapturePhoto(

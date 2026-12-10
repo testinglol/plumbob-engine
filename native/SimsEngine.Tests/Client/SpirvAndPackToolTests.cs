@@ -21,6 +21,7 @@ public sealed class SpirvAndPackToolTests
             ["avatarMask.frag.spv"] = (1, 1, 0, 0),
             ["censor.frag.spv"] = (1, 2, 0, 0),
             ["depthOnly.frag.spv"] = (1, 0, 0, 0),
+            ["floorDepth.frag.spv"] = (1, 1, 0, 0),
             ["fullscreen.vert.spv"] = (0, 0, 0, 0),
             ["ghost.frag.spv"] = (1, 1, 0, 0),
             ["groundDepth.vert.spv"] = (0, 0, 1, 1),
@@ -31,6 +32,8 @@ public sealed class SpirvAndPackToolTests
             ["spriteBatch.vert.spv"] = (0, 0, 1, 1),
             ["spriteDepth.frag.spv"] = (1, 2, 0, 0),
             ["surface.frag.spv"] = (1, 1, 0, 0),
+            ["surfaceInfoMesh.frag.spv"] = (1, 1, 0, 0),
+            ["surfaceInfoSprite.frag.spv"] = (1, 2, 0, 0),
             ["terrain.frag.spv"] = (1, 0, 0, 0),
             ["terrain.vert.spv"] = (0, 0, 1, 1),
         };

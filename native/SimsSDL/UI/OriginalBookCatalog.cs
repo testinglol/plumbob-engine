@@ -120,7 +120,8 @@ public sealed class OriginalBookCatalog
         IReadOnlyList<string> ingredientGUIDStrings = [];
 
         FARArchive? masterArchive = TryOpenArchive(masterArchivePath);
-        byte[]? masterData = masterArchive is not null ? TryReadArchiveEntry(masterArchive, "MagicMasterSpells.iff") : null;
+        byte[]? masterData = TryReadContent(content, "ExpansionPack7/MagicMasterSpells.iff", "MagicMasterSpells.iff")
+            ?? (masterArchive is not null ? TryReadArchiveEntry(masterArchive, "MagicMasterSpells.iff") : null);
         if (masterData is not null &&
             OriginalStringResource.TryParse(masterData, content.Language.Code, new HashSet<ushort>([2, 3, 4, 5, 7, 15, 16])) is { } masterStrings)
         {
@@ -217,7 +218,7 @@ public sealed class OriginalBookCatalog
                     title,
                     description,
                     ParseIngredients(adultRecipes, resourceID),
-                    resourceID < 12 ? 1 : 2));
+                    IsCharm(resourceID) ? 1 : 2));
             }
         }
         else
@@ -320,13 +321,15 @@ public sealed class OriginalBookCatalog
         return true;
     }
 
+    private static bool IsCharm(int resourceID) => resourceID < 12 || resourceID is >= 25 and <= 28;
+
     public string DetailTitle(Entry entry, int contextItemId)
     {
         if (IsMade(entry, contextItemId))
         {
             return entry.Title;
         }
-        return !IsAdultSpellbook || entry.ResourceID < 12 ? _unknownCharmTitle : _unknownSpellTitle;
+        return !IsAdultSpellbook || IsCharm(entry.ResourceID) ? _unknownCharmTitle : _unknownSpellTitle;
     }
 
     public string DetailDescription(Entry entry, int contextItemId)
@@ -335,7 +338,7 @@ public sealed class OriginalBookCatalog
         {
             return entry.Description;
         }
-        string unknown = !IsAdultSpellbook || entry.ResourceID < 12 ? _unknownCharmDescription : _unknownSpellDescription;
+        string unknown = !IsAdultSpellbook || IsCharm(entry.ResourceID) ? _unknownCharmDescription : _unknownSpellDescription;
         return unknown.Length == 0 ? entry.Description : unknown;
     }
 

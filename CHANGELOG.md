@@ -2,6 +2,89 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
+## [0.9.6] - 2026-12-10
+
+**Sul sul, builders!** This one is for everyone who spends more time in Build Mode than actually playing. You can now draw your own roofs, lift the whole house onto a foundation, and paint a wall without arguing with the brush first. Grab your simoleons. Let's build!
+
+### 🏠 Draw Your Own Roofs
+
+Maybe your house deserves better than one roof chosen for you. Open the Roof tool and drag:
+
+- **Gable, hip, and shed roofs.** Draw them where you want them, on any floor. A preview shows the roof before you pay for it.
+- **Dormers.** Click a sloped roof to raise one, then pick a window from the catalog for its front.
+- **Four pitches.** Flat, shallow, medium, or steep, and each piece can have its own.
+- **Roof trim.** Finish the edges in white, in a darker shade of the roof, or leave them thin like before.
+- **Changed your mind?** Click a roof to select it. Press `,` or `.` to turn it and `Delete` to remove it. Or hold `Ctrl` and drag to clear several, with the ones about to go shown in red.
+- **In a hurry?** Automatic Gable and Automatic Hip cover every room in one go. No Automatic Roof opens the house to the sky.
+
+### 🧱 Foundations
+
+Your Sims are moving up in the world. About knee high, to be exact.
+
+- **Raise House.** Click inside any room and the whole house lifts up, with steps outside each door.
+- **Draw your own.** Drag out a foundation for a porch or a new wing, even under rooms that are already built. Diagonal corners work too.
+- **Low, medium, or tall.** From one small step to a proper grand entrance.
+- **Foundation Steps.** Drag along the edge for a wider flight. Click the steps to turn them.
+- **Any stone or siding.** Pick a finish before you build, or repaint the sides later with the wallpaper tool.
+
+### 🎨 A Friendlier Build Mode
+
+- **The wallpaper brush knows where it's pointing.** It leans toward the wall it is about to paint and previews the pattern first. The wall you are aiming at also stays up in cutaway view.
+- **The wooden scaffolding is back.** Drag out a wall and you see the wooden frame, as in the original game.
+- **Build Mode tells you why.** When something won't fit, a message explains what is in the way.
+
+### 🧩 Fan Expansion Packs
+
+- **Drag, drop, play.** Drop a fan-made expansion pack onto the neighborhood screen to install it. Drop a newer release to update it.
+- **The Sims: Seasons by SimReMods is supported**, including its weather, rainwear, and careers. If our own **Seasons** pack is on too, the mod decides the season and weather, and ours does the drawing. Fan packs are not included, so get them from their creators.
+
+### ✨ Sharper Icons
+
+- Crisp new icons, drawn to match the originals, for Buy Mode categories, Sim interests, roof pitches, the camera, and the neighborhood and travel map filters.
+
+### 🔧 Fixes
+
+**Sims**
+
+- Women will no longer come back from the dresser wearing the men's swimsuit, or the men's body that came with it. Sims already stuck with it are fixed as well.
+- Skinny women made in Create a Family now have the right build in swimwear.
+
+**Building**
+
+- Floors no longer leak under walls into the next room, and the `Shift` preview now shows the tiles that will actually be filled.
+- Ground-floor walls no longer poke up through the carpet upstairs.
+- Wallpaper under the roof no longer has seams running through it.
+
+**Enhanced Graphics**
+
+- Sunlight no longer shines through solid walls that share a corner with a window.
+- Corners no longer flicker when you move the camera.
+- The bright line between two floors is gone.
+- Upstairs roof overhangs now cast their shadow from the right floor.
+- Enhanced Graphics runs faster, with exactly the same picture.
+
+**Classic lighting**
+
+- With Enhanced Graphics off, rooms get daylight through their windows again and change as the day goes on.
+
+**Seasons**
+
+- Snow now stays outside, where snow belongs.
+
+**Interface**
+
+- The gap in the corner of the control panel is closed.
+- Buttons hidden behind the travel map no longer show tooltips or react to the mouse.
+- With no packs turned on, the pop-up camera for the carpool and school bus runs more smoothly.
+
+### 📝 Known Issues
+
+- With Enhanced Graphics off, some rooms still look darker in the daytime than they should.
+- Enhanced Graphics can still stutter while the pop-up camera is open.
+- On some raised houses, the outlines that mark where you can build upstairs may sit too low.
+
+Dag dag, and happy building!
+
 ## [0.9.5] - 2026-12-06
 
 - Added **Smooth Edges** and **FSR Upscaling** to **Options → Graphics**. When you zoom in, objects, walls, and floors get clean, smooth outlines instead of stair-stepped pixels. Both need Anti-alias turned on.

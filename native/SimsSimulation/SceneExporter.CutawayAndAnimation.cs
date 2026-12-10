@@ -135,7 +135,7 @@ internal static partial class SceneExporter
     public static int Stories(IffFile lot, SimulationWorld? world = null) =>
         LotTiles.BuiltStories(lot, world?.WalkOrder);
 
-    private static int TerrainType(short house) => house switch
+    internal static int TerrainType(short house) => house switch
     {
         28 or 29 or 46 or 47 or 48 => 1,
         40 or 41 or 42 => 3,
@@ -222,6 +222,10 @@ internal static partial class SceneExporter
         public HashSet<string> Written = new(StringComparer.Ordinal);
         public float[] Heights = [];
         public float BaseHeight;
+        public LotFoundation? Foundation;
+        public LotFoundation? UpperFoundation;
+
+        public LotFoundation? StoryFoundation(int level) => level >= 2 ? UpperFoundation : Foundation;
         public bool[]? CutawayMask;
         public bool[]? WallAdjacentTiles;
         public int ViewLevel;
@@ -270,6 +274,7 @@ internal static partial class SceneExporter
         public IffFile? Lot;
         public bool RoofsVisible;
         public int? StoriesOverride;
+        public string? FanGroundKey;
         public Dictionary<(ushort Pattern, IffFile? File, ushort SpriteBase, ushort BaseStyle, int Frame, bool Down, int Zoom, bool SealTop), int> WallTextures = [];
         public Dictionary<(int Zoom, int Frame, bool LoweredSheet), int> WallJunctionTextures = [];
         public Dictionary<(int Zoom, int Frame, bool LoweredSheet), int> WallJunctionDepthTextures = [];
@@ -376,7 +381,8 @@ internal static partial class SceneExporter
         float[] heights,
         float baseHeight,
         bool raiseHoveredWalls = false,
-        LotArray? viewLevelWalls = null)
+        LotArray? viewLevelWalls = null,
+        LotFoundation? foundation = null)
     {
         if (wallMode != "cutaway" || rooms is null) return null;
         var selectedCutawayRooms = new HashSet<ushort>();
@@ -402,13 +408,13 @@ internal static partial class SceneExporter
             if (rooms.IsOutside(room)) anyOutside = true;
             else selectedCutawayRooms.Add(room);
         }
-        if (anyOutside && cutawayTile is { } cursor &&
+        if (anyOutside && !raiseHoveredWalls && cutawayTile is { } cursor &&
             cursor.X >= 0 && cursor.Y >= 0 && cursor.X < lotSize && cursor.Y < lotSize)
         {
             foreach (var tile in CutawayRectangle(camera, cursor.X, cursor.Y, lotSize)) cutawayRectangleTiles.Add(tile);
         }
         var mask = CutawayMatrix(rooms, camera, lotSize, selectedCutawayRooms, cutawayRectangleTiles, cutawayZoom,
-            (x, y) => ElevationAt(heights, baseHeight, x + 0.5f, y + 0.5f));
+            (x, y) => ElevationAt(heights, baseHeight, x + 0.5f, y + 0.5f) + (foundation?.TileTopLift(x, y) ?? 0f));
         if (raiseHoveredWalls && cutawayTile is { } wt && viewLevelWalls is not null)
         {
             ApplyWallpaperCutawayRaise(mask, viewLevelWalls, rooms, camera, lotSize, wt.X, wt.Y);
@@ -532,7 +538,7 @@ internal static partial class SceneExporter
         var lotSize = world.Globals.Length > 23 && world.Globals[23] is > 0 and <= Size ? world.Globals[23] : Size;
         var rooms = world.LotRoomMaps.TryGetValue(viewLevel, out var roomMap) ? roomMap : null;
         var camera = new LotCamera(cameraOrientation, lotSize, lotSize);
-        var nextMask = ComputeCutawayMask(rooms, camera, lotSize, wallMode, cutawayTile, cutawayRooms, cutawaySim, cutawayZoom, kept.Heights, kept.BaseHeight, raiseHoveredWalls, kept.ViewLevelWalls);
+        var nextMask = ComputeCutawayMask(rooms, camera, lotSize, wallMode, cutawayTile, cutawayRooms, cutawaySim, cutawayZoom, kept.Heights, kept.BaseHeight, raiseHoveredWalls, kept.ViewLevelWalls, kept.Foundation);
         var matches = ReferenceEquals(nextMask, kept.CutawayMask) ||
                       (nextMask is not null && kept.CutawayMask is not null &&
                        (nextMask.AsSpan().SequenceEqual(kept.CutawayMask) ||
@@ -662,17 +668,17 @@ internal static partial class SceneExporter
         return true;
     }
 
-    public static string Export(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, int viewLevel = 1, string wallMode = "down", int cameraOrientation = 0, (int X, int Y)? cutawayTile = null, bool roofsVisible = false, AnimationState? state = null, IReadOnlyList<ushort>? cutawayRooms = null, (int X, int Y)? cutawaySim = null, int cutawayZoom = 2, bool showLoweredPortals = false, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false, long updates = 0, SimsNative.Plugins.IPluginObjectSpriteModifier? spriteModifier = null, int? storiesOverride = null, bool lotThumbnail = false) =>
-        (string)Build(lot, world, registry, gameRoot, directory, house, revision, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, state, false, 0, updates, cutawayRooms, cutawaySim, cutawayZoom, showLoweredPortals, 0f, hideInteriorPeople: hideInteriorPeople, allowPlumbbob: allowPlumbbob, authoritativeSelectedPersonId: authoritativeSelectedPersonId, raiseHoveredWalls: raiseHoveredWalls, spriteModifier: spriteModifier, storiesOverride: storiesOverride, lotThumbnail: lotThumbnail);
+    public static string Export(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, int viewLevel = 1, string wallMode = "down", int cameraOrientation = 0, (int X, int Y)? cutawayTile = null, bool roofsVisible = false, AnimationState? state = null, IReadOnlyList<ushort>? cutawayRooms = null, (int X, int Y)? cutawaySim = null, int cutawayZoom = 2, bool showLoweredPortals = false, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false, long updates = 0, SimsNative.Plugins.IPluginObjectSpriteModifier? spriteModifier = null, int? storiesOverride = null, bool lotThumbnail = false, bool externalSeasonsPresented = false, bool includeVoxelMap = true) =>
+        (string)Build(lot, world, registry, gameRoot, directory, house, revision, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, state, false, 0, updates, cutawayRooms, cutawaySim, cutawayZoom, showLoweredPortals, 0f, hideInteriorPeople: hideInteriorPeople, allowPlumbbob: allowPlumbbob, authoritativeSelectedPersonId: authoritativeSelectedPersonId, raiseHoveredWalls: raiseHoveredWalls, spriteModifier: spriteModifier, storiesOverride: storiesOverride, lotThumbnail: lotThumbnail, externalSeasonsPresented: externalSeasonsPresented, includeVoxelMap: includeVoxelMap);
 
-    public static object? Animation(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, AnimationState state, long sequence, long updates, int viewLevel = 1, string wallMode = "down", int cameraOrientation = 0, (int X, int Y)? cutawayTile = null, bool roofsVisible = false, IReadOnlyList<ushort>? cutawayRooms = null, (int X, int Y)? cutawaySim = null, int cutawayZoom = 2, bool showLoweredPortals = false, float subTickAlpha = 0f, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false) =>
+    public static object? Animation(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, AnimationState state, long sequence, long updates, int viewLevel = 1, string wallMode = "down", int cameraOrientation = 0, (int X, int Y)? cutawayTile = null, bool roofsVisible = false, IReadOnlyList<ushort>? cutawayRooms = null, (int X, int Y)? cutawaySim = null, int cutawayZoom = 2, bool showLoweredPortals = false, float subTickAlpha = 0f, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false, bool includeVoxelMap = true) =>
         state.Kept is Kept keptState && state.Revision == revision
-            ? Build(lot, world, registry, gameRoot, directory, house, revision, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, state, true, sequence, updates, cutawayRooms, cutawaySim, cutawayZoom, showLoweredPortals, subTickAlpha, directAnimation: false, hideInteriorPeople: hideInteriorPeople, allowPlumbbob: allowPlumbbob, authoritativeSelectedPersonId: authoritativeSelectedPersonId, raiseHoveredWalls: raiseHoveredWalls, spriteModifier: keptState.SpriteModifier, cachedSpriteVariant: keptState.SpriteVariant)
+            ? Build(lot, world, registry, gameRoot, directory, house, revision, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, state, true, sequence, updates, cutawayRooms, cutawaySim, cutawayZoom, showLoweredPortals, subTickAlpha, directAnimation: false, hideInteriorPeople: hideInteriorPeople, allowPlumbbob: allowPlumbbob, authoritativeSelectedPersonId: authoritativeSelectedPersonId, raiseHoveredWalls: raiseHoveredWalls, spriteModifier: keptState.SpriteModifier, cachedSpriteVariant: keptState.SpriteVariant, includeVoxelMap: includeVoxelMap)
             : null;
 
-    internal static DirectAnimationFrame? AnimationDirect(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, AnimationState state, long sequence, long updates, int viewLevel = 1, string wallMode = "down", int cameraOrientation = 0, (int X, int Y)? cutawayTile = null, bool roofsVisible = false, IReadOnlyList<ushort>? cutawayRooms = null, (int X, int Y)? cutawaySim = null, int cutawayZoom = 2, bool showLoweredPortals = false, float subTickAlpha = 0f, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false) =>
+    internal static DirectAnimationFrame? AnimationDirect(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, AnimationState state, long sequence, long updates, int viewLevel = 1, string wallMode = "down", int cameraOrientation = 0, (int X, int Y)? cutawayTile = null, bool roofsVisible = false, IReadOnlyList<ushort>? cutawayRooms = null, (int X, int Y)? cutawaySim = null, int cutawayZoom = 2, bool showLoweredPortals = false, float subTickAlpha = 0f, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false, bool includeVoxelMap = true) =>
         state.Kept is Kept keptState && state.Revision == revision
-            ? (DirectAnimationFrame)Build(lot, world, registry, gameRoot, directory, house, revision, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, state, true, sequence, updates, cutawayRooms, cutawaySim, cutawayZoom, showLoweredPortals, subTickAlpha, directAnimation: true, hideInteriorPeople: hideInteriorPeople, allowPlumbbob: allowPlumbbob, authoritativeSelectedPersonId: authoritativeSelectedPersonId, raiseHoveredWalls: raiseHoveredWalls, spriteModifier: keptState.SpriteModifier, cachedSpriteVariant: keptState.SpriteVariant)
+            ? (DirectAnimationFrame)Build(lot, world, registry, gameRoot, directory, house, revision, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, state, true, sequence, updates, cutawayRooms, cutawaySim, cutawayZoom, showLoweredPortals, subTickAlpha, directAnimation: true, hideInteriorPeople: hideInteriorPeople, allowPlumbbob: allowPlumbbob, authoritativeSelectedPersonId: authoritativeSelectedPersonId, raiseHoveredWalls: raiseHoveredWalls, spriteModifier: keptState.SpriteModifier, cachedSpriteVariant: keptState.SpriteVariant, includeVoxelMap: includeVoxelMap)
             : null;
 
     private static ulong MixLightingTerm(ulong value)

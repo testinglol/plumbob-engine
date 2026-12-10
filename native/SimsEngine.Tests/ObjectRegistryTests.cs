@@ -57,11 +57,11 @@ public sealed class ObjectRegistryTests
     }
 
     [Fact]
-    public void ObjectEntryLoadsEnabledObjfActionFunctionsByObjdChunkId()
+    public void ObjectEntryLoadsObjfActionFunctionsByObjdChunkIdWhateverTheObjdFlag()
     {
         var fields = Enumerable.Range(0, 81).Select(_ => (ushort)0).ToArray();
         fields[(int)ObjdField.Guid1] = 0x1234;
-        fields[(int)ObjdField.UsesFnTable] = 1;
+        fields[5] = 99;
         var definition = new ChunkBuilder();
         foreach (var field in fields) definition.U16(field);
         var objf = new ChunkBuilder().U32(0).U32(1).Tag("fJBO").U32(3)

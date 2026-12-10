@@ -49,15 +49,6 @@ public static class LotCameraExtensions
 
     public static (int X, int Y) SourceTile(this LotCamera camera, int x, int y, int lotWidth, int lotHeight) =>
         camera.SourceTile((x, y), (lotWidth, lotHeight));
-
-    public static int WallpaperCursorDirection(int wallDirection) =>
-        (((wallDirection % 4) + 4) % 4) switch
-        {
-            1 => 1,
-            2 => 4,
-            3 => 16,
-            _ => 64,
-        };
 }
 
 public sealed record SceneLighting
@@ -173,11 +164,12 @@ public sealed record SceneLighting
         public Window() { }
 
         [SetsRequiredMembers]
-        public Window(int x, int y, int level)
+        public Window(int x, int y, int level, int side = -1)
         {
             X = x;
             Y = y;
             Level = level;
+            Side = side;
         }
 
         [JsonPropertyName("x")]
@@ -188,6 +180,9 @@ public sealed record SceneLighting
 
         [JsonPropertyName("level")]
         public required int Level { get; init; }
+
+        [JsonPropertyName("side")]
+        public int Side { get; init; } = -1;
     }
 
     [JsonConstructor]

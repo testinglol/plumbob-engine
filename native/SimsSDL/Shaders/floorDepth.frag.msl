@@ -1,0 +1,17 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct main0_in
+{
+    float4 inTint [[user(locn1), flat]];
+};
+
+fragment void main0(main0_in in [[stage_in]], texture2d<float> drawnDepth [[texture(0)]], sampler drawnDepthSmplr [[sampler(0)]], float4 gl_FragCoord [[position]])
+{
+    if (abs((drawnDepth.read(uint2(int2(gl_FragCoord.xy)), 0).x - gl_FragCoord.z) - in.inTint.x) > 9.9999997473787516355514526367188e-06)
+    {
+        discard_fragment();
+    }
+}

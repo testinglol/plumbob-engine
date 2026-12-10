@@ -14,6 +14,17 @@ vec4 positionAt(vec2 pixel) {
     return vec4(scene, -1.0e5, 1.0);
 }
 
+vec3 builtWallPoint(vec2 sceneXY, float key, vec2 n) {
+    vec3 shifted = lotPoint(sceneXY, key + 0.14, false, ambient.frame.xy);
+    vec2 at = shifted.xy + ambient.frame.w;
+    vec2 snapped = at;
+    if (abs(n.x) > 0.9) snapped.x = floor(at.x + 0.5);
+    else if (abs(n.y) > 0.9) snapped.y = floor(at.y + 0.5);
+    else snapped += 0.5 * (floor(at.x + at.y + 0.5) - (at.x + at.y));
+    if (length(snapped - at) > 0.25) snapped = at;
+    return vec3(snapped + n * 0.035 - ambient.frame.w, shifted.z);
+}
+
 float groundAt(vec2 pixel) {
     ivec2 ip = clamp(ivec2(floor(pixel)), ivec2(0), max(ivec2(ambient.extent.xy) - 1, ivec2(0)));
     float ground = texelFetch(groundMap, ip, 0).r;
@@ -48,6 +59,23 @@ int maskCatFast(ivec2 at, int cat, int row, ivec2 size, int bandH, int stories) 
     return int(texelFetch(indoorMap, ivec2(at.x, at.y + band * bandH), 0).r * 255.0 + 0.5);
 }
 
+// Category 4 marks windows on a cell's low-x (0x40) and low-y (0x80) edges; category 0 bit 0 is a window in a diagonal wall.
+bool windowEdge(ivec2 from, ivec2 to, int row, ivec2 size, int bandH, int stories) {
+    int bit = from.x != to.x ? 0x40 : 0x80;
+    return (maskCatFast(max(from, to), 4, row, size, bandH, stories) & bit) != 0;
+}
+
+bool nearWindow(ivec2 at, vec2 u, int row, ivec2 size, int bandH, int stories) {
+    const float REACH = 0.22;
+    int here = maskCatFast(at, 4, row, size, bandH, stories);
+    if (u.x < REACH && (here & 0x40) != 0) return true;
+    if (u.y < REACH && (here & 0x80) != 0) return true;
+    if (u.x > 1.0 - REACH && (maskCatFast(at + ivec2(1, 0), 4, row, size, bandH, stories) & 0x40) != 0) return true;
+    if (u.y > 1.0 - REACH && (maskCatFast(at + ivec2(0, 1), 4, row, size, bandH, stories) & 0x80) != 0) return true;
+    if (abs(u.x - u.y) >= REACH && abs(u.x + u.y - 1.0) >= REACH) return false;
+    return (maskCatFast(at, 0, row, size, bandH, stories) & 1) != 0;
+}
+
 int maskCatAt(ivec2 at, int cat, int row) {
     ivec2 size = textureSize(indoorMap, 0);
     int bandH = indoorBandH(size);
@@ -75,6 +103,7 @@ float indoors(vec3 lot) {
         if (baseCode == 0) continue;
         float ground = ambient.contact.w + float(baseCode - 1) / 8.0;
         if (lot.z > ground + float(stories) * STORY_HEIGHT - 0.1) continue;
+        if (lot.z < ground - 0.12) continue;
         int row = clamp(int(floor((lot.z - ground + 0.0999) / STORY_HEIGHT)), 0, stories - 1);
         if (maskCatFast(at, 0, row, mSize, bandH, stories) < 2) continue;
         int part = maskCatFast(at, 2, row, mSize, bandH, stories) & 7;

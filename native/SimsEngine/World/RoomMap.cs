@@ -276,7 +276,7 @@ public readonly record struct RoomScoreInput(
 
 public static class RoomRuntimeScalarDefaults
 {
-    public const float SimsExecutableInitialDaylightScalar = 0f;
+    public const float SimsExecutableInitialDaylightScalar = 1f;
     public static float DaylightForTimePhase(int phase, float daylightScalar) =>
         daylightScalar * (phase switch { 1 or 3 => 0.5f, 2 => 0f, _ => 1f });
 }

@@ -14,6 +14,14 @@ public sealed class WallTool(SimulationWorld world, LotWalls walls, LotTerrain t
     private static readonly (uint Local, ushort Flag)[] ClearFlags = [(1, 0x800), (8, 0x400), (2, 0x100), (4, 0x200)];
     private static readonly (uint Local, ushort Flag)[] OpeningFlags = [(1, 8), (8, 4), (2, 1), (4, 2)];
 
+    public const int ScaffoldStyle = 0xff;
+
+    public const int CrossesFoundationEdge = 0x40;
+
+    public bool Scaffold { get; init; }
+
+    public LotFoundation? Foundation { get; init; }
+
     public int Pending { get; private set; }
 
     public bool InsufficientFunds { get; private set; }
@@ -33,22 +41,17 @@ public sealed class WallTool(SimulationWorld world, LotWalls walls, LotTerrain t
         if (!erase && !catalog.Contains(style)) throw new ArgumentException($"Wall style {style} is not in the build catalog");
         if (pattern is < 0 or > 255) throw new ArgumentException("Wall pattern must fit a byte");
 
-        var edges = new List<(int X, int Y, int Bit)>();
-        if (dy == 0)
-            for (var x = Math.Min(fromX, toX); x < Math.Max(fromX, toX); x++) edges.Add((x, fromY, 2));
-        else if (dx == 0)
-            for (var y = Math.Min(fromY, toY); y < Math.Max(fromY, toY); y++) edges.Add((fromX, y, 1));
-        else
+        var edges = Edges(fromX, fromY, toX, toY);
+
+        InsufficientFunds = false;
+        if (!erase && CrossesFoundation(edges))
         {
-            var left = fromX < toX ? (X: fromX, Y: fromY) : (X: toX, Y: toY);
-            var rising = (dx > 0) == (dy > 0);
-            for (var i = 0; i < Math.Abs(dx); i++)
-                edges.Add(rising ? (left.X + i, left.Y + i, 0x20) : (left.X + i, left.Y - i - 1, 0x10));
+            Fail(CrossesFoundationEdge);
+            return 0;
         }
 
         var reference = terrain.ReferenceHeight(fromX, fromY);
         var applied = 0;
-        InsufficientFunds = false;
         foreach (var (x, y, bit) in edges)
         {
             if (erase ? Erase(x, y, bit) : Add(x, y, bit, style, pattern, reference)) applied++;
@@ -67,6 +70,12 @@ public sealed class WallTool(SimulationWorld world, LotWalls walls, LotTerrain t
             (x, y + height, x + width, y + height),
             (x + width, y, x + width, y + height),
         };
+        if (corners.Any(side => CrossesFoundation(Edges(side.Item1, side.Item2, side.Item3, side.Item4))))
+        {
+            InsufficientFunds = false;
+            Fail(CrossesFoundationEdge);
+            return 0;
+        }
         var changed = 0;
         var insufficientFunds = false;
         foreach (var (fromX, fromY, toX, toY) in corners)
@@ -84,7 +93,7 @@ public sealed class WallTool(SimulationWorld world, LotWalls walls, LotTerrain t
         var diagonal = bit is 0x10 or 0x20;
         if ((record[0] & bit) != 0)
         {
-            if (diagonal || !OpeningStyles.Contains(record[bit == 1 ? 2 : 3])) return false;
+            if (Scaffold || diagonal || !OpeningStyles.Contains(record[bit == 1 ? 2 : 3])) return false;
             if (!TrySellOpening(x, y, bit, out var sold)) return false;
             record[bit == 1 ? 2 : 3] = 1;
             Pending -= sold;
@@ -121,18 +130,27 @@ public sealed class WallTool(SimulationWorld world, LotWalls walls, LotTerrain t
             return Fail(0);
         }
         record[0] |= (byte)bit;
+        var scaffold = Scaffold && !FenceStyles.Contains(style);
+        if (scaffold)
+        {
+            style = ScaffoldStyle;
+            pattern = ScaffoldStyle;
+        }
         if (diagonal)
         {
             walls.SetStyle(x, y, 0, 0);
             walls.SetPattern(x, y, 4, 0);
             walls.SetStyle(x, y, 1, (ushort)style);
             walls.SetPattern(x, y, bit == 0x10 ? 7 : 6, (ushort)pattern);
+            if (scaffold) walls.SetPattern(x, y, bit == 0x10 ? 6 : 7, ScaffoldStyle);
         }
         else
         {
+            var (nx, ny) = bit == 1 ? (x - 1, y) : (x, y - 1);
             walls.SetStyle(x, y, bit == 1 ? 0 : 1, (ushort)style);
             walls.SetPattern(x, y, bit == 1 ? 4 : 5, (ushort)pattern);
-            walls[bit == 1 ? x - 1 : x, bit == 1 ? y : y - 1][0] |= (byte)(bit == 1 ? 4 : 8);
+            walls[nx, ny][0] |= (byte)(bit == 1 ? 4 : 8);
+            if (scaffold) walls.SetPattern(nx, ny, bit == 1 ? 7 : 6, ScaffoldStyle);
         }
         Pending += cost;
         return true;
@@ -280,6 +298,39 @@ public sealed class WallTool(SimulationWorld world, LotWalls walls, LotTerrain t
         foreach (var (local, flag) in OpeningFlags)
             if ((flags & flag) != 0 && SimulationWorld.RotatePlacementWallBit(local, turns) == (uint)bit) return true;
         return false;
+    }
+
+    private static List<(int X, int Y, int Bit)> Edges(int fromX, int fromY, int toX, int toY)
+    {
+        var dx = toX - fromX;
+        var dy = toY - fromY;
+        var edges = new List<(int X, int Y, int Bit)>();
+        if (dy == 0)
+            for (var x = Math.Min(fromX, toX); x < Math.Max(fromX, toX); x++) edges.Add((x, fromY, 2));
+        else if (dx == 0)
+            for (var y = Math.Min(fromY, toY); y < Math.Max(fromY, toY); y++) edges.Add((fromX, y, 1));
+        else
+        {
+            var left = fromX < toX ? (X: fromX, Y: fromY) : (X: toX, Y: toY);
+            var rising = (dx > 0) == (dy > 0);
+            for (var i = 0; i < Math.Abs(dx); i++)
+                edges.Add(rising ? (left.X + i, left.Y + i, 0x20) : (left.X + i, left.Y - i - 1, 0x10));
+        }
+        return edges;
+    }
+
+    private bool CrossesFoundation(List<(int X, int Y, int Bit)> edges)
+    {
+        if (Foundation is not { } foundation || walls.Level != 1 || edges.Count < 2) return false;
+        var first = Lift(edges[0]);
+        return edges.Any(edge => Lift(edge) != first);
+
+        float Lift((int X, int Y, int Bit) edge) => edge.Bit switch
+        {
+            1 => foundation.EdgeLift(edge.X, edge.Y, edge.X - 1, edge.Y),
+            2 => foundation.EdgeLift(edge.X, edge.Y, edge.X, edge.Y - 1),
+            _ => foundation.TileTopLift(edge.X, edge.Y),
+        };
     }
 
     public int Commit()

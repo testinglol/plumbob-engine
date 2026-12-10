@@ -214,12 +214,24 @@ public sealed partial class SimulationWorld
             requested.Height - itemOffset.Height);
         var lead = item.MultiTileMasterId == 0 ? item : ObjectById(item.MultiTileMasterId) ?? item;
         var visited = new HashSet<short>();
+        bool? raised = null;
+        var straddlesWall = (unchecked((ushort)lead[ObjectData.FlagField2]) & 0x8000) != 0 && lead.Definition[(int)ObjdField.WallStyle] != 0;
         for (var member = lead; member is not null && visited.Add(member.Id);
              member = member.MultiTileNextId == 0 ? null : ObjectById(member.MultiTileNextId))
         {
             var offset = MultiTileOffset(member);
             var memberTarget = new ObjectPosition(rootTarget.X + offset.X, rootTarget.Y + offset.Y,
                 rootTarget.Height + offset.Height);
+            if (memberTarget.Height == 1 && LotFoundation is { Any: true } foundation)
+            {
+                var memberRaised = foundation.IsFoundation(memberTarget.X >> 4, memberTarget.Y >> 4);
+                if (!straddlesWall && raised is { } expected && expected != memberRaised)
+                {
+                    LastPlacementFailureCode = 0x1d;
+                    return false;
+                }
+                raised = memberRaised;
+            }
             if (!PassesCommonPlacementChecks(member, memberTarget, hasRelativeObject, checkStack, relativeObjectClockManagerIndex) ||
                 !PassesUpperFloorPlacementCheck(member, memberTarget)) return false;
         }
@@ -502,6 +514,13 @@ public sealed partial class SimulationWorld
         if (!hasRelativeObject && item.Definition[(int)ObjdField.Type] != XPerson.PersonType &&
             (at.Height == 1 || (placementFlags & 0x1000) == 0) &&
             !PassesWallPlacementCheck(item, tileX, tileY, at.Height)) return false;
+
+        if (at.Height == 1 && item.Definition[(int)ObjdField.Type] != XPerson.PersonType &&
+            LotFoundation?.IsSteps(tileX, tileY) == true)
+        {
+            LastPlacementFailureCode = 0x1d;
+            return false;
+        }
 
         // Level 1 pool tiles are identified by an Arry 9 grid value below 0x10.
         if (at.Height == 1 && LotRoomMaps.TryGetValue(1, out var roomMap))
@@ -816,6 +835,17 @@ public sealed partial class SimulationWorld
                         bounds.MinY - bounds.MaxX, bounds.MaxY - bounds.MinX),
                 };
                 if (crosses) return true;
+            }
+        }
+        if (level == 1 && LotFoundation is { Any: true } foundation)
+        {
+            for (var tileY = Math.Max(0, bounds.MinY >> 4); tileY <= (bounds.MaxY - 1) >> 4; tileY++)
+            for (var tileX = Math.Max(0, bounds.MinX >> 4); tileX <= (bounds.MaxX - 1) >> 4; tileX++)
+            {
+                if (foundation.EdgeBlocked(tileX - 1, tileY, tileX, tileY) && StrictlyBetween(tileX * 16, bounds.MinX, bounds.MaxX))
+                    return true;
+                if (foundation.EdgeBlocked(tileX, tileY - 1, tileX, tileY) && StrictlyBetween(tileY * 16, bounds.MinY, bounds.MaxY))
+                    return true;
             }
         }
         return false;

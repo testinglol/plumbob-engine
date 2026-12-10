@@ -1436,17 +1436,12 @@ internal sealed partial class LiveController
 
     public void FileDropped(string path)
     {
-        if (Ui.ModsOverlay is not null)
-        {
-            Ui.ModsOverlay.HandleDroppedFile(path);
-            PlayUISound("ui_click");
+        if (Ui.ModsOverlay is null && Ui.Neighborhood is not null && Ui.FamilyPicker is null && Ui.SavesOverlay is null && Ui.Credits is null)
+            OpenModsOverlay();
+        if (Ui.ModsOverlay is null)
             return;
-        }
-
-        if (Ui.ModsOverlay is not null)
-        {
-            return;
-        }
+        Ui.ModsOverlay.HandleDroppedFile(path);
+        PlayUISound("ui_click");
     }
 
     private void OpenSavesOverlay()

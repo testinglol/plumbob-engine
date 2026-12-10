@@ -20,6 +20,9 @@ public sealed class DxilShaderLinkageTests
         (GPUContext.Program.Avatar, "avatar.vert", "avatar.frag"),
         (GPUContext.Program.Surface, "avatar.vert", "surface.frag"),
         (GPUContext.Program.AvatarMask, "avatar.vert", "avatarMask.frag"),
+        (GPUContext.Program.SurfaceInfoSprite, "sprite.vert", "surfaceInfoSprite.frag"),
+        (GPUContext.Program.SurfaceInfoMesh, "avatar.vert", "surfaceInfoMesh.frag"),
+        (GPUContext.Program.FloorDepth, "avatar.vert", "floorDepth.frag"),
     ];
 
     private readonly record struct DxilSigElement(

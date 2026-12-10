@@ -716,6 +716,16 @@ internal sealed partial class SimulationServer
         hours = world?.Clock.Hour ?? 0,
         minutes = world?.Clock.Minute ?? 0,
         seconds = world?.Clock.Second ?? 0,
+        fanSeasons = world is { FanSeasons: { } fanSeasons } seasonsWorld && fanSeasons.State(seasonsWorld) is var fanState
+            ? new
+            {
+                season = (int)fanState.Season,
+                weather = (int)fanState.Weather,
+                intensity = fanState.Intensity,
+                follows = fanState.FollowsSeasons,
+                presented = plugins?.PresentsExternalSeasons ?? false,
+            }
+            : null,
         wallsUp = wallMode == "up",
         wallMode,
         editingView,
@@ -724,6 +734,10 @@ internal sealed partial class SimulationServer
         roofStyle = roof?.Style,
         roofStyleIndex = roof?.StyleIndex,
         roofPitch = roof?.Pitch,
+        roofAuto = lot is null ? null : (int?)LotRoofPlan.Read(lot).Shown,
+        roofTrim = lot is null ? null : (int?)LotRoofPlan.Read(lot).Trim,
+        roofTrimColor = lot is null ? null : (int?)LotRoofPlan.Read(lot).TrimColor,
+        roofSelected = SelectedRoofState(),
         simlessBuildMode = world is not null && world[SimulationGlobal.SimlessBuildMode] != 0,
         canUndo = undoStack.Count > 0,
         canRedo = redoStack.Count > 0,
@@ -1405,9 +1419,12 @@ internal sealed partial class SimulationServer
         exportedCutawaySimKey = CutawaySimKey();
         var spriteModifier = plugins?.ActiveSpriteModifier;
         exportedSpriteVariant = spriteModifier?.SpriteVariant ?? 0;
+        var externalSeasonsPresented = plugins?.PresentsExternalSeasons ?? false;
+        exportedFanGroundKey = FanSeasonsGround.KeyFor(world, house, externalSeasonsPresented);
         var sceneDirectory = SceneDirectory;
-        var scenePath = world is not null && lot is not null && registry is not null
-            ? SceneExporter.Export(lot, world, registry, game, sceneDirectory, house, revision, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, animationState, cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom, showLoweredPortals: doorWindowBuildToolActive, raiseHoveredWalls: wallpaperBuildToolActive, updates: updates, spriteModifier: spriteModifier, storiesOverride: Stories)
+        var exportLot = ExportedLot;
+        var scenePath = world is not null && exportLot is not null && registry is not null
+            ? SceneExporter.Export(exportLot, world, registry, game, sceneDirectory, house, revision, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible, animationState, cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom, showLoweredPortals: doorWindowBuildToolActive, raiseHoveredWalls: wallpaperBuildToolActive, updates: updates, spriteModifier: spriteModifier, storiesOverride: Stories, externalSeasonsPresented: externalSeasonsPresented, includeVoxelMap: voxelMapEnabled)
             : PlaceholderScene();
         if (includeState)
             Write(new { type = "frame", revision, scene = scenePath, state = State() });
@@ -1430,13 +1447,13 @@ internal sealed partial class SimulationServer
                 if (SceneExporter.AnimationDirect(lot, world, registry, game, SceneDirectory, house, revision, animationState,
                         ++animationSequence, updates, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible,
                         cutawayRooms: cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom,
-                        showLoweredPortals: doorWindowBuildToolActive, subTickAlpha: refreshAlpha, raiseHoveredWalls: wallpaperBuildToolActive) is { } directFrame)
+                        showLoweredPortals: doorWindowBuildToolActive, subTickAlpha: refreshAlpha, raiseHoveredWalls: wallpaperBuildToolActive, includeVoxelMap: voxelMapEnabled) is { } directFrame)
                     directSink(directFrame);
             }
             else if (SceneExporter.Animation(lot, world, registry, game, SceneDirectory, house, revision, animationState,
                     ++animationSequence, updates, viewLevel, wallMode, cameraOrientation, cutawayTile, roofsVisible,
                     cutawayRooms: cutawayRooms, cutawaySim: CutawaySimTile(), cutawayZoom: cutawayZoom,
-                    showLoweredPortals: doorWindowBuildToolActive, subTickAlpha: refreshAlpha, raiseHoveredWalls: wallpaperBuildToolActive) is { } frame)
+                    showLoweredPortals: doorWindowBuildToolActive, subTickAlpha: refreshAlpha, raiseHoveredWalls: wallpaperBuildToolActive, includeVoxelMap: voxelMapEnabled) is { } frame)
             {
                 Write(new { type = "animation", frame });
             }

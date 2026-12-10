@@ -160,6 +160,8 @@ public sealed class OriginalCameraOverlay
                     return SimsVectorUiKit.ToOverlayImage(SimsVectorUiKit.RenderCameraModeButtonStrip(w1x, h1x, scale: 4));
                 if (string.Equals(name, "CamViewAlbum", StringComparison.OrdinalIgnoreCase))
                     return SimsVectorUiKit.ToOverlayImage(SimsVectorUiKit.RenderCameraViewAlbumStrip(w1x, h1x, scale: 4));
+                if (SimsVectorUiKit.TryRenderCameraOptionStrip(name, w1x, h1x, scale: 4) is { } option)
+                    return SimsVectorUiKit.ToOverlayImage(option);
             }
             return OriginalGameplayOverlay.CreateImage(device, bitmap.Width, bitmap.Height, bitmap.Rgba, magenta: true);
         }

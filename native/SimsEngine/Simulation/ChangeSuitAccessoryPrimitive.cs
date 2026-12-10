@@ -56,6 +56,7 @@ public static class ChangeSuitAccessoryPrimitive
     {
         var person = Person(context);
         if ((flags & 1) != 0) return PrimitiveResult.True;
+        var tryOn = person[PersonData.CostumeTrunkOffsetHouseParty];
         if (index < 8)
         {
             person[PersonData.CostumeTrunkOffsetHouseParty] = 0;
@@ -78,6 +79,11 @@ public static class ChangeSuitAccessoryPrimitive
             person[PersonData.CostumeTrunkOffsetHouseParty] = variant;
         }
         person[PersonData.CurrentOutfit] = index;
+        if (index == FanRainwear.Outfit && context.World.FanSeasons is { } seasons)
+        {
+            person[PersonData.CostumeTrunkOffsetHouseParty] = FanRainwear.TryOnOffsetAfterChange(tryOn);
+            if (!seasons.HasRaincoat(person)) person[PersonData.CurrentOutfit] = 0;
+        }
         return PrimitiveResult.True;
     }
 

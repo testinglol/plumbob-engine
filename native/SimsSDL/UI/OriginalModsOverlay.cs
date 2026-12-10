@@ -779,7 +779,7 @@ public sealed class OriginalModsOverlay
                 string summary = !string.IsNullOrWhiteSpace(sel.Mod.Description)
                     ? sel.Mod.Description!
                     : string.Join(" · ", sel.Mod.CategoryTags);
-                if (sel.Mod.LoadedPack?.Manifest.OptionsPages is { Count: > 0 } optionsPages)
+                if (sel.Mod.LoadedPack is { } loadedPack && FanSeasonsSettings.OptionsPages(loadedPack) is { Count: > 0 } optionsPages)
                 {
                     var itemLabels = optionsPages
                         .SelectMany(static p => p.Items)

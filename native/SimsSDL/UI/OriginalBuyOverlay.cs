@@ -146,14 +146,18 @@ public sealed class OriginalBuyOverlay
 
         _subSortButtons = new OriginalGameplayOverlay.Image[OriginalBuyLayout.RoomSubSortNames.Count];
         for (int i = 0; i < OriginalBuyLayout.RoomSubSortNames.Count; i++)
-            _subSortButtons[i] = LoadBitmap("Catalog/SubSortIcons/RoomSubsort/BuySubSortRoom" + OriginalBuyLayout.RoomSubSortNames[i] + ".bmp");
+        {
+            string name = OriginalBuyLayout.RoomSubSortNames[i];
+            string path = "Catalog/SubSortIcons/RoomSubsort/BuySubSortRoom" + name + ".bmp";
+            _subSortButtons[i] = LoadCategoryButton(path, "BuySub_Room_" + name);
+        }
 
         _backButtons = new OriginalGameplayOverlay.Image[OriginalBuyLayout.RoomNames.Count];
         for (int i = 0; i < OriginalBuyLayout.RoomNames.Count; i++)
             _backButtons[i] = LoadBitmap("Catalog/BackButtons/BackR" + OriginalBuyLayout.RoomNames[i] + ".bmp");
 
-        var otherButton = LoadBitmap("Catalog/SubSortIcons/BuySubSortOther.bmp");
-        var allButton = LoadBitmap("Catalog/SubSortIcons/BuySubSortAll.bmp");
+        var otherButton = LoadCategoryButton("Catalog/SubSortIcons/BuySubSortOther.bmp", "BuySub_Other");
+        var allButton = LoadCategoryButton("Catalog/SubSortIcons/BuySubSortAll.bmp", "BuySub_All");
 
         _functionBackButtons = new OriginalGameplayOverlay.Image[OriginalBuyLayout.Categories.Count];
         for (int i = 0; i < OriginalBuyLayout.Categories.Count; i++)
@@ -167,12 +171,12 @@ public sealed class OriginalBuyOverlay
             string folder = index == 7 ? "Miscellaneous" : name;
             var images = new OriginalGameplayOverlay.Image[8];
             for (int sortIdx = 0; sortIdx < baseSortNames.Length; sortIdx++)
-                images[sortIdx] = LoadBitmap($"Catalog/SubSortIcons/{folder}/BuySubSort{baseSortNames[sortIdx]}.bmp");
+                images[sortIdx] = LoadCategoryButton($"Catalog/SubSortIcons/{folder}/BuySubSort{baseSortNames[sortIdx]}.bmp", $"BuySub_{folder}_{baseSortNames[sortIdx]}");
 
             if (index == 7)
             {
                 images[4] = LoadCategoryButton("Catalog/SubSortIcons/Miscellaneous/BuySubSortPets.bmp", "BuySubSortPets");
-                images[5] = LoadBitmap("Catalog/SubSortIcons/Miscellaneous/BuySubSortMagic.bmp");
+                images[5] = LoadCategoryButton("Catalog/SubSortIcons/Miscellaneous/BuySubSortMagic.bmp", "BuySub_Miscellaneous_Magic");
             }
             else
             {

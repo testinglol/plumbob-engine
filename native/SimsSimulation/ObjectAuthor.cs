@@ -1838,7 +1838,7 @@ internal static class ObjectAuthor
         var changed = 0;
         foreach (var definition in definitions)
         {
-            var table = ReadField(definition, "UsesFnTable") != 0 ? chunks.FirstOrDefault(chunk => chunk.Type == "OBJf" && chunk.Id == definition.Id) : null;
+            var table = chunks.FirstOrDefault(chunk => chunk.Type == "OBJf" && chunk.Id == definition.Id);
             // OBJf layout: 12-byte header (pad/version/magic), 4-byte count at 12, then condition/action uint16 pairs (entry 0 init action at 18).
             if (table != null && (table.Data.Length < 20 || BinaryPrimitives.ReadUInt32LittleEndian(table.Data.AsSpan(12)) == 0)) table = null;
             var init = table != null ? BinaryPrimitives.ReadUInt16LittleEndian(table.Data.AsSpan(18)) : ReadField(definition, "BHAV_Init");

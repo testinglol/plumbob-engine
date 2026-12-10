@@ -95,6 +95,7 @@ internal static class HouseholdAppearance
             ? templateTable.ForLanguage(1).ToList()
             : [];
         while (values.Count < 28) values.Add(string.Empty);
+        for (var i = 30; i < values.Count; i++) values[i] = string.Empty;
 
         var resolvedBody = ResolveSuit(bodyChoice, catalog?.Bodies, "BODY");
         var resolvedHead = ResolveSuit(headChoice, catalog?.Heads, "HEAD-HEAD");
@@ -115,12 +116,11 @@ internal static class HouseholdAppearance
         SetOneBased(13, isFemale ? "female" : "male");
         SetOneBased(14, isChild ? "9" : "27");
         SetOneBased(15, normalizedSkin);
+        var nudeMesh = isChild ? "nuchd_01" : bodyType == "skn" ? "nuskn_01" : $"n{genderChar}{bodyType}_01";
         SetOneBased(16, isChild
-            ? $"nuchd_01,BODY=nuchd{normalizedSkin}_01"
-            : $"n{genderChar}{bodyType}_01,BODY=n{genderChar}{bodyType}{normalizedSkin}_01");
-        SetOneBased(17, isChild
-            ? $"nuchd_01,BODY=u{genderChar}chd{normalizedSkin}_{(isFemale ? "undies01" : "briefs01")}"
-            : $"n{genderChar}{bodyType}_01,BODY=u{genderChar}{bodyType}{normalizedSkin}_{(isFemale ? "undies01" : "briefs01")}");
+            ? $"{nudeMesh},BODY=nuchd{normalizedSkin}_01"
+            : $"{nudeMesh},BODY=n{genderChar}{bodyType}{normalizedSkin}_01");
+        SetOneBased(17, $"{nudeMesh},BODY=u{genderChar}{bodyType}{normalizedSkin}_{(isFemale ? "undies01" : "briefs01")}");
         SetOneBased(18, $"H{handCode}LO,HAND=huao{normalizedSkin}");
         SetOneBased(19, $"H{handCode}RO,HAND=huao{normalizedSkin}");
         SetOneBased(20, $"H{handCode}LP,HAND=huap{normalizedSkin}");

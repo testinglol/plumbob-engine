@@ -327,6 +327,11 @@ internal sealed partial class LiveController
 
     private bool OverPanelControls(CGPoint point)
     {
+        if (_floorStroke is not null || _roofStroke is not null || _wallStroke is not null)
+        {
+            return false;
+        }
+
         CGPoint lp = Local(point);
         return OriginalGameplayOverlay.ContainsPanel(lp, LogicalCanvas, panelMinimized: IsLivePanelMinimized)
             || ((Ui.BuyMode || Ui.BuildMode || Ui.OptionsMode) && lp.Y >= LogicalCanvas.Height - 150.0)
@@ -341,8 +346,16 @@ internal sealed partial class LiveController
             || (Ui.BuyMode && (!Ui.ShowsDisposePanel || lp.X < 220.0) && Ui.Buy.ActionAt(lp, LogicalCanvas) is not null);
     }
 
-    private FloorTileHit? FloorHit(CGPoint point) =>
-        OverPanelControls(point) ? null : Renderer.FloorHitAt(Simd(point), SimdCanvas);
+    private FloorTileHit? FloorHit(CGPoint point)
+    {
+        if (OverPanelControls(point))
+        {
+            return null;
+        }
+
+        return Renderer.FloorHitAt(Simd(point), SimdCanvas)
+            ?? (Renderer.FoundationSideAt(Simd(point), SimdCanvas) is { } side ? new FloorTileHit(new GroundTile(side.X, side.Y), 0) : null);
+    }
 
     private bool BuildToolsReady =>
         Ui.BuildMode
@@ -363,6 +376,48 @@ internal sealed partial class LiveController
         }
 
         FloorTileHit? hit = Renderer.FloorHitAt(Simd(point), SimdCanvas);
+        if (Ui.Build.Kind == BuildCatalogPage.CatalogKind.Wall
+            && Renderer.FoundationSideAt(Simd(point), SimdCanvas) is { } foundationSide)
+        {
+            PaintFoundationSide(foundationSide, removing, Ui.Build.SelectedItem?.Id ?? SimsEngine.World.LotFoundation.DefaultPattern, whole: true);
+            return true;
+        }
+
+        if (IsFoundationTool)
+        {
+            if (Ui.Build.FoundationSteps
+                || Renderer.ViewLevel != 1
+                || hit?.Tile is not { } houseTile)
+            {
+                return false;
+            }
+
+            _floorStroke = null;
+            _floorBrush = null;
+            try
+            {
+                Renderer.UpdateFloorBrush(null);
+            }
+            catch
+            {
+            }
+
+            _ = SendWithBuildSound(
+                "architecture",
+                new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["command"] = removing ? "FOUNDATION_HOUSE_ERASE" : "FOUNDATION_HOUSE",
+                    ["x"] = houseTile.X,
+                    ["y"] = houseTile.Y,
+                    ["height"] = Ui.Build.FoundationHeight,
+                    ["pattern"] = (int)(Ui.Build.SelectedItem?.Id ?? SimsEngine.World.LotFoundation.DefaultPattern),
+                    ["level"] = 1,
+                    ["x2"] = 0,
+                    ["y2"] = 0,
+                });
+            return true;
+        }
+
         if (BuildRoomFill.Create(
                 kind: Ui.Build.Kind,
                 pattern: Ui.Build.SelectedItem?.Id ?? 0,
@@ -404,6 +459,11 @@ internal sealed partial class LiveController
 
     private void UpdateBuildPreview(CGPoint point)
     {
+        if (_wallStroke is null && _floorStroke is null && _roofStroke is null)
+        {
+            DismissBuildRefusal();
+        }
+
         if (Ui.ObjectEditing)
         {
             UpdatePlacement(point);
@@ -422,6 +482,11 @@ internal sealed partial class LiveController
 
         switch (Ui.Build.Kind)
         {
+            case BuildCatalogPage.CatalogKind.Foundation:
+                ClearBuildCursor();
+                UpdateFloorPreview(point);
+                break;
+
             case BuildCatalogPage.CatalogKind.WallStyle:
                 UpdateWallPreview(point);
                 break;
@@ -444,6 +509,11 @@ internal sealed partial class LiveController
                 UpdateBuildCursor(point);
                 break;
 
+            case BuildCatalogPage.CatalogKind.Roof:
+                ClearBuildCursor();
+                UpdateRoofPreview(point);
+                break;
+
             default:
                 ClearBuildCursor();
                 UpdateFloorPreview(point);
@@ -455,23 +525,34 @@ internal sealed partial class LiveController
     {
         TerrainBrushMode? terrain = Ui.Build.TerrainMode;
         ushort mods = SDL_GetModState();
-        bool deleting = (mods & (SDL_KMOD_ALT | SDL_KMOD_CTRL)) != 0;
+        bool deleting = (mods & (SDL_KMOD_ALT | SDL_KMOD_CTRL)) != 0 || ScriptDeleteModifier;
         if (BuildToolsReady
             && !OverPanelControls(point)
             && terrain is null
             && Ui.Build.Kind == BuildCatalogPage.CatalogKind.Wall
             && (deleting || Ui.Build.SelectedItem is not null))
         {
-            LotScene.WallSide? wall = Renderer.WallAt(Simd(point), SimdCanvas);
+            (LotScene.WallSide? wall, (int X, int Y, int Side)? slab) = WallpaperTargetAt(point);
             SimsSDL.Core.GroundTile? hitTile = FloorHit(point)?.Tile;
+            Renderer.UpdateFoundationSideBrush(slab, deleting);
+            Renderer.BuildCursorTip = Simd(point);
             int tileX;
             int tileY;
             int level;
-            if (wall is not null && wall.EdgeBit is not null)
+            WallpaperBrush.Anchor? anchor = null;
+            if (wall is not null)
             {
                 tileX = wall.X;
                 tileY = wall.Y;
                 level = wall.Level;
+                anchor = WallpaperBrush.OnWall(wall.EdgeBit!.Value, wall.Side ?? 0);
+            }
+            else if (slab is { } slabSide)
+            {
+                tileX = slabSide.X;
+                tileY = slabSide.Y;
+                level = 1;
+                anchor = WallpaperBrush.OnFoundationSide(slabSide.Side);
             }
             else if (hitTile is { } hit)
             {
@@ -485,20 +566,21 @@ internal sealed partial class LiveController
                 return;
             }
 
-            ushort? pattern = wall is not null && wall.EdgeBit is not null
+            ushort? pattern = wall is not null
                 ? (deleting ? (ushort)0 : Ui.Build.SelectedItem?.Id)
                 : (ushort?)null;
             int cursorDirection;
-            if (wall is not null && wall.EdgeBit is not null)
+            if (anchor is { } placed && Renderer.Scene is { } brushScene
+                && WallpaperBrush.LeansLeft(placed, tileX, tileY, brushScene) is { } leansLeft)
             {
-                cursorDirection = LotCameraExtensions.WallpaperCursorDirection(wall.Direction);
+                cursorDirection = WallpaperBrush.Direction(leansLeft, (int)Renderer.CameraOrientation);
                 _lastWallpaperCursorDirection = cursorDirection;
             }
             else
             {
                 cursorDirection = _lastWallpaperCursorDirection ?? (1 << (((4 - (int)Renderer.CameraOrientation) % 4) * 2));
             }
-            bool fill = (mods & SDL_KMOD_SHIFT) != 0;
+            bool fill = (mods & SDL_KMOD_SHIFT) != 0 || ScriptShiftModifier;
             _desiredBuildCursor = new BuildCursorKey
             {
                 Guid = 0x439u,
@@ -519,13 +601,17 @@ internal sealed partial class LiveController
             return;
         }
 
+        Renderer.UpdateFoundationSideBrush(null, false);
+        Renderer.BuildCursorTip = null;
         if (!BuildToolsReady
             || OverPanelControls(point)
             || !(terrain is not null
                  || (Ui.Build.Kind == BuildCatalogPage.CatalogKind.WallStyle
+                     && !IsFoundationTool
                      && (Ui.Build.SelectedItem is not null || deleting)))
-            || FloorHit(point) is null
-            || Renderer.LotVertexAt(Simd(point), SimdCanvas) is not { } vertex)
+            || (terrain is not null
+                ? FloorHit(point) is null ? null : Renderer.LotVertexAt(Simd(point), SimdCanvas)
+                : Renderer.WallVertexAt(Simd(point), SimdCanvas)) is not { } vertex)
         {
             ClearBuildCursor();
             return;
@@ -604,6 +690,8 @@ internal sealed partial class LiveController
         _desiredBuildCursor = null;
         _checkedBuildCursor = null;
         _lastWallpaperCursorDirection = null;
+        Renderer.UpdateFoundationSideBrush(null, false);
+        Renderer.BuildCursorTip = null;
         if (Renderer.BuildCursor is not null)
         {
             try
@@ -1051,10 +1139,11 @@ internal sealed partial class LiveController
         ushort? pattern = deleting ? (Ui.Build.SelectedItem?.Pattern ?? (ushort)0) : Ui.Build.SelectedItem?.Pattern;
         if (!BuildToolsReady
             || Ui.Build.Kind != BuildCatalogPage.CatalogKind.WallStyle
+            || IsFoundationTool
             || style is not { } styleValue
             || pattern is not { } patternValue
-            || FloorHit(point) is null
-            || Renderer.LotVertexAt(Simd(point), SimdCanvas) is not { } vertex)
+            || OverPanelControls(point)
+            || Renderer.WallVertexAt(Simd(point), SimdCanvas) is not { } vertex)
         {
             return false;
         }
@@ -1082,8 +1171,8 @@ internal sealed partial class LiveController
             || Ui.Build.Kind != BuildCatalogPage.CatalogKind.WallStyle
             || _wallStroke is not { } stroke
             || (!stroke.Mode.Deleting && Ui.Build.SelectedItem?.Id != stroke.Style)
-            || FloorHit(point) is null
-            || Renderer.LotVertexAt(Simd(point), SimdCanvas) is not { } vertex)
+            || OverPanelControls(point)
+            || Renderer.WallVertexAt(Simd(point), SimdCanvas) is not { } vertex)
         {
             return null;
         }
@@ -1151,13 +1240,15 @@ internal sealed partial class LiveController
 
         try
         {
-            Renderer.UpdateWallBrush(line);
+            Renderer.UpdateWallBrush(line.Deleting ? line : null);
             _wallBrush = line;
         }
         catch (Exception error)
         {
             Log($"Wall brush: {error}");
         }
+
+        UpdateWallScaffold(line);
     }
 
     private void FinishWallStroke(CGPoint point)
@@ -1190,6 +1281,7 @@ internal sealed partial class LiveController
             segments.Add(new WallStrokeSegment(line, stroke.Style, stroke.Pattern));
         }
 
+        FinishWallScaffold(committing: segments.Count > 0);
         if (segments.Count == 0)
         {
             return;
@@ -1230,21 +1322,36 @@ internal sealed partial class LiveController
             return false;
         }
 
-        LotScene.WallSide? wall = Renderer.WallAt(Simd(point), SimdCanvas);
+        (LotScene.WallSide? wall, (int X, int Y, int Side)? foundationSide) = WallpaperTargetAt(point);
         GroundTile? hitTile = FloorHit(point)?.Tile;
-        if ((wall is null || wall.EdgeBit is null) && hitTile is null)
+        if (wall is null && hitTile is null && foundationSide is null)
         {
             return false;
         }
 
         _wallpaperStroke = (deleting, pattern, new HashSet<LotScene.WallSide>());
+        _paintedFoundationSides.Clear();
         UpdateBuildCursor(point);
-        if (wall is { EdgeBit: not null })
+        if (foundationSide is { } side)
+        {
+            PaintFoundationSide(side, deleting, pattern, whole: false);
+        }
+        else if (wall is not null)
         {
             ApplyWallpaperAtWall(wall, deleting, pattern);
         }
 
         return true;
+    }
+
+    private (LotScene.WallSide? Wall, (int X, int Y, int Side)? Slab) WallpaperTargetAt(CGPoint point)
+    {
+        if (Renderer.FoundationSideAt(Simd(point), SimdCanvas) is { } side)
+        {
+            return (null, side);
+        }
+
+        return (Renderer.WallAt(Simd(point), SimdCanvas) is { EdgeBit: not null } wall ? wall : null, null);
     }
 
     private void UpdateWallpaperStroke(CGPoint point)
@@ -1255,10 +1362,42 @@ internal sealed partial class LiveController
         }
 
         UpdateCutaway(point);
-        if (Renderer.WallAt(Simd(point), SimdCanvas) is { EdgeBit: not null } wall)
+        UpdateBuildCursor(point);
+        (LotScene.WallSide? wall, (int X, int Y, int Side)? slab) = WallpaperTargetAt(point);
+        if (slab is { } side)
+        {
+            PaintFoundationSide(side, stroke.Deleting, stroke.Pattern, whole: false);
+        }
+        else if (wall is not null)
         {
             ApplyWallpaperAtWall(wall, stroke.Deleting, stroke.Pattern);
         }
+    }
+
+    private readonly HashSet<(int X, int Y, int Side)> _paintedFoundationSides = [];
+
+    private void PaintFoundationSide((int X, int Y, int Side) side, bool deleting, ushort pattern, bool whole)
+    {
+        if (!whole && !_paintedFoundationSides.Add(side))
+        {
+            return;
+        }
+
+        _ = SendWithBuildSound(
+            "architecture",
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["command"] = deleting ? "FOUNDATION_PAINT_ERASE" : "FOUNDATION_PAINT",
+                ["x"] = side.X,
+                ["y"] = side.Y,
+                ["level"] = 1,
+                ["x2"] = 0,
+                ["y2"] = 0,
+                ["side"] = side.Side,
+                ["whole"] = whole,
+                ["pattern"] = deleting ? (int)SimsEngine.World.LotFoundation.DefaultPattern : (int)pattern,
+            },
+            successSound: deleting ? "ui_archtool_delete" : "ui_bld_dragtool_place");
     }
 
     private void FinishWallpaperStroke()
@@ -1314,13 +1453,29 @@ internal sealed partial class LiveController
         }
     }
 
+    private bool IsFoundationTool => Ui.Build.Kind == BuildCatalogPage.CatalogKind.Foundation;
+
+    private bool RaisingHouse => IsFoundationTool && Ui.Build.FoundationHouse && FloorToolReady;
+
     private bool FloorToolReady =>
         BuildToolsReady
         && Ui.Build.SelectedObjectGUID is null
-        && (Ui.Build.Kind == BuildCatalogPage.CatalogKind.Floor || Ui.Build.Kind == BuildCatalogPage.CatalogKind.Water);
+        && (Ui.Build.Kind == BuildCatalogPage.CatalogKind.Floor || Ui.Build.Kind == BuildCatalogPage.CatalogKind.Water || IsFoundationTool);
 
     private bool StartFloorStroke(CGPoint point, bool deleting)
     {
+        if (IsFoundationTool && Renderer.ViewLevel != 1 && FloorToolReady && !OverPanelControls(point))
+        {
+            RefuseBuild();
+            ShowBuildRefusal(FoundationFloorRefusal);
+            return true;
+        }
+
+        if (RaisingHouse)
+        {
+            return false;
+        }
+
         if (!FloorToolReady
             || (deleting ? (ushort)0 : Ui.Build.SelectedItem?.Id) is not ushort pattern
             || FloorHit(point)?.Tile is not { } tile)
@@ -1331,6 +1486,11 @@ internal sealed partial class LiveController
         if (_buildable is { } area && !area.Contains(tile))
         {
             RefuseBuild();
+            if (IsFoundationTool)
+            {
+                ShowBuildRefusal(OutsideLotRefusal);
+            }
+
             return true;
         }
 
@@ -1370,7 +1530,7 @@ internal sealed partial class LiveController
 
     private void UpdateFloorPreview(CGPoint point)
     {
-        if (FloorSelection(point) is not { } selected)
+        if ((IsFoundationTool && Renderer.ViewLevel != 1) || FloorSelection(point) is not { } selected)
         {
             if (_floorBrush is not null)
             {
@@ -1391,6 +1551,12 @@ internal sealed partial class LiveController
 
         FloorBrushSelection selection = selected.Selection;
         bool deleting = _floorStroke?.Deleting ?? ((SDL_GetModState() & (SDL_KMOD_ALT | SDL_KMOD_CTRL)) != 0 || ScriptDeleteModifier);
+        if (IsFoundationTool)
+        {
+            UpdateFoundationPreview(selected.Rectangle, selection, deleting);
+            return;
+        }
+
         string? textureFile = !deleting && Ui.Build.Kind == BuildCatalogPage.CatalogKind.Floor
             ? (Ui.Build.SelectedItem?.Preview?.File ?? Ui.Build.SelectedItem?.Icon?.File)
             : null;
@@ -1425,6 +1591,12 @@ internal sealed partial class LiveController
         PlayUISound("ui_bld_dragtool_mouseup");
         _floorStroke = null;
         _floorBrush = null;
+        if (IsFoundationTool)
+        {
+            ShowBuildRefusal(null);
+            ForgetFoundationQuote();
+        }
+
         try
         {
             Renderer.UpdateFloorBrush(null);
@@ -1441,7 +1613,13 @@ internal sealed partial class LiveController
 
         var (rectangle, selection) = hit;
         string command;
-        if (Ui.Build.Kind == BuildCatalogPage.CatalogKind.Water && stroke.Selection == 65535)
+        if (IsFoundationTool)
+        {
+            command = Ui.Build.FoundationSteps
+                ? stroke.Deleting ? "FOUNDATION_STEPS_ERASE" : "FOUNDATION_STEPS"
+                : stroke.Deleting ? "FOUNDATION_ERASE" : "FOUNDATION_RECT";
+        }
+        else if (Ui.Build.Kind == BuildCatalogPage.CatalogKind.Water && stroke.Selection == 65535)
         {
             command = stroke.Deleting ? "POOL_ERASE" : "POOL_RECT";
         }
@@ -1464,7 +1642,8 @@ internal sealed partial class LiveController
                 ["level"] = Renderer.ViewLevel,
                 ["x2"] = rectangle.Width,
                 ["y2"] = rectangle.Height,
-                ["pattern"] = (int)stroke.Pattern,
+                ["pattern"] = IsFoundationTool ? (int)(Ui.Build.SelectedItem?.Id ?? SimsEngine.World.LotFoundation.DefaultPattern) : (int)stroke.Pattern,
+                ["height"] = Ui.Build.FoundationHeight,
                 ["style"] = (int)selection.Style,
                 ["half"] = selection.Half,
             });
@@ -1500,7 +1679,8 @@ internal sealed partial class LiveController
 
         bool insufficientFunds = Ui.Buy.Selected is not null
             && (Ui.SelectedCatalogPrice ?? 0) > (Ui.Gameplay.State?.Budget ?? 0);
-        if (!insufficientFunds || resolvedTarget is null)
+        bool toolRefusalShown = _buildRefusalPoint is not null && BuildToolsReady;
+        if (!toolRefusalShown && (!insufficientFunds || resolvedTarget is null))
         {
             Ui.CatalogPopup.ShowPlacementError(null);
         }
@@ -1687,7 +1867,7 @@ internal sealed partial class LiveController
         Renderer.ShowsBuildCursor = Ui.BuildMode
             && !Ui.ObjectEditing
             && (Ui.Build.TerrainMode is not null
-                || Ui.Build.Kind == BuildCatalogPage.CatalogKind.WallStyle
+                || (Ui.Build.Kind == BuildCatalogPage.CatalogKind.WallStyle && !IsFoundationTool)
                 || Ui.Build.Kind == BuildCatalogPage.CatalogKind.Wall);
         Renderer.DrawsLot = Ui.ShowsLot;
         SyncFamilyPortraits();

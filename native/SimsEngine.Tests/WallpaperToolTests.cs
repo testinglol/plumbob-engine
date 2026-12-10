@@ -138,25 +138,27 @@ public sealed class WallpaperToolTests
         }
     }
 
+    [Theory]
+    [InlineData(1, 0f, 0.5f)]
+    [InlineData(2, 0.5f, 0f)]
+    [InlineData(4, 1f, 0.5f)]
+    [InlineData(8, 0.5f, 1f)]
+    public void WallpaperBrushStandsInsideTheTileBesideTheWallItPaints(int edge, float wallX, float wallY)
+    {
+        var anchor = WallpaperBrush.OnWall(edge, 0)!.Value;
+        Assert.Equal((wallX, wallY), (anchor.WallX, anchor.WallY));
+        Assert.InRange(anchor.X, 0f, 1f);
+        Assert.InRange(anchor.Y, 0f, 1f);
+        Assert.Equal(0.2f, MathF.Abs(anchor.X - wallX) + MathF.Abs(anchor.Y - wallY), 3);
+    }
+
     [Fact]
-    public void WallpaperCursorDirection_SelectsExpectedFlipAcrossAllOrientations()
+    public void WallpaperBrushDirectionFlipsTheBrushInEveryCameraOrientation()
     {
         for (var orientation = 0; orientation < 4; orientation++)
-        foreach (var face in new[] { 0, 1 })
         {
-            var sourceDirection = (face - orientation + 4) % 4;
-            var directionFlag = LotCameraExtensions.WallpaperCursorDirection(sourceDirection);
-            var direction = directionFlag switch
-            {
-                1 => 0,
-                4 => 2,
-                16 => 4,
-                64 => 6,
-                _ => throw new InvalidOperationException($"Unexpected cursor direction flag {directionFlag}"),
-            };
-            var rotatedDirection = (uint)SceneExporter.FacingFlag(direction) << (orientation * 2);
-            var wanted = (rotatedDirection & 0xff) | (rotatedDirection >> 8);
-            Assert.Equal(face == 0 ? 64u : 1u, wanted);
+            Assert.NotEqual(WallpaperBrush.Direction(true, orientation), WallpaperBrush.Direction(false, orientation));
+            Assert.Equal(WallpaperBrush.Direction(true, orientation), WallpaperBrush.Direction(false, orientation + 1));
         }
 
         var gameDir = TestGameLocator.Locate();
@@ -175,15 +177,14 @@ public sealed class WallpaperToolTests
         var dgrp = DrawGroup.Read(cursorsIff, dgrpChunk!);
 
         for (var orientation = 0; orientation < 4; orientation++)
-        foreach (var face in new[] { 0, 1 })
+        foreach (var leansLeft in new[] { false, true })
         {
-            var sourceDirection = (face - orientation + 4) % 4;
-            var flag = LotCameraExtensions.WallpaperCursorDirection(sourceDirection);
+            var flag = WallpaperBrush.Direction(leansLeft, orientation);
             var dir = flag switch { 1 => 0, 4 => 2, 16 => 4, _ => 6 };
             var img = SceneExporter.SelectedImage(dgrp, dir, orientation, zoom: 2);
             Assert.NotNull(img);
             Assert.NotEmpty(img!.Sprites);
-            Assert.Equal(face == 0, (img.Sprites[0].Flags & 1) != 0);
+            Assert.Equal(leansLeft, (img.Sprites[0].Flags & 1) != 0);
         }
     }
 }
@@ -283,7 +284,7 @@ public sealed class WallpaperToolServerTests
                 x = face0Tile!.Value.X,
                 y = face0Tile!.Value.Y,
                 level = 1,
-                direction = LotCameraExtensions.WallpaperCursorDirection(0),
+                direction = WallpaperBrush.Direction(leansLeft: true, cameraOrientation: 0),
                 pattern,
                 wallDirection = 0,
                 fill = false,
@@ -306,7 +307,7 @@ public sealed class WallpaperToolServerTests
                 x = face1Tile!.Value.X,
                 y = face1Tile!.Value.Y,
                 level = 1,
-                direction = LotCameraExtensions.WallpaperCursorDirection(1),
+                direction = WallpaperBrush.Direction(leansLeft: false, cameraOrientation: 0),
                 pattern,
                 wallDirection = 1,
                 fill = false,

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500">
+  <path data-role="outline" fill="#EFF7FF" fill-rule="evenodd" d="M 80.0 171.0 L 250.0 500.0 L 257.0 500.0 L 420.0 171.0 L 412.0 175.0 L 88.0 175.0 Z"/>
+  <path data-role="edge" fill="#EFF7FF" fill-rule="evenodd" d="M 108.5 190.0 L 250.0 467.0 L 391.5 190.0 Z"/>
+  <path data-role="body" fill="#EFF7FF" fill-rule="evenodd" d="M 123.2 199.0 L 250.0 447.2 L 376.8 199.0 Z"/>
+</svg>

@@ -392,6 +392,8 @@ public static class OriginalBuildLayout
         new(279, 57), new(317, 64), new(367, 55), new(409, 55), new(449, 55), new(502, 55),
     ];
 
+    public static readonly CGPoint FoundationPosition = new(542, 30);
+
     public static readonly IReadOnlyList<CGPoint> HistoryPositions = [new(231, 15), new(231, 53)];
 
     public static int HistoryFrameIndex(bool enabled) => enabled ? 0 : 3;
@@ -400,7 +402,7 @@ public static class OriginalBuildLayout
     {
         if (!double.IsFinite(canvas.Width))
             return 1;
-        return Math.Max(1, Math.Min(32, (int)(Math.Max(0.0, canvas.Width - 572.0) / 45.0)));
+        return Math.Max(1, Math.Min(32, (int)(Math.Max(0.0, canvas.Width - 617.0) / 45.0)));
     }
 
     public static int Capacity(CGSize canvas) => Columns(canvas) * 2;
@@ -417,9 +419,9 @@ public static class OriginalBuildLayout
     {
         cols = Columns(canvas);
         if (!double.IsFinite(canvas.Width))
-            return 552.0;
-        double slack = Math.Max(0.0, canvas.Width - 572.0 - cols * 45.0);
-        return 552.0 + Math.Floor(slack * 0.5);
+            return 597.0;
+        double slack = Math.Max(0.0, canvas.Width - 617.0 - cols * 45.0);
+        return 597.0 + Math.Floor(slack * 0.5);
     }
 
     public static CGRect Arrow(bool forward, CGSize size, CGSize canvas)

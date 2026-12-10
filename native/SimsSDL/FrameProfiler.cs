@@ -6,6 +6,7 @@ namespace SimsSDL;
 public sealed class FrameProfiler
 {
     public bool Enabled { get; } = Environment.GetEnvironmentVariable("SIMS_PROFILE") is not null;
+    public bool SyncGpu { get; } = Environment.GetEnvironmentVariable("SIMS_PROFILE") == "gpu";
 
     private readonly Dictionary<string, long> _totals = new(StringComparer.Ordinal);
     private readonly List<string> _order = [];
@@ -92,6 +93,15 @@ public static class EventProfiler
     public static bool Enabled { get; } = Environment.GetEnvironmentVariable("SIMS_PROFILE") is not null;
 
     private static readonly Dictionary<string, (int Count, long Ticks)> Totals = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, (int Count, long Pixels)> Passes = new(StringComparer.Ordinal);
+
+    public static void RecordPass(string name, long pixels)
+    {
+        if (!Enabled)
+            return;
+        Passes.TryGetValue(name, out var entry);
+        Passes[name] = (entry.Count + 1, entry.Pixels + pixels);
+    }
 
     public static void Measure(string type, Action body)
     {
@@ -132,6 +142,17 @@ public static class EventProfiler
 
     public static void Flush()
     {
+        if (Enabled && Passes.Count > 0)
+        {
+            string passes = string.Join(
+                ", ",
+                Passes
+                    .OrderByDescending(static kv => kv.Value.Pixels)
+                    .Select(static kv => $"{kv.Key} {kv.Value.Count}/{(kv.Value.Pixels / 1e6).ToString("F1", CultureInfo.InvariantCulture)}MP"));
+            Console.Error.WriteLine($"SimsSDL: passes: {passes}");
+            Passes.Clear();
+        }
+
         if (!Enabled || Totals.Count == 0)
             return;
 

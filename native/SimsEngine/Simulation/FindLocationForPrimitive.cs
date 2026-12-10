@@ -33,6 +33,9 @@ public static class FindLocationForPrimitive
             height = target.Position.Height;
         }
 
+        if (world.FanSeasons is not null && FanSeasonsLocations.Handles(mode))
+            return FanSeasonsLocations.Find(world, stackObject, mode, target, context.Stack) ? PrimitiveResult.True : PrimitiveResult.False;
+
         switch (mode)
         {
             case 1:

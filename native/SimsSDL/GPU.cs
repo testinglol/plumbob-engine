@@ -349,6 +349,9 @@ public sealed class GPUContext : IDisposable
         HeightScatter,
         AvatarMask,
         Censor,
+        SurfaceInfoSprite,
+        SurfaceInfoMesh,
+        FloorDepth,
     }
 
     public const uint ColorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
@@ -359,6 +362,8 @@ public sealed class GPUContext : IDisposable
 
     public const uint MaskFormat = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
 
+    public const uint SurfaceInfoFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+
     public readonly record struct SharedTextureKey(int Width, int Height, bool Depth8, bool Mipmapped, ulong Hash1, ulong Hash2);
 
     internal readonly record struct ShaderSpec(string Name, int Stage, uint Samplers = 0, uint StorageBuffers = 0, uint Uniforms = 0);
@@ -366,7 +371,7 @@ public sealed class GPUContext : IDisposable
     private readonly record struct PipelineKey(Program Program, DepthMode Depth, int SampleCount, string FragmentOverride);
     private readonly record struct PluginPipelineKey(string FragmentSource, uint TargetFormat, SimsNative.Plugins.PluginBlendMode BlendMode, uint SecondaryFormat);
 
-    private readonly GPUDevice _owner;
+    private GPUDevice _owner = null!;
     private readonly Dictionary<string, nint> _shaders = new(StringComparer.Ordinal);
     private readonly Dictionary<PipelineKey, nint> _pipelines = new();
     private readonly Dictionary<PipelineKey, (nint Vertex, nint Fragment)> _pipelineShaderHandles = new();
@@ -427,6 +432,7 @@ public sealed class GPUContext : IDisposable
     public nint AnisoSampler { get; private set; }
 
     public nint PixelSampler { get; private set; }
+    public nint PixelRepeatSampler { get; private set; }
 
     public IReadOnlyCollection<string> ActivePluginShaders => _activePluginShaders;
     public IReadOnlyDictionary<string, string> HotCoreShaders => _hotCoreShaders;
@@ -437,7 +443,7 @@ public sealed class GPUContext : IDisposable
     public nint SpriteDepthPipeline => Pipeline(Program.SpriteDepth, DepthMode.Mesh);
     public nint SpriteDepthEdgePipeline => Pipeline(Program.SpriteDepth, DepthMode.MeshEdge);
 
-    public GPUContext(string? preferredDriver = null)
+    public GPUContext(string? preferredDriver = null, string? dataRoot = null)
     {
         string? driverHint = string.IsNullOrWhiteSpace(preferredDriver)
             ? Environment.GetEnvironmentVariable("SIMS_GPU_DRIVER")
@@ -445,34 +451,62 @@ public sealed class GPUContext : IDisposable
         if (string.IsNullOrWhiteSpace(driverHint))
             driverHint = null;
 
+        bool explicitDriver = driverHint is not null;
+        bool windowsAuto = OperatingSystem.IsWindows() && !explicitDriver;
+        string? settingsDir = windowsAuto && !string.IsNullOrWhiteSpace(dataRoot)
+            ? Path.Combine(dataRoot, "Settings")
+            : null;
+        string? probePath = settingsDir is not null ? Path.Combine(settingsDir, "gpu-driver-probe.txt") : null;
+        string? fallbackPath = settingsDir is not null ? Path.Combine(settingsDir, "gpu-driver-fallback.txt") : null;
+
+        if (windowsAuto)
+        {
+            string? persisted = TryReadTrimmedFile(fallbackPath);
+            if (string.Equals(persisted, "vulkan", StringComparison.OrdinalIgnoreCase))
+            {
+                driverHint = "vulkan";
+                AppLog.Info("Using persisted Vulkan GPU driver fallback.");
+            }
+            else if (string.Equals(TryReadTrimmedFile(probePath), "direct3d12", StringComparison.OrdinalIgnoreCase))
+            {
+                driverHint = "vulkan";
+                AppLog.Warn("Previous Direct3D 12 GPU initialization crashed; switching to Vulkan.");
+                TryWriteTextFile(fallbackPath, "vulkan");
+                TryDeleteFile(probePath);
+            }
+        }
+
         uint requestedFormats = SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL |
             (ShaderDirectory is { } shaderDir && File.Exists(Path.Combine(shaderDir, "sprite.vert.dxil")) ? SDL_GPU_SHADERFORMAT_DXIL : 0);
-        AppLog.Info(FormattableString.Invariant(
-            $"Calling SDL_CreateGPUDevice (requestedFormats=0x{requestedFormats:X}, driverHint={driverHint ?? "<auto>"})..."));
-        nint device = SDL_CreateGPUDevice(requestedFormats, false, driverHint);
-        if (device == nint.Zero)
-            throw new SDLError("SDL_CreateGPUDevice");
 
-        _owner = new GPUDevice(device);
-        // Retain device so child resources finalize before the device is destroyed.
-        _owner.Retain();
+        bool probingDefaultWindows = windowsAuto && driverHint is null;
+        if (probingDefaultWindows)
+            TryWriteTextFile(probePath, "direct3d12");
+
         try
         {
-            PreferredSampleCount = SDL_GPU_SAMPLECOUNT_1;
-            foreach (int candidate in new[] { SDL_GPU_SAMPLECOUNT_4, SDL_GPU_SAMPLECOUNT_2 })
+            InitializeDevice(requestedFormats, driverHint, validateCorePipeline: probingDefaultWindows);
+            if (probingDefaultWindows)
+                TryDeleteFile(probePath);
+        }
+        catch (Exception ex) when (probingDefaultWindows)
+        {
+            AppLog.Warn($"Default GPU driver initialization failed ({ex.Message}); retrying with Vulkan.");
+            ReleaseNative();
+            Interlocked.Exchange(ref _disposed, 0);
+            _owner = null!;
+            try
             {
-                if (SDL_GPUTextureSupportsSampleCount(Device, ColorFormat, candidate) &&
-                    SDL_GPUTextureSupportsSampleCount(Device, DepthFormat, candidate))
-                {
-                    PreferredSampleCount = candidate;
-                    break;
-                }
+                InitializeDevice(SDL_GPU_SHADERFORMAT_SPIRV, "vulkan", validateCorePipeline: false);
+                TryWriteTextFile(fallbackPath, "vulkan");
+                TryDeleteFile(probePath);
             }
-
-            Sampler = MakeSampler(SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
-            RoofSampler = MakeSampler(SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_REPEAT, SDL_GPU_SAMPLERMIPMAPMODE_LINEAR, 16f);
-            AnisoSampler = MakeSampler(SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE, SDL_GPU_SAMPLERMIPMAPMODE_LINEAR, 16f);
-            PixelSampler = MakeSampler(SDL_GPU_FILTER_NEAREST, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
+            catch
+            {
+                ReleaseNative();
+                GC.SuppressFinalize(this);
+                throw;
+            }
         }
         catch
         {
@@ -480,6 +514,67 @@ public sealed class GPUContext : IDisposable
             GC.SuppressFinalize(this);
             throw;
         }
+    }
+
+    private void InitializeDevice(uint requestedFormats, string? driverHint, bool validateCorePipeline)
+    {
+        AppLog.Info(FormattableString.Invariant(
+            $"Calling SDL_CreateGPUDevice (requestedFormats=0x{requestedFormats:X}, driverHint={driverHint ?? "<auto>"})..."));
+        nint device = SDL_CreateGPUDevice(requestedFormats, false, driverHint);
+        if (device == nint.Zero)
+            throw new SDLError("SDL_CreateGPUDevice");
+
+        _owner = new GPUDevice(device);
+        _owner.Retain();
+
+        PreferredSampleCount = SDL_GPU_SAMPLECOUNT_1;
+        foreach (int candidate in new[] { SDL_GPU_SAMPLECOUNT_4, SDL_GPU_SAMPLECOUNT_2 })
+        {
+            if (SDL_GPUTextureSupportsSampleCount(Device, ColorFormat, candidate) &&
+                SDL_GPUTextureSupportsSampleCount(Device, DepthFormat, candidate))
+            {
+                PreferredSampleCount = candidate;
+                break;
+            }
+        }
+
+        Sampler = MakeSampler(SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
+        RoofSampler = MakeSampler(SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_REPEAT, SDL_GPU_SAMPLERMIPMAPMODE_LINEAR, 16f);
+        AnisoSampler = MakeSampler(SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE, SDL_GPU_SAMPLERMIPMAPMODE_LINEAR, 16f);
+        PixelSampler = MakeSampler(SDL_GPU_FILTER_NEAREST, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
+        PixelRepeatSampler = MakeSampler(SDL_GPU_FILTER_NEAREST, SDL_GPU_SAMPLERADDRESSMODE_REPEAT);
+
+        if (validateCorePipeline && string.Equals(DriverName, "direct3d12", StringComparison.OrdinalIgnoreCase))
+            _ = Pipeline(Program.Sprite, DepthMode.Flat);
+    }
+
+    private static string? TryReadTrimmedFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return null;
+        try { return File.Exists(path) ? File.ReadAllText(path).Trim() : null; }
+        catch { return null; }
+    }
+
+    private static void TryWriteTextFile(string? path, string content)
+    {
+        if (string.IsNullOrEmpty(path))
+            return;
+        try
+        {
+            if (Path.GetDirectoryName(path) is { Length: > 0 } dir)
+                Directory.CreateDirectory(dir);
+            File.WriteAllText(path, content);
+        }
+        catch { }
+    }
+
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return;
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch { }
     }
 
     private nint MakeSampler(
@@ -589,6 +684,18 @@ public sealed class GPUContext : IDisposable
                 new ShaderSpec("avatar.vert", SDL_GPU_SHADERSTAGE_VERTEX),
                 new ShaderSpec("avatarMask.frag", SDL_GPU_SHADERSTAGE_FRAGMENT),
                 false, false, false),
+            Program.SurfaceInfoSprite => (
+                new ShaderSpec("sprite.vert", SDL_GPU_SHADERSTAGE_VERTEX),
+                new ShaderSpec("surfaceInfoSprite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT),
+                false, false, false),
+            Program.SurfaceInfoMesh => (
+                new ShaderSpec("avatar.vert", SDL_GPU_SHADERSTAGE_VERTEX),
+                new ShaderSpec("surfaceInfoMesh.frag", SDL_GPU_SHADERSTAGE_FRAGMENT),
+                false, false, false),
+            Program.FloorDepth => (
+                new ShaderSpec("avatar.vert", SDL_GPU_SHADERSTAGE_VERTEX),
+                new ShaderSpec("floorDepth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT),
+                false, false, true),
             _ => throw new ArgumentOutOfRangeException(nameof(program), program, null),
         };
 
@@ -709,7 +816,12 @@ public sealed class GPUContext : IDisposable
     {
         var color = new SDL_GPUColorTargetDescription
         {
-            format = program == Program.AvatarMask ? MaskFormat : ColorFormat,
+            format = program switch
+            {
+                Program.AvatarMask => MaskFormat,
+                Program.SurfaceInfoSprite or Program.SurfaceInfoMesh => SurfaceInfoFormat,
+                _ => ColorFormat,
+            },
             blend_state = depth is DepthMode.MeshDepthPrepass or DepthMode.MeshDepthBack
                 ? new SDL_GPUColorTargetBlendState
                 {
@@ -759,7 +871,7 @@ public sealed class GPUContext : IDisposable
             depth_stencil_state = new SDL_GPUDepthStencilState
             {
                 enable_depth_test = !noDepth ? (byte)1 : (byte)0,
-                enable_depth_write = (depth is DepthMode.Mesh or DepthMode.MeshDepthPrepass or DepthMode.MeshDepthBack && !noDepth && program != Program.AvatarMask) ? (byte)1 : (byte)0,
+                enable_depth_write = (depth is DepthMode.Mesh or DepthMode.MeshDepthPrepass or DepthMode.MeshDepthBack && !noDepth && program is not (Program.AvatarMask or Program.SurfaceInfoSprite or Program.SurfaceInfoMesh)) ? (byte)1 : (byte)0,
                 compare_op = depth == DepthMode.Flat ? SDL_GPU_COMPAREOP_ALWAYS
                     : depth == DepthMode.MeshEqual ? SDL_GPU_COMPAREOP_EQUAL
                     : depth == DepthMode.MeshDepthBack ? SDL_GPU_COMPAREOP_GREATER_OR_EQUAL
@@ -1313,8 +1425,51 @@ public sealed class GPUContext : IDisposable
                 }
             }
 
-            var chunks = new List<ReadOnlyMemory<byte>>(images.Count * 2);
-            var uploads = new List<(int TexIndex, uint MipLevel, int Width, int Height, int ChunkIndex)>(images.Count * 2);
+            var chunks = new List<ReadOnlyMemory<byte>>();
+            var uploads = new List<(int TexIndex, uint MipLevel, int Width, int Height, int ChunkIndex)>();
+            int batchBytes = 0;
+
+            void FlushUploadBatch()
+            {
+                if (uploads.Count == 0)
+                    return;
+                Upload(CollectionsMarshal.AsSpan(chunks), (copy, transfer, offsets) =>
+                {
+                    foreach (var item in uploads)
+                    {
+                        var source = new SDL_GPUTextureTransferInfo
+                        {
+                            transfer_buffer = transfer,
+                            offset = offsets[item.ChunkIndex],
+                            pixels_per_row = (uint)item.Width,
+                            rows_per_layer = (uint)item.Height,
+                        };
+                        var region = new SDL_GPUTextureRegion
+                        {
+                            texture = result[item.TexIndex].Handle,
+                            mip_level = item.MipLevel,
+                            w = (uint)item.Width,
+                            h = (uint)item.Height,
+                            d = 1,
+                        };
+                        SDL_UploadToGPUTexture(copy, in source, in region, false);
+                    }
+                });
+                chunks.Clear();
+                uploads.Clear();
+                batchBytes = 0;
+            }
+
+            void EnqueueSlice(int texIndex, uint mipLevel, int width, int height, byte[] pixels)
+            {
+                int aligned = (pixels.Length + 3) & ~3;
+                if (uploads.Count > 0 && batchBytes + aligned > MaxPooledTransferBufferBytes)
+                    FlushUploadBatch();
+                int chunkIndex = chunks.Count;
+                chunks.Add(pixels);
+                uploads.Add((texIndex, mipLevel, width, height, chunkIndex));
+                batchBytes += aligned;
+            }
 
             for (int i = 0; i < images.Count; i++)
             {
@@ -1322,9 +1477,7 @@ public sealed class GPUContext : IDisposable
                 uint numLevels = numLevelsPerImage[i];
                 int levelWidth = image.Width;
                 int levelHeight = image.Height;
-                int baseChunkIndex = chunks.Count;
-                chunks.Add(image.Pixels);
-                uploads.Add((i, 0u, levelWidth, levelHeight, baseChunkIndex));
+                EnqueueSlice(i, 0u, levelWidth, levelHeight, image.Pixels);
 
                 if (numLevels > 1 && mipChains?[i] is { } chain)
                 {
@@ -1332,35 +1485,12 @@ public sealed class GPUContext : IDisposable
                     {
                         levelWidth = Math.Max(1, levelWidth >> 1);
                         levelHeight = Math.Max(1, levelHeight >> 1);
-                        int chunkIndex = chunks.Count;
-                        chunks.Add(chain[level - 1]!);
-                        uploads.Add((i, level, levelWidth, levelHeight, chunkIndex));
+                        EnqueueSlice(i, level, levelWidth, levelHeight, chain[level - 1]!);
                     }
                 }
             }
 
-            Upload(CollectionsMarshal.AsSpan(chunks), (copy, transfer, offsets) =>
-            {
-                foreach (var item in uploads)
-                {
-                    var source = new SDL_GPUTextureTransferInfo
-                    {
-                        transfer_buffer = transfer,
-                        offset = offsets[item.ChunkIndex],
-                        pixels_per_row = (uint)item.Width,
-                        rows_per_layer = (uint)item.Height,
-                    };
-                    var region = new SDL_GPUTextureRegion
-                    {
-                        texture = result[item.TexIndex].Handle,
-                        mip_level = item.MipLevel,
-                        w = (uint)item.Width,
-                        h = (uint)item.Height,
-                        d = 1,
-                    };
-                    SDL_UploadToGPUTexture(copy, in source, in region, false);
-                }
-            });
+            FlushUploadBatch();
             return result;
         }
         catch
@@ -1855,7 +1985,7 @@ public sealed class GPUContext : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
-        nint dev = _owner.Handle;
+        nint dev = _owner?.Handle ?? nint.Zero;
         if (dev != nint.Zero)
         {
             foreach (nint pipeline in _pipelines.Values)
@@ -1874,6 +2004,8 @@ public sealed class GPUContext : IDisposable
                 SDL_ReleaseGPUSampler(dev, AnisoSampler);
             if (PixelSampler != nint.Zero)
                 SDL_ReleaseGPUSampler(dev, PixelSampler);
+            if (PixelRepeatSampler != nint.Zero)
+                SDL_ReleaseGPUSampler(dev, PixelRepeatSampler);
             lock (_transferPoolLock)
             {
                 foreach (var item in _uploadTransferPool)
@@ -1905,9 +2037,10 @@ public sealed class GPUContext : IDisposable
         RoofSampler = nint.Zero;
         AnisoSampler = nint.Zero;
         PixelSampler = nint.Zero;
+        PixelRepeatSampler = nint.Zero;
 
-        _owner.ReleaseRef();
-        _owner.Dispose();
+        _owner?.ReleaseRef();
+        _owner?.Dispose();
     }
 
     public void Dispose()

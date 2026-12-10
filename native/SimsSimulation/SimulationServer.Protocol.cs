@@ -98,6 +98,7 @@ internal sealed partial class SimulationServer
                 if (world is not null && world[SimulationGlobal.SimlessBuildMode] != 0 && viewerMode == 0)
                     viewerMode = 2;
                 if (world is not null) world[SimulationGlobal.Mode] = viewerMode;
+                if (viewerMode != 1) roofSelection = null;
                 if (viewerMode != 2) RemoveTileCursor();
                 var nextStoriesAfterMode = Stories;
                 if (viewLevel > nextStoriesAfterMode)
@@ -243,6 +244,7 @@ internal sealed partial class SimulationServer
                 var previousViewLevel = viewLevel;
                 var previousLevelRoofs = roofsVisible;
                 var previousLevelDw = doorWindowBuildToolActive;
+                var previousLevelWallMode = wallMode;
                 viewLevel = request.TryGetProperty("value", out var levelValue) && levelValue.ValueKind == JsonValueKind.Number && levelValue.TryGetInt32(out var requestedLevel)
                     ? Math.Clamp(requestedLevel, 1, Stories)
                     : 1;
@@ -251,11 +253,13 @@ internal sealed partial class SimulationServer
                     roofsVisible = levelRoofsValue.GetBoolean();
                 else if (!IsExplicitNativeEnv)
                     roofsVisible = false;
+                if (previousLevelRoofs && !roofsVisible) RestoreWallModeAfterRoofs();
                 if (request.TryGetProperty("doorWindowTool", out var levelDwValue) && levelDwValue.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     doorWindowBuildToolActive = editingView && levelDwValue.GetBoolean();
                 if (request.TryGetProperty("wallpaperTool", out var levelWtValue) && levelWtValue.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     wallpaperBuildToolActive = editingView && levelWtValue.GetBoolean();
-                var levelChanged = viewLevel != previousViewLevel || roofsVisible != previousLevelRoofs || doorWindowBuildToolActive != previousLevelDw;
+                var levelChanged = viewLevel != previousViewLevel || roofsVisible != previousLevelRoofs || doorWindowBuildToolActive != previousLevelDw ||
+                    wallMode != previousLevelWallMode;
                 if (!streaming || revision == 0 || levelChanged ||
                     (wallMode == "cutaway" && world is not null && lot is not null && !SceneExporter.CutawayMaskMatches(world, animationState, revision, viewLevel, wallMode, cameraOrientation,
                         cutawayTile, cutawayRooms, CutawaySimTile(), cutawayZoom, raiseHoveredWalls: wallpaperBuildToolActive)))
@@ -312,6 +316,7 @@ internal sealed partial class SimulationServer
                     wallMode = wallsUpValue.GetBoolean() ? "up" : "down";
                 else throw new ArgumentException("Wall mode is required.");
                 roofsVisible = false;
+                wallModeBeforeRoofs = null;
                 if (wallMode != "cutaway")
                 {
                     ClearCutaway();
@@ -339,8 +344,11 @@ internal sealed partial class SimulationServer
                 if (!request.TryGetProperty("visible", out var roofsValue) || roofsValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                     throw new ArgumentException("Roof visibility (visible) is required.");
                 roofsVisible = roofsValue.GetBoolean();
+                if (!roofsVisible) roofSelection = null;
+                if (previousRoofsVisible && !roofsVisible) RestoreWallModeAfterRoofs();
                 if (roofsVisible)
                 {
+                    if (!previousRoofsVisible) wallModeBeforeRoofs = wallMode;
                     wallMode = "up";
                     if (request.TryGetProperty("level", out var roofsLevelValue) && roofsLevelValue.ValueKind == JsonValueKind.Number && roofsLevelValue.TryGetInt32(out var requestedRoofsLevel))
                         viewLevel = Math.Clamp(requestedRoofsLevel, 1, BuiltStories);
@@ -716,7 +724,7 @@ internal sealed partial class SimulationServer
             case "buildCatalogPage":
             {
                 var kind = request.TryGetProperty("kind", out var kindValue) ? kindValue.GetString() : null;
-                if (kind is not ("floor" or "wall" or "wallStyle" or "roof" or "water")) throw new NotSupportedException($"The native build catalog does not support '{kind}' patterns");
+                if (kind is not ("floor" or "wall" or "wallStyle" or "roof" or "water" or "foundation")) throw new NotSupportedException($"The native build catalog does not support '{kind}' patterns");
                 var requestedWallpaperTool = editingView && string.Equals(kind, "wall", StringComparison.OrdinalIgnoreCase);
                 var wallpaperToolChanged = wallpaperBuildToolActive != requestedWallpaperTool;
                 wallpaperBuildToolActive = requestedWallpaperTool;
@@ -745,6 +753,7 @@ internal sealed partial class SimulationServer
                         ? throw new InvalidOperationException("There is no loaded native object catalog.")
                         : SpecialBuildCatalogPage.WallStyles(game, registry, language, offset, count, SceneDirectory),
                     "roof" => SpecialBuildCatalogPage.Roofs(game, offset, count, SceneDirectory),
+                    "foundation" => WallCatalogPage.Page(game, language, offset, count, SceneDirectory, foundation: true),
                     _ => WallCatalogPage.Page(game, language, offset, count, SceneDirectory),
                 };
                 break;
@@ -791,6 +800,7 @@ internal sealed partial class SimulationServer
             case "architecture":
             {
                 EnsureLotEditingAllowed();
+                wallPreview = null;
                 result = Architecture(request);
                 MarkSaveDirtyIfChanged(result);
                 var archCmd = request.TryGetProperty("command", out var archCmdValue) ? archCmdValue.GetString() : null;
@@ -810,12 +820,30 @@ internal sealed partial class SimulationServer
                 Export();
                 break;
             }
+            case "foundationPreview":
+            {
+                EnsureLotEditingAllowed();
+                result = FoundationPreview(request);
+                break;
+            }
+            case "wallPreview":
+            {
+                EnsureLotEditingAllowed();
+                result = WallPreview(request);
+                if (result.GetType().GetProperty("previewChanged")?.GetValue(result) is true)
+                    Export();
+                break;
+            }
             case "roof":
             {
                 EnsureLotEditingAllowed();
                 result = RoofSettings(request);
                 MarkSaveDirtyIfChanged(result);
-                Export();
+                var roofResultType = result.GetType();
+                if (roofResultType.GetProperty("changed")?.GetValue(result) is true ||
+                    roofResultType.GetProperty("previewChanged")?.GetValue(result) is true ||
+                    !request.TryGetProperty("preview", out _))
+                    Export();
                 break;
             }
             case "undo":
@@ -1114,7 +1142,8 @@ internal sealed partial class SimulationServer
                 result = new
                 {
                     pet = context.Pet,
-                    choices = choices.Select(c => new { name = c.Appearance }).ToArray()
+                    start = outfits.StartIndex(context, choices),
+                    choices = choices.Select(c => new { name = c.Appearance, value = c.Value }).ToArray()
                 };
                 break;
             }
@@ -1138,6 +1167,31 @@ internal sealed partial class SimulationServer
                 }
                 if (world?.AutonomyForced == false && simulationError?.Contains("opcode 0x3", StringComparison.Ordinal) == true)
                     simulationError = null;
+                result = State();
+                break;
+            }
+            case "fanSeasonsOptions":
+            {
+                var options = new FanSeasonsOptions(
+                    request.GetProperty("seasons").GetBoolean(),
+                    request.GetProperty("weather").GetBoolean(),
+                    FanSeasonsOptions.SnapSeasonLength(request.GetProperty("seasonLength").GetInt32()),
+                    request.GetProperty("holidays").GetBoolean());
+                FanSeasonsOptions.Current = options;
+                if (world?.FanSeasons is { } fanSeasons)
+                {
+                    fanSeasons.Options = options;
+                    fanSeasons.Update(world);
+                }
+                result = new { seasonLength = options.SeasonLength };
+                break;
+            }
+            case "fanSeasonsCalendar":
+            {
+                if (world is { FanSeasons: { } calendarSeasons } calendarWorld && !calendarWorld.HasVisibleDialog &&
+                    calendarWorld.ObjectById(selectedSim) is XPerson calendarOwner)
+                    calendarWorld.CreateMessageDialog(calendarOwner, null, "Calendar",
+                        FanSeasonsCalendar.Read(calendarWorld, calendarSeasons.Options).Describe(), "OK", null, null, awaitsResponse: false);
                 result = State();
                 break;
             }
@@ -1364,6 +1418,19 @@ internal sealed partial class SimulationServer
                     throw new ArgumentException("Picture-in-picture requires a boolean live value.");
                 pictureInPicture.Live = liveValue.GetBoolean();
                 result = State();
+                break;
+            }
+            case "voxelMap":
+            {
+                if (!request.TryGetProperty("enabled", out var enabledValue) ||
+                    enabledValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new ArgumentException("voxelMap requires a boolean enabled value.");
+                var nextEnabled = enabledValue.GetBoolean();
+                var wasEnabled = voxelMapEnabled;
+                voxelMapEnabled = nextEnabled;
+                if (nextEnabled && !wasEnabled && world is not null && lot is not null && revision > 0)
+                    Export(includeState: false);
+                result = new { enabled = voxelMapEnabled };
                 break;
             }
             case "audio":

@@ -19,8 +19,9 @@ namespace SimsSimulation;
 internal static partial class SceneExporter
 {
 
-    private static object Build(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, int viewLevel, string wallMode, int cameraOrientation, (int X, int Y)? cutawayTile, bool roofsVisible, AnimationState? retain, bool animating, long sequence, long updates, IReadOnlyList<ushort>? cutawayRooms, (int X, int Y)? cutawaySim, int cutawayZoom, bool showLoweredPortals = false, float subTickAlpha = 0f, bool directAnimation = false, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false, SimsNative.Plugins.IPluginObjectSpriteModifier? spriteModifier = null, int cachedSpriteVariant = 0, int? storiesOverride = null, bool lotThumbnail = false)
+    private static object Build(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, int viewLevel, string wallMode, int cameraOrientation, (int X, int Y)? cutawayTile, bool roofsVisible, AnimationState? retain, bool animating, long sequence, long updates, IReadOnlyList<ushort>? cutawayRooms, (int X, int Y)? cutawaySim, int cutawayZoom, bool showLoweredPortals = false, float subTickAlpha = 0f, bool directAnimation = false, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false, SimsNative.Plugins.IPluginObjectSpriteModifier? spriteModifier = null, int cachedSpriteVariant = 0, int? storiesOverride = null, bool lotThumbnail = false, bool externalSeasonsPresented = false, bool includeVoxelMap = true)
     {
+        if (roofsVisible) wallMode = "up";
         var shadowParts = GetShadowParts(registry);
         // SIMI global 23 defines the active lot size, while saved ARRY layers retain a fixed 64-cell
         // storage stride.
@@ -79,6 +80,7 @@ internal static partial class SceneExporter
             lapText.Append($" {name}={lapWatch.ElapsedMilliseconds}");
             lapWatch.Restart();
         }
+        var fanGround = animating || lotThumbnail ? null : FanSeasonsGround.For(world, registry, house, externalSeasonsPresented);
         var prevStatic = !animating && !lotThumbnail && !roofsVisible && revision < 1_000_000 &&
             retain?.Kept is Kept candidateStatic &&
             ReferenceEquals(candidateStatic.Lot, lot) &&
@@ -87,9 +89,10 @@ internal static partial class SceneExporter
             candidateStatic.CameraOrientation == cameraOrientation &&
             !candidateStatic.RoofsVisible &&
             candidateStatic.StoriesOverride == storiesOverride &&
+            candidateStatic.FanGroundKey == fanGround?.Key &&
             candidateStatic.SpriteVariant == (spriteModifier?.SpriteVariant ?? 0) &&
             ReferenceEquals(candidateStatic.SpriteModifier, spriteModifier) &&
-            candidateStatic.Textures.Count < 2048 &&
+            candidateStatic.Textures.Count < 8192 &&
             candidateStatic.UnshiftedTerrain is not null &&
             candidateStatic.UnshiftedStaticMeshes is not null &&
             candidateStatic.StaticMeshVertices is not null
@@ -98,6 +101,10 @@ internal static partial class SceneExporter
         var kept = animating ? (Kept)retain!.Kept! : new Kept();
         var heights = animating ? kept.Heights : prevStatic is not null ? prevStatic.Heights : ReadHeights(lot);
         var baseHeight = animating ? kept.BaseHeight : prevStatic is not null ? prevStatic.BaseHeight : heights[0];
+        var foundation = animating ? kept.Foundation : prevStatic is not null ? prevStatic.Foundation : LotFoundation.Read(lot);
+        if (foundation is { Any: false }) foundation = null;
+        var upperFoundation = animating ? kept.UpperFoundation : prevStatic is not null ? prevStatic.UpperFoundation : UpperFoundation(foundation, lot, world);
+        LotFoundation? StoryFoundation(int level) => level >= 2 ? upperFoundation : foundation;
         var rooms = world.LotRoomMaps.TryGetValue(viewLevel, out var roomMap) ? roomMap : null;
         var camera = new LotCamera(cameraOrientation, lotSize, lotSize);
         var stamp = LightingStamp(world);
@@ -150,6 +157,21 @@ internal static partial class SceneExporter
         float Elevation(float x, float y) => ElevationAt(heights, baseHeight, x, y);
         float ClampedElevation(float x, float y) =>
             Elevation(Math.Clamp(x, 1f, Math.Max(1f, lotSize - 1.001f)), Math.Clamp(y, 1f, Math.Max(1f, lotSize - 1.001f)));
+        float Lift(float x, float y, int level = 1) => StoryFoundation(level)?.PointLift(x, y) ?? 0f;
+        float TileTop(int x, int y, int level = 1) => StoryFoundation(level)?.TileTopLift(x, y) ?? 0f;
+        float EdgeLift(int ax, int ay, int bx, int by, int level = 1) => StoryFoundation(level)?.EdgeLift(ax, ay, bx, by) ?? 0f;
+        float RoofLift(DrawnRoof roof) => FoundationAreaLift(foundation, roof.X, roof.Y, roof.Right, roof.Bottom);
+        var roofCellLifts = new Dictionary<RoofGrid, float[]?>();
+        float RoofCellLift(RoofGrid grid, int row, int column)
+        {
+            if (!roofCellLifts.TryGetValue(grid, out var cells)) roofCellLifts[grid] = cells = FoundationRoofCellLift(foundation, grid);
+            return cells?[row * grid.Size + column] ?? 0f;
+        }
+        float AvatarElevation(float x, float y, int level) => ClampedElevation(x, y) + Lift(x, y, level);
+        float WallMountExtra(int flags2, int placement, int direction, float x, float y, int level) =>
+            StoryFoundation(level) is not { } mounted || (flags2 & 0xc000) == 0
+                ? 0f
+                : MathF.Max(0f, mounted.WallObjectLift((int)MathF.Floor(x), (int)MathF.Floor(y), direction, placement) - Lift(x, y, level));
         HashSet<int> nonInteractiveIds = [];
 
         var terrain = animating ? null! : prevStatic is not null ? prevStatic.UnshiftedTerrain! : new List<TerrainVertex>();
@@ -209,7 +231,7 @@ internal static partial class SceneExporter
             if (floorArtwork is null || shadowId is < 0 or > 255 || attenuation >= 0xf8 || zoom is < 1 or > 3) return null;
             var key = (shadowId, attenuation, zoom);
             if (floorShadowTextures.TryGetValue(key, out var cached)) return cached;
-            if (floorShadowBytesCache.Count > 256) floorShadowBytesCache.Clear();
+            TrimCacheIfNeeded(floorShadowBytesCache, 512);
             var cachedPixels = floorShadowBytesCache.GetOrAdd((floorArtwork, shadowId, attenuation, zoom), static k =>
             {
                 var (artwork, sId, atten, z) = k;
@@ -294,7 +316,7 @@ internal static partial class SceneExporter
             kept.CutawayRaiseHoveredWalls == raiseHoveredWalls &&
             CutawayRoomsSequenceEqual(kept.CutawayRooms, cutawayRooms)
             ? kept.CutawayMask
-            : ComputeCutawayMask(rooms, camera, lotSize, wallMode, cutawayTile, cutawayRooms, cutawaySim, cutawayZoom, heights, baseHeight, raiseHoveredWalls, viewWallsForMask);
+            : ComputeCutawayMask(rooms, camera, lotSize, wallMode, cutawayTile, cutawayRooms, cutawaySim, cutawayZoom, heights, baseHeight, raiseHoveredWalls, viewWallsForMask, foundation);
 
         bool IsCutawayPair(int x1, int y1, int x2, int y2) =>
             cutawayMask is not null &&
@@ -356,6 +378,7 @@ internal static partial class SceneExporter
 
         int totalLotStories = 0;
         Dictionary<int, RoofGrid>? prebuiltRoofGrids = null;
+        Dictionary<int, LotRoofCoverage>? prebuiltRoofCoverage = null;
         float thumbFootprintMinX = float.MaxValue;
         float thumbFootprintMaxX = float.MinValue;
         float thumbFootprintMinY = float.MaxValue;
@@ -591,6 +614,8 @@ internal static partial class SceneExporter
             var darkGreen = TerrainColors.DarkGreen[terrainType];
             var darkBrown = TerrainColors.DarkBrown[terrainType];
             var darkColor = TerrainColor.Lerp(darkGreen, darkBrown, blend);
+            if (fanGround is not null && terrainType != 7)
+                (lightColor, darkColor) = fanGround.Colors(blend, (int)x, (int)y);
             var avgDotSq = (TileTri0(cellX - 1, cellY - 1) + TileTri1(cellX - 1, cellY - 1)
                 + TileTri0(cellX, cellY - 1) + TileTri1(cellX - 1, cellY)
                 + TileTri0(cellX, cellY) + TileTri1(cellX, cellY)) / 6f;
@@ -617,6 +642,13 @@ internal static partial class SceneExporter
             var right = terrainPoint(x + 1, y);
             var bottom = terrainPoint(x + 1, y + 1);
             var left = terrainPoint(x, y + 1);
+            if (foundation?.IsWholeFoundation(x, y) == true && TileTop(x, y) is var raisedTerrain and > 0)
+            {
+                top = top with { Y = top.Y - raisedTerrain };
+                right = right with { Y = right.Y - raisedTerrain };
+                bottom = bottom with { Y = bottom.Y - raisedTerrain };
+                left = left with { Y = left.Y - raisedTerrain };
+            }
             if (lotThumbnail)
             {
                 float cMinX = MathF.Min(MathF.Min(top.X, right.X), MathF.Min(bottom.X, left.X));
@@ -640,11 +672,12 @@ internal static partial class SceneExporter
             var floorWalls = ReadWalls(lot, floorLevel);
             var floorRooms = world.LotRoomMaps.TryGetValue(floorLevel, out var floorRoomMap) ? floorRoomMap : null;
             var levelOffset = (floorLevel - 1) * EntityTransform.StoryHeight * 40;
-            Vertex Corner(float cornerX, float cornerY, float u, float v, ushort pattern)
+            Vertex Corner(float cornerX, float cornerY, float u, float v, ushort pattern, float lift)
             {
-                var elevation = Elevation(cornerX, cornerY) + levelOffset;
+                var elevation = Elevation(cornerX, cornerY) + levelOffset + lift;
                 var point = camera.Project(cornerX, cornerY, elevation);
-                var depth = floorLevel == 1 && pattern != 65535 ? 1 : camera.Depth(cornerX, cornerY, elevation / 40);
+                var depth = floorLevel == 1 && pattern != 65535 && lift == 0 ? 1
+                    : camera.Depth(cornerX, cornerY, elevation / 40) + (pattern < 65534 ? SceneDepth.FloorBias : 0f);
                 var rotatedUv = camera.TexturePoint(u, v);
                 if (pattern is >= 9 and <= 11)
                     rotatedUv = camera.Orientation % 2 == 0 ? new(u, v) : new(1 - v, 1 - u);
@@ -656,11 +689,12 @@ internal static partial class SceneExporter
                         2 => new(1 - u, 1 - v),
                         _ => new(v, 1 - u)
                     };
-                return new Vertex(point.X, point.Y, depth, rotatedUv.X, rotatedUv.Y, 0, 1, 0);
+                return new Vertex(point.X, point.Y - (floorLevel > 1 ? 0.5f : 0f), depth, rotatedUv.X, rotatedUv.Y, 0, 1, 0);
             }
             void EmitFloor(int tileX, int tileY, ushort pattern, int half, (int Dx, int Dy, float U, float V)[] corners, int? room)
             {
                 if (!HasFloorArtwork(pattern)) return;
+                if (floorLevel == 1 && foundation?.IsSteps(tileX, tileY) == true) return;
                 int texture;
                 int nearTexture;
                 int farTexture;
@@ -718,13 +752,15 @@ internal static partial class SceneExporter
                     nearTexture = FloorTexture(pattern, 2);
                     farTexture = FloorTexture(pattern, 0);
                 }
-                var vertices = corners.Select(c => Corner(tileX + c.Dx, tileY + c.Dy, c.U, c.V, pattern)).ToArray();
+                var lift = StoryFoundation(floorLevel)?.HalfLift(tileX, tileY, half) ?? 0f;
+                var vertices = corners.Select(c => Corner(tileX + c.Dx, tileY + c.Dy, c.U, c.V, pattern, lift)).ToArray();
                 var depth = camera.DepthOrder(tileX + 0.5f, tileY + 0.5f);
                 meshes.Add(new Mesh(texture, 0, depth, vertices, floorLevel, room, Unlit: true,
                     Floor: new FloorSurface(tileX, tileY, pattern, half, floorLevel, water),
                     NearTexture: nearTexture >= 0 ? nearTexture : null,
                     FarTexture: farTexture >= 0 ? farTexture : null,
-                    Layer: 0));
+                    Layer: 0,
+                    Raised: floorLevel == 1 && lift > 0 ? true : null));
                 foreach (var vertex in vertices) meshVertices.Add((vertex, tileX, tileY));
             }
             for (var y = 0; y < lotSize; y++)
@@ -1134,6 +1170,45 @@ internal static partial class SceneExporter
             waterTextures.Add(key, waterResult);
             return waterResult;
         }
+        if (foundation is not null)
+        {
+            var foundationSides = new Dictionary<(ushort Pattern, bool Descending), FoundationSide?>();
+            FoundationSide? FoundationSideTexture(ushort pattern, bool descending)
+            {
+                if (foundationSides.TryGetValue((pattern, descending), out var cached)) return cached;
+                FoundationSide? result = null;
+                for (var attempt = 0; attempt < 4 && result is null; attempt++)
+                {
+                    var art = ResolveWallTexture(wallArtwork, gameRoot, lotWallMap, dynamicWallFiles, pattern, WallStyleArt.Base(1),
+                        attempt & 1, false, 2, textures, files, wallTextures, missingResources);
+                    if (art < 0 || !files.TryGetValue(textures[art].File, out var rgba)) continue;
+                    if (FlattenWallFace(rgba, textures[art].Width, textures[art].Height, attempt < 2 ? descending : null) is not { } flat) continue;
+                    var name = $"foundation-side-{pattern}-{(descending ? 1 : 0)}.rgba";
+                    files[name] = flat.Bytes;
+                    result = new FoundationSide(textures.Count, EntityTransform.StoryHeight * flat.StoryFraction);
+                    textures.Add(new Texture(name, flat.Width, flat.Height, "rgba"));
+                }
+                foundationSides[(pattern, descending)] = result;
+                return result;
+            }
+            var groundRooms = world.LotRoomMaps.TryGetValue(1, out var groundRoomMap) ? groundRoomMap : null;
+            var groundWalls = ReadWalls(lot, 1);
+            bool Walled(int x, int y, int direction)
+            {
+                if (groundWalls is null || x < 0 || y < 0 || x >= lotSize || y >= lotSize) return false;
+                if (direction < 0) return (groundWalls.Element(x, y)[0] & 0x30) != 0 && IsSolidWallStyle(WallStyle1(groundWalls.Element(x, y)));
+                var (dx, dy) = LotFoundation.Directions[direction];
+                var (ownerX, ownerY, side) = EdgeOwner(x, y, x + dx, y + dy);
+                if (ownerX < 0 || ownerY < 0 || ownerX >= lotSize || ownerY >= lotSize) return false;
+                var owner = groundWalls.Element(ownerX, ownerY);
+                return (owner[0] & (side == 0 ? 1 : 2)) != 0 && IsSolidWallStyle(side == 0 ? WallStyle0(owner) : WallStyle1(owner));
+            }
+            var nearTop = FloorTexture(FoundationTopPattern, 2);
+            var farTop = FloorTexture(FoundationTopPattern, 0);
+            EmitFoundations(foundation, camera, lotSize, Elevation,
+                new FoundationTop(FloorTexture(FoundationTopPattern, 1), nearTop >= 0 ? nearTop : null, farTop >= 0 ? farTop : null),
+                FoundationSideTexture, (x, y) => (int?)groundRooms?.RoomAt(x, y), (x, y) => (int?)groundRooms?.RoomAtPosition(x, y), IsInThumbnailLot, Walled, meshes, meshVertices);
+        }
         exportedStaticMeshes = meshes.Count == 0 ? Array.Empty<Mesh>() : meshes.ToArray();
         }
 
@@ -1256,8 +1331,9 @@ internal static partial class SceneExporter
                 prebuiltRoofGrids[buildLevel] = builtGrid;
                 upperRoof = builtGrid;
             }
+            prebuiltRoofCoverage = LotRoofCoverage.Build(lot, totalLotStories, world.WalkOrder, prebuiltRoofGrids);
         }
-        bool IsJunctionCoveredByRoof(RoofGrid? rGrid, int sx, int sy, int srcFlags)
+        bool IsJunctionCoveredByRoof(LotRoofCoverage? rGrid, int sx, int sy, int srcFlags)
         {
             if (rGrid is null || srcFlags == 0) return false;
             bool Cell(int r, int c) => (uint)r < (uint)rGrid.Size && (uint)c < (uint)rGrid.Size && rGrid.Has(r, c);
@@ -1363,6 +1439,25 @@ internal static partial class SceneExporter
             }
             return UpperFloorTouchesSide(x, y, 1) || UpperFloorTouchesSide(x, y - 1, 3);
         }
+        HashSet<(int Side, int X, int Y)>? gableWallEdges = null;
+        if (roofsVisible && prebuiltRoofCoverage is not null && prebuiltRoofCoverage.TryGetValue(wallLevel, out var wallLevelRoofCoverage) && wallLevelRoofCoverage.Roofs.Count > 0)
+        {
+            var wallLevelPitch = LotRoof.Read(lot).Pitch;
+            gableWallEdges = [];
+            foreach (var roof in wallLevelRoofCoverage.Roofs)
+            {
+                if (roof.Shape == RoofShape.Dormer) continue;
+                foreach (var face in wallLevelRoofCoverage.Shape(roof, wallLevelPitch).Walls)
+                {
+                    if (face.Vertices.Length == 0) continue;
+                    if (face.OutwardX != 0)
+                        for (var along = face.From; along < face.To; along++) gableWallEdges.Add((0, face.Line, along));
+                    else if (face.OutwardY != 0)
+                        for (var along = face.From; along < face.To; along++) gableWallEdges.Add((1, along, face.Line));
+                }
+            }
+        }
+        bool CoveredByGableSide(int side, int x, int y) => gableWallEdges is not null && gableWallEdges.Contains((side, x, y));
         bool CoveredByUpperDiagonal(int x, int y, int diag)
         {
             if (wallLevel >= viewLevel) return false;
@@ -1370,11 +1465,23 @@ internal static partial class SceneExporter
             {
                 var uTile = upperWalls.Element(x, y);
                 var uStyle1 = WallStyle1(uTile);
-                if ((uTile[0] & 0x30) == diag && uStyle1 is not (2 or 12 or 13 or 14) &&
+                if ((uTile[0] & 0x30) == diag && IsSolidWallStyle(uStyle1) &&
                     !((upperForcedDown || (upperCutaway && cutawayMask is not null && cutawayMask[y * lotSize + x])) && IsUpperDoorEdge(x, y, 1, uStyle1)))
                     return true;
             }
             return UpperFloorTouchesSide(x, y, 4);
+        }
+        bool UpperWallMeetsVertex(int vx, int vy)
+        {
+            if (upperWalls is null) return false;
+            int Segments(int tx, int ty) =>
+                tx >= 0 && ty >= 0 && tx < upperWalls.Rows && ty < upperWalls.Width && tx < lotSize && ty < lotSize
+                    ? upperWalls.Element(tx, ty)[0]
+                    : 0;
+            return (Segments(vx, vy) & 0x23) != 0
+                || (Segments(vx, vy - 1) & 0x11) != 0
+                || (Segments(vx - 1, vy) & 0x12) != 0
+                || (Segments(vx - 1, vy - 1) & 0x20) != 0;
         }
         Lap("wallsLevel");
         for (var y = 0; y < lotSize; y++)
@@ -1399,7 +1506,7 @@ internal static partial class SceneExporter
                     var targetJunctions = segDown ? downJunctions : upJunctions;
                     targetJunctions[y * Size + x] |= 4;
                     if (y + 1 < lotSize) targetJunctions[(y + 1) * Size + x] |= 1;
-                    if (!segDown && !ReferenceEquals(topUpJunctions, upJunctions) && !CoveredByUpperSide0(x, y))
+                    if (!segDown && !ReferenceEquals(topUpJunctions, upJunctions) && !CoveredByUpperSide0(x, y) && !CoveredByGableSide(0, x, y))
                     {
                         topUpJunctions[y * Size + x] |= 4;
                         if (y + 1 < lotSize) topUpJunctions[(y + 1) * Size + x] |= 1;
@@ -1416,7 +1523,7 @@ internal static partial class SceneExporter
                     var targetJunctions = segDown ? downJunctions : upJunctions;
                     targetJunctions[y * Size + x] |= 8;
                     if (x + 1 < lotSize) targetJunctions[y * Size + x + 1] |= 2;
-                    if (!segDown && !ReferenceEquals(topUpJunctions, upJunctions) && !CoveredByUpperSide1(x, y))
+                    if (!segDown && !ReferenceEquals(topUpJunctions, upJunctions) && !CoveredByUpperSide1(x, y) && !CoveredByGableSide(1, x, y))
                     {
                         topUpJunctions[y * Size + x] |= 8;
                         if (x + 1 < lotSize) topUpJunctions[y * Size + x + 1] |= 2;
@@ -1425,7 +1532,7 @@ internal static partial class SceneExporter
             }
 
             var diag = segments & 0x30;
-            if (diag is 0x20 or 0x10 && style1 is not (2 or 12 or 13 or 14) && IsInThumbnailLot(x, y))
+            if (diag is 0x20 or 0x10 && IsSolidWallStyle(style1) && IsInThumbnailLot(x, y))
             {
                 if (wallLevel == viewLevel)
                     cutawayDiagonalTiles!.Add((x, y));
@@ -1493,17 +1600,20 @@ internal static partial class SceneExporter
                 var pattern = WallPattern(sourceTile, patternSlot);
                 var storedStyle = side == 0 ? WallStyle0(owner) : WallStyle1(owner);
                 var style = NormalizedWallStyle(storedStyle);
-                var faceDown = down || (style == 1 && Cutaway(neighbourX, neighbourY));
+                var faceDown = style != ScaffoldWallStyle && (down || (style == 1 && Cutaway(neighbourX, neighbourY)));
                 if (faceDown && IsDoorEdge(ownerX, ownerY, side, storedStyle)) return;
                 var sealTop = !faceDown && style == 1 &&
-                    (side == 0 ? CoveredByUpperSide0(ownerX, ownerY) : CoveredByUpperSide1(ownerX, ownerY));
+                    (side == 0
+                        ? CoveredByUpperSide0(ownerX, ownerY) || CoveredByGableSide(0, ownerX, ownerY)
+                        : CoveredByUpperSide1(ownerX, ownerY) || CoveredByGableSide(1, ownerX, ownerY));
                 var objectStyle = objectStyles.GetValueOrDefault((wallLevel, ownerX, ownerY, side));
                 var wallStyle = faceDown && IsWindowEdge(ownerX, ownerY, side, storedStyle)
                     ? WallStyleArt.Base(1)
                     : ResolveWallStyle(style, objectStyle);
                 var texture = WallTexture(pattern, wallStyle, face, faceDown, 1, sealTop);
                 if (texture < 0) return;
-                var altitude = Elevation(sourceX, sourceY) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
+                var altitude = (Elevation(sourceX, sourceY) + EdgeLift(sourceX, sourceY, neighbourX, neighbourY, wallLevel)) / 40f +
+                    (wallLevel - 1) * EntityTransform.StoryHeight;
                 var interval = camera.SpriteDepthCamera(u, v, altitude);
                 var point = camera.ProjectCamera(u, v, altitude * 40);
                 var rectangle = WallRectangles[face];
@@ -1544,9 +1654,9 @@ internal static partial class SceneExporter
                 var leftPattern = secondaryPattern != 0 ? secondaryPattern : primaryPattern;
                 var storedStyle = WallStyle1(owner);
                 var style = storedStyle;
-                var diagDown = down || (wallLevel == viewLevel && style is not (2 or 12 or 13 or 14) && cutawayMask is not null && cutawayMask[sourceY * lotSize + sourceX]);
+                var diagDown = style != ScaffoldWallStyle && (down || (wallLevel == viewLevel && IsSolidWallStyle(style) && cutawayMask is not null && cutawayMask[sourceY * lotSize + sourceX]));
                 if (diagDown && IsDoorEdge(sourceX, sourceY, 1, storedStyle)) return;
-                var sealTop = !diagDown && style is not (2 or 12 or 13 or 14) &&
+                var sealTop = !diagDown && IsSolidWallStyle(style) &&
                     CoveredByUpperDiagonal(sourceX, sourceY, sourceDiag);
                 var extraDiagTop = face == 3 && sealTop ? 2 : 0;
                 var objectStyle = objectStyles.GetValueOrDefault((wallLevel, sourceX, sourceY, 1));
@@ -1568,7 +1678,7 @@ internal static partial class SceneExporter
                 }
                 var texture = DiagTexture(1);
                 if (texture < 0) return;
-                var altitude = Elevation(sourceX, sourceY) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
+                var altitude = (Elevation(sourceX, sourceY) + TileTop(sourceX, sourceY, wallLevel)) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
                 var interval = camera.SpriteDepthCamera(u, v, altitude);
                 var point = camera.ProjectCamera(u, v, altitude * 40);
                 var rectangle = WallRectangles[face];
@@ -1617,6 +1727,7 @@ internal static partial class SceneExporter
                 ushort pattern;
                 int? capRoom;
                 var sealCapTop = false;
+                var capLift = TileTop(patTileX, patTileY, wallLevel);
                 if (spec.PatKind == 2)
                 {
                     var diagOwner = walls.Element(patTileX, patTileY);
@@ -1644,9 +1755,12 @@ internal static partial class SceneExporter
                     if (ownerX < 0 || ownerY < 0 || ownerX >= lotSize || ownerY >= lotSize ||
                         ownerX >= walls.Rows || ownerY >= walls.Width)
                         return;
+                    capLift = EdgeLift(patTileX, patTileY, neighX, neighY, wallLevel);
                     var edgeOwner = walls.Element(ownerX, ownerY);
                     if ((edgeOwner[0] & (side == 0 ? 1 : 2)) == 0) return;
-                    sealCapTop = !isDown && (side == 0 ? CoveredByUpperSide0(ownerX, ownerY) : CoveredByUpperSide1(ownerX, ownerY));
+                    sealCapTop = !isDown && (side == 0
+                        ? CoveredByUpperSide0(ownerX, ownerY) || CoveredByGableSide(0, ownerX, ownerY)
+                        : CoveredByUpperSide1(ownerX, ownerY) || CoveredByGableSide(1, ownerX, ownerY));
                     var patTile = walls.Element(patTileX, patTileY);
                     var patternSlot = neighX < patTileX ? 4 : neighX > patTileX ? 7 : neighY < patTileY ? 5 : 6;
                     pattern = WallPattern(patTile, patternSlot);
@@ -1667,7 +1781,7 @@ internal static partial class SceneExporter
                 if (fullTexture < 0) return;
                 var endTexture = WallStrip(fullTexture, spec.MedW, spec.Right);
                 var depthTexture = WallStrip(ArchitectureDepth(spec.ArtFace + 4, fullTexture), spec.MedW, spec.Right);
-                var endAltitude = Elevation(sourceX, sourceY) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
+                var endAltitude = (Elevation(sourceX, sourceY) + capLift) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
                 var endPoint = camera.ProjectCamera(spec.EndU, spec.EndV, endAltitude * 40);
                 var rect = WallRectangles[spec.ArtFace];
                 var stripX = spec.Right ? rect.Width - spec.MedW : 0;
@@ -1703,7 +1817,7 @@ internal static partial class SceneExporter
                 var useDownSheet = isDown && (flags & 0x50) == 0;
                 var texture = JunctionTexture(1, frameIndex, useDownSheet);
                 if (texture < 0) return;
-                var floorAltitude = Elevation(sourceX, sourceY) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
+                var floorAltitude = (Elevation(sourceX, sourceY) + (StoryFoundation(wallLevel)?.VertexLift(sourceX, sourceY) ?? 0f)) / 40f + (wallLevel - 1) * EntityTransform.StoryHeight;
                 var altitude = floorAltitude + (isDown ? 0.3f : EntityTransform.StoryHeight);
                 var corner = camera.CameraPoint(sourceX, sourceY);
                 var hasQuadrantMask = isDown && wallArtwork?.Find(ResourceType.Spr1, 6145) is not null;
@@ -1722,8 +1836,8 @@ internal static partial class SceneExporter
                 var junctionRoom = wallRooms is not null && sourceX >= 0 && sourceY >= 0 && sourceX < wallRooms.Width && sourceY < wallRooms.Height
                     ? (int?)wallRooms.RoomAt(sourceX, sourceY)
                     : (wallRooms is not null ? RoomMap.NoRoom : 1);
-                bool roofedJunction = !isDown && prebuiltRoofGrids is not null
-                    && prebuiltRoofGrids.TryGetValue(wallLevel, out var levelRoofGrid)
+                bool roofedJunction = !isDown && prebuiltRoofCoverage is not null
+                    && prebuiltRoofCoverage.TryGetValue(wallLevel, out var levelRoofGrid)
                     && IsJunctionCoveredByRoof(levelRoofGrid, sourceX, sourceY, sourceFlags);
                 sprites.Add(new SceneSprite(texture, point.X - 32, point.Y - (isDown ? 15 : 13), 64, 32, false, 0,
                     camera.DepthOrderCamera(corner.X, corner.Y) - 0.5f, 1, JunctionDepth(1, 19, texture),
@@ -1744,7 +1858,9 @@ internal static partial class SceneExporter
             if (downJunctionFlags != 0)
                 AddVertexCap(downJunctionFlags | upJunctionFlags, isDown: true, mixedDown: upJunctionFlags != 0, requiredArmMask: downJunctionFlags);
             AddJunction(rawDownJunction, isDown: true);
-            AddJunction(topUpJunctions[sourceY * Size + sourceX], isDown: false);
+            var rawTopJunction = topUpJunctions[sourceY * Size + sourceX];
+            if (!(System.Numerics.BitOperations.IsPow2(rawTopJunction) && UpperWallMeetsVertex(sourceX, sourceY)))
+                AddJunction(rawTopJunction, isDown: false);
 
             int WallTexture(ushort pattern, WallStyleArt styleArt, int frame, bool down, int zoom, bool sealTop = false) =>
                 ResolveWallTexture(wallArtwork, gameRoot, lotWallMap, dynamicWallFiles, pattern, styleArt,
@@ -1827,7 +1943,7 @@ internal static partial class SceneExporter
                 var parent = ContainmentParent(world, person);
                 if (world.OffLotTransit.TryGetApproachingPersonVisual(person.Id, animating ? subTickAlpha : 0f, out var appPos, out var appDir))
                 {
-                    var appAlt = (person.Position.Height - 1) * EntityTransform.StoryHeight + ClampedElevation(appPos.X, appPos.Y) / 40f;
+                    var appAlt = (person.Position.Height - 1) * EntityTransform.StoryHeight + AvatarElevation(appPos.X, appPos.Y, person.Position.Height) / 40f;
                     attachmentRoot = new System.Numerics.Vector3(appPos.X, appPos.Y, appAlt);
                     inheritedRootDirection = appDir;
                     if (appPos.X < 1.1f || appPos.Y < 1.1f || appPos.X > lotSize - 1.1f || appPos.Y > lotSize - 1.1f)
@@ -1874,7 +1990,7 @@ internal static partial class SceneExporter
                                 ? 3
                                 : 0;
 
-                var built = avatarGeometry.Build(person, person.Position.Height, cameraOrientation, ClampedElevation,
+                var built = avatarGeometry.Build(person, person.Position.Height, cameraOrientation, (x, y) => AvatarElevation(x, y, person.Position.Height),
                     camera, attachmentRoot: attachmentRoot, inheritedRootDirection: inheritedRootDirection,
                     headIndicatorKind: headIndicatorKind, subTickAlpha: animating ? subTickAlpha : 0f, updates: updates,
                     careerHost: world.CareerHost, heldPropGuids: heldPropGuidsByPerson?.GetValueOrDefault(person.Id),
@@ -1903,7 +2019,8 @@ internal static partial class SceneExporter
                 var container = ContainmentParent(world, entity) ??
                     (entity[ObjectData.ContainerId] != 0 ? world.ObjectById(entity[ObjectData.ContainerId]) : null);
                 var position = ResolveObjectPosition(entity, container,
-                    RootPosition,
+                    tile => RootPosition(tile) + new Vector3(0f, 0f, WallMountExtra(unchecked((ushort)entity[ObjectData.FlagField2]),
+                        entity[ObjectData.WallPlacementFlags], entity[ObjectData.Direction], tile.X / 16f, tile.Y / 16f, tile.Height) / 40f),
                     (person) => avatarParts.ContainsKey(person.Id)
                         ? avatarGeometry.HeadPosition(person) ?? SlotPosition(person, 1)
                         : SlotPosition(person, 1),
@@ -1924,7 +2041,7 @@ internal static partial class SceneExporter
         }
         Vector3 RootPosition(ObjectPosition tile) =>
             new(tile.X / 16f, tile.Y / 16f,
-                (tile.Height - 1) * EntityTransform.StoryHeight + Elevation(tile.X / 16f + 0.5f, tile.Y / 16f + 0.5f) / 40);
+                (tile.Height - 1) * EntityTransform.StoryHeight + (Elevation(tile.X / 16f + 0.5f, tile.Y / 16f + 0.5f) + Lift(tile.X / 16f, tile.Y / 16f, tile.Height)) / 40);
         Vector3 SlotPosition(XObject container, int index)
         {
             var origin = ObjectPosition(container);
@@ -1999,7 +2116,7 @@ internal static partial class SceneExporter
             kept.CachedNonCarriedObjectSprites is not null &&
             kept.CachedSubTickLights is not null &&
             kept.CachedSubTickWindows is not null;
-        var voxelStamps = !useSubTickCache ? new List<VoxelStamp>(kept.CachedVoxelStamps?.Length ?? 64) : null;
+        var voxelStamps = !useSubTickCache && includeVoxelMap && !lotThumbnail ? new List<VoxelStamp>(kept.CachedVoxelStamps?.Length ?? 64) : null;
         var dynamicShadowIds = animating ? kept.DynamicShadowObjectIds : new HashSet<short>();
         var prevObjectPositions = animating ? kept.LastObjectPositions : null;
         var nextObjectPositions = !useSubTickCache ? new Dictionary<short, (int X, int Y, int Height)>() : null;
@@ -2025,7 +2142,7 @@ internal static partial class SceneExporter
         {
             var origin = explicitOrigin ?? (source is null
                 ? new Vector3(tileX, tileY,
-                    (level - 1) * EntityTransform.StoryHeight + ClampedElevation(tileX + 0.5f, tileY + 0.5f) / 40)
+                    (level - 1) * EntityTransform.StoryHeight + (ClampedElevation(tileX + 0.5f, tileY + 0.5f) + Lift(tileX, tileY, level)) / 40)
                 : ObjectPosition(source));
             var contained = IsHierarchyContained(source);
             var objectRooms = world.LotRoomMaps.GetValueOrDefault(level);
@@ -2242,7 +2359,7 @@ internal static partial class SceneExporter
                         entry.Definition[ObjdField.Type] is 2 or 9)
                         return null;
                     var altitude = (level - 1) * EntityTransform.StoryHeight +
-                                   Elevation(origin.X + 0.5f, origin.Y + 0.5f) / 40f;
+                                   (Elevation(origin.X + 0.5f, origin.Y + 0.5f) + Lift(origin.X, origin.Y, level)) / 40f;
                     var absolute = FloorShadowAt(shadowId, shadowBrightness, shadowLightByte, zoom,
                         origin.X, origin.Y, altitude);
                     return absolute is null ? null : absolute with { X = absolute.X - spriteX, Y = absolute.Y - spriteY };
@@ -2480,7 +2597,7 @@ internal static partial class SceneExporter
                     }
                     else if (bitmap is null && isPerson &&
                         world.WalkOrder.OfType<XPerson>().FirstOrDefault(p => unchecked((uint)(p.TypeRecord?.Key ?? 0)) == selectorGuid) is { } speechPerson &&
-                        avatarGeometry.BuildHeadMeshes(speechPerson, speechPerson.Position.Height, camera.Orientation, Elevation, camera) is { Count: > 0 } headMeshes)
+                        avatarGeometry.BuildHeadMeshes(speechPerson, speechPerson.Position.Height, camera.Orientation, (x, y) => AvatarElevation(x, y, speechPerson.Position.Height), camera) is { Count: > 0 } headMeshes)
                     {
                         (width, height, rgba) = SimPortrait.SpeechIcon(headMeshes, iconSize);
                         KeySpeechBitmapTransparency(width, height, rgba, isPerson: true);
@@ -2678,7 +2795,10 @@ internal static partial class SceneExporter
                             door.Flags2 != 0 ? door.Flags2 : 0xc000, door.WallPlacement, door.Direction, unresetPortalFallback: true))
                         continue;
                     EmitObject(door.Entry, door.Guid, door.Id, door.X, door.Y, door.Level, door.Direction,
-                        door.Graphic, door.DynamicSpriteFlags, suppressVoxelStamp: lotThumbnail);
+                        door.Graphic, door.DynamicSpriteFlags, suppressVoxelStamp: lotThumbnail,
+                        explicitOrigin: new Vector3(door.X, door.Y, (door.Level - 1) * EntityTransform.StoryHeight +
+                            (ClampedElevation(door.X + 0.5f, door.Y + 0.5f) + Lift(door.X, door.Y, door.Level) +
+                             WallMountExtra(door.Flags2 != 0 ? door.Flags2 : 0xc000, door.WallPlacement, door.Direction, door.X, door.Y, door.Level)) / 40));
                 }
             }
             if (animating && directAnimation)
@@ -2755,7 +2875,7 @@ internal static partial class SceneExporter
             var tileY = avatarAnchor.Y;
             var rootTileX = person.Position.X / 16f;
             var rootTileY = person.Position.Y / 16f;
-            var rootAlt = (personLevel - 1) * EntityTransform.StoryHeight + Elevation(rootTileX + 0.5f, rootTileY + 0.5f) / 40f;
+            var rootAlt = (personLevel - 1) * EntityTransform.StoryHeight + (Elevation(rootTileX + 0.5f, rootTileY + 0.5f) + Lift(rootTileX, rootTileY, personLevel)) / 40f;
             var basePt = camera.Project(rootTileX, rootTileY, rootAlt * 40f);
             personBasePoints[person.Id] = (basePt.X, basePt.Y, Math.Min(personLevel, viewLevel));
             if (person.RuntimeSlots.Count > 0 &&
@@ -2789,7 +2909,7 @@ internal static partial class SceneExporter
             if (house != 99 && parts.Count > 0 && person[PersonData.Sitting] == 0 && !person.AnimatorPoolTile &&
                 (person[ObjectData.Flags] & 4) == 0 && !isGhostOrLivingGhost)
             {
-                var groundAltitude = (personLevel - 1) * EntityTransform.StoryHeight + ClampedElevation(tileX, tileY) / 40f;
+                var groundAltitude = (personLevel - 1) * EntityTransform.StoryHeight + AvatarElevation(tileX, tileY, personLevel) / 40f;
                 var personShadowLight = TileSpriteLightByte(ResolveSubtileRoom(personRooms, tileX, tileY, person));
                 var shadowScale = person[PersonData.Gender] >= 2 || PersonAgeCategory.IsChild(person[PersonData.PersonAge])
                     ? 0.78f
@@ -2957,42 +3077,409 @@ internal static partial class SceneExporter
                         upperRoof = builtGrid;
                     }
                 }
+                var roofPlan = LotRoofPlan.Read(lot);
+                var gableMaterial = new RoofSurface("gable", (uint)styleIndex, settings.Pitch, Path.GetFileName(roofPath));
+                var gableTextures = new Dictionary<(ushort Pattern, bool Descending), int>();
+                var roofWallArrays = new Dictionary<int, LotArray?>();
+                var gableWallHeights = new Dictionary<int, float>();
+                var gableFeet = new Dictionary<int, int[]>();
+                var slantedSidings = new Dictionary<int, int>();
+                IffFile? gableWallArtwork = null;
+                Dictionary<ushort, string>? gableWallMap = null;
+                var gableWallTextures = exportedWallTextures ?? [];
+                void EmitRoofTriangles(IReadOnlyList<(Vector3 Position, float U, float V)> placed, List<Vertex> output, int level, float extraBias = 0f, bool flushWall = false)
+                {
+                    for (var index = 0; index + 2 < placed.Count; index += 3)
+                    {
+                        var normal = Vector3.Cross(placed[index + 1].Position - placed[index].Position,
+                            placed[index + 2].Position - placed[index].Position);
+                        if (normal.LengthSquared() > 0) normal = Vector3.Normalize(normal);
+                        else normal = Vector3.UnitY;
+                        normal = camera.CameraNormal(normal);
+                        for (var corner = 0; corner < 3; corner++)
+                        {
+                            var vertex = placed[index + corner];
+                            var point = camera.Project(vertex.Position.X, vertex.Position.Z, vertex.Position.Y * 40);
+                            var roofDepthBias = (flushWall ? -0.0002f : (level == totalStories ? 0.0045f : 0.0018f)) + extraBias;
+                            var roofDepth = MathF.Max(0.001f, camera.Depth(vertex.Position.X, vertex.Position.Z, vertex.Position.Y) - roofDepthBias);
+                            var output1 = new Vertex(point.X, point.Y, roofDepth,
+                                vertex.U, vertex.V, normal.X, normal.Y, normal.Z);
+                            output.Add(output1);
+                            meshVertices.Add((output1, Math.Clamp((int)vertex.Position.X, 0, lotSize - 1), Math.Clamp((int)vertex.Position.Z, 0, lotSize - 1)));
+                        }
+                    }
+                }
+                ushort? GablePattern(int level, RoofWallFace face)
+                {
+                    if (!roofWallArrays.TryGetValue(level, out var levelWalls))
+                        roofWallArrays[level] = levelWalls = ReadWalls(lot, level);
+                    if (levelWalls is null) return null;
+                    var counts = new Dictionary<ushort, int>();
+                    for (var along = face.From; along < face.To; along++)
+                    {
+                        var (outsideX, outsideY, insideX, insideY) = face.OutwardX != 0
+                            ? (face.OutwardX > 0 ? face.Line : face.Line - 1, along, face.OutwardX > 0 ? face.Line - 1 : face.Line, along)
+                            : (along, face.OutwardY > 0 ? face.Line : face.Line - 1, along, face.OutwardY > 0 ? face.Line - 1 : face.Line);
+                        if (outsideX < 0 || outsideY < 0 || insideX < 0 || insideY < 0 ||
+                            Math.Max(outsideX, insideX) >= levelWalls.Rows || Math.Max(outsideY, insideY) >= levelWalls.Width) continue;
+                        var (ownerX, ownerY, side) = EdgeOwner(outsideX, outsideY, insideX, insideY);
+                        if (ownerX < 0 || (levelWalls.Element(ownerX, ownerY)[0] & (side == 0 ? 1 : 2)) == 0) continue;
+                        if (NormalizedWallStyle(side == 0 ? WallStyle0(levelWalls.Element(ownerX, ownerY)) : WallStyle1(levelWalls.Element(ownerX, ownerY))) != 1) continue;
+                        var slot = insideX < outsideX ? 4 : insideX > outsideX ? 7 : insideY < outsideY ? 5 : 6;
+                        var pattern = WallPattern(levelWalls.Element(outsideX, outsideY), slot);
+                        counts[pattern] = counts.GetValueOrDefault(pattern) + 1;
+                    }
+                    return counts.Count == 0 ? null : counts.MaxBy(pair => pair.Value).Key;
+                }
+                ushort? ExteriorPattern(int level)
+                {
+                    if (!roofWallArrays.TryGetValue(level, out var levelWalls))
+                        roofWallArrays[level] = levelWalls = ReadWalls(lot, level);
+                    if (levelWalls is null || !world.LotRoomMaps.TryGetValue(level, out var rooms)) return null;
+                    bool Outside(int x, int y) => x >= 0 && y >= 0 && x < rooms.Width && y < rooms.Height &&
+                        rooms.RoomAt(x, y) is var room && (room == RoomMap.NoRoom || rooms.IsOutside(room));
+                    var counts = new Dictionary<ushort, int>();
+                    for (var x = 1; x < levelWalls.Rows; x++)
+                    for (var y = 1; y < levelWalls.Width; y++)
+                    foreach (var (otherX, otherY) in new[] { (x - 1, y), (x, y - 1) })
+                    {
+                        var (outsideX, outsideY, insideX, insideY) = Outside(x, y) && !Outside(otherX, otherY) ? (x, y, otherX, otherY)
+                            : Outside(otherX, otherY) && !Outside(x, y) ? (otherX, otherY, x, y) : (-1, -1, -1, -1);
+                        if (outsideX < 0) continue;
+                        var (ownerX, ownerY, side) = EdgeOwner(outsideX, outsideY, insideX, insideY);
+                        if (ownerX < 0 || (levelWalls.Element(ownerX, ownerY)[0] & (side == 0 ? 1 : 2)) == 0) continue;
+                        if (NormalizedWallStyle(side == 0 ? WallStyle0(levelWalls.Element(ownerX, ownerY)) : WallStyle1(levelWalls.Element(ownerX, ownerY))) != 1) continue;
+                        var slot = insideX < outsideX ? 4 : insideX > outsideX ? 7 : insideY < outsideY ? 5 : 6;
+                        var pattern = WallPattern(levelWalls.Element(outsideX, outsideY), slot);
+                        counts[pattern] = counts.GetValueOrDefault(pattern) + 1;
+                    }
+                    return counts.Count == 0 ? null : counts.MaxBy(pair => pair.Value).Key;
+                }
+                int GableTexture(ushort pattern, bool descending)
+                {
+                    if (gableTextures.TryGetValue((pattern, descending), out var cached)) return cached;
+                    var result = -1;
+                    for (var attempt = 0; attempt < 4 && result < 0; attempt++)
+                    {
+                        var face = attempt & 1;
+                        gableWallArtwork ??= FloorCatalog.TryOpenCoreIff(gameRoot, "walls.iff");
+                        gableWallMap ??= ReadLotMaterialMap(lot, WalmType);
+                        var art = ResolveWallTexture(gableWallArtwork, gameRoot, gableWallMap, DynamicWallEntries(gameRoot), pattern, WallStyleArt.Base(1),
+                            face, false, 2, textures, files, gableWallTextures, missingResources);
+                        if (art < 0 || !files.TryGetValue(textures[art].File, out var rgba)) continue;
+                        if (FlattenWallFace(rgba, textures[art].Width, textures[art].Height, attempt < 2 ? descending : null) is not { } flat) continue;
+                        var name = $"gable-{pattern}-{(descending ? 1 : 0)}.rgba";
+                        var siding = SeamlessSiding(flat.Bytes, flat.Width, flat.Height);
+                        var sidingRows = siding.Length / (flat.Width * 4);
+                        files[name] = siding;
+                        result = textures.Count;
+                        textures.Add(new Texture(name, flat.Width, sidingRows, "rgba"));
+                        if (attempt < 2) gableFeet[result] = flat.Feet;
+                        gableWallHeights[result] = sidingRows / (EntityTransform.StoryHeight * NearPixelsPerHeight * flat.Width / 64f);
+                    }
+                    gableTextures[(pattern, descending)] = result;
+                    return result;
+                }
+                int SlantedSiding(int siding, bool descending)
+                {
+                    if (slantedSidings.TryGetValue(siding, out var cached)) return cached;
+                    var flat = textures[siding];
+                    var result = siding;
+                    if (flat.Width == 64 && gableFeet.TryGetValue(siding, out var feet) && files.TryGetValue(flat.File, out var sidingBytes))
+                    {
+                        var (across, slanted) = SlantSiding(sidingBytes, flat.Width, flat.Height, feet, descending);
+                        var name = flat.File.Replace("gable-", "gable-slant-", StringComparison.Ordinal);
+                        files[name] = slanted;
+                        result = textures.Count;
+                        textures.Add(new Texture(name, across, flat.Height, "rgba"));
+                    }
+                    slantedSidings[siding] = result;
+                    return result;
+                }
+                var trimDepth = roofPlan.Trim.Depth();
+                var selectedRoof = LotRoofPlan.Selection(lot);
+                var erasingRoofs = LotRoofPlan.Erasing(lot);
+                var ghostRoof = LotRoofPlan.Ghost(lot);
+                float EdgeDepth(DrawnRoof roof) => roof.Edge switch
+                {
+                    null => trimDepth,
+                    RoofEdge.None => 0f,
+                    _ => LotRoofPlan.DefaultTrim.Depth(),
+                };
+                RoofTrimColor EdgeColor(DrawnRoof roof) => roof.Edge switch
+                {
+                    RoofEdge.White => RoofTrimColor.White,
+                    RoofEdge.Matching => RoofTrimColor.Matching,
+                    _ => roofPlan.TrimColor,
+                };
+                int? selectionFilm = null;
+                int SelectionFilm()
+                {
+                    if (selectionFilm is { } cached) return cached;
+                    files[RoofSelectionTexture] = Enumerable.Repeat((byte)255, 4 * 4 * 4).ToArray();
+                    selectionFilm = textures.Count;
+                    textures.Add(new Texture(RoofSelectionTexture, 4, 4, "rgba"));
+                    return selectionFilm.Value;
+                }
+                var boardTextures = new Dictionary<RoofTrimColor, int>();
+                int BoardTexture(RoofTrimColor color)
+                {
+                    if (boardTextures.TryGetValue(color, out var cached)) return cached;
+                    boardTextures[color] = -1;
+                    gableWallArtwork ??= FloorCatalog.TryOpenCoreIff(gameRoot, "walls.iff");
+                    gableWallMap ??= ReadLotMaterialMap(lot, WalmType);
+                    var art = ResolveWallTexture(gableWallArtwork, gameRoot, gableWallMap, DynamicWallEntries(gameRoot), RoofBoardPattern, WallStyleArt.Base(1),
+                        0, false, 2, textures, files, gableWallTextures, missingResources);
+                    if (art >= 0 && files.TryGetValue(textures[art].File, out var rgba) &&
+                        RoofBoardBand(rgba, textures[art].Width, textures[art].Height) is { } band)
+                    {
+                        var matching = color == RoofTrimColor.Matching;
+                        if (matching && AverageBmpColor(bytes) is { } roofColor) TintRoofBoard(band, roofColor);
+                        var name = matching ? $"roof-board-{styleIndex}.rgba" : "roof-board-white.rgba";
+                        files[name] = band;
+                        boardTextures[color] = textures.Count;
+                        textures.Add(new Texture(name, textures[art].Width, RoofBoardRows, "rgba"));
+                    }
+                    return boardTextures[color];
+                }
+                var dormerWindowArt = new Dictionary<uint, (int Width, int Height, byte[] Bytes)?>();
+                var dormerTextures = new Dictionary<(int Siding, uint Window), int>();
+                int DormerFrontTexture(int siding, uint window)
+                {
+                    if (dormerTextures.TryGetValue((siding, window), out var cached)) return cached;
+                    if (!dormerWindowArt.TryGetValue(window, out var art))
+                        dormerWindowArt[window] = art = registry.Find(window) is { } entry && ObjectCatalog.RenderWallObject(entry) is { } rendered
+                            ? FlattenWallObject(rendered.Canvas, rendered.Width, rendered.Height)
+                            : null;
+                    var result = siding;
+                    if (art is { } windowArt && files.TryGetValue(textures[siding].File, out var sidingBytes))
+                    {
+                        var (width, height) = (textures[siding].Width, textures[siding].Height);
+                        var pixelsPerUnit = height / (EntityTransform.StoryHeight * gableWallHeights[siding]);
+                        var (bytes, composedHeight) = ComposeDormerFront(sidingBytes, width, height, windowArt,
+                            (int)MathF.Round(RoofShapeMesh.WindowSill * pixelsPerUnit));
+                        var name = $"dormer-{siding}-{window:x8}.rgba";
+                        files[name] = bytes;
+                        result = textures.Count;
+                        textures.Add(new Texture(name, width, composedHeight, "rgba"));
+                        gableWallHeights[result] = gableWallHeights[siding] * composedHeight / height;
+                    }
+                    dormerTextures[(siding, window)] = result;
+                    return result;
+                }
+                prebuiltRoofCoverage ??= LotRoofCoverage.Build(lot, totalStories, world.WalkOrder, roofGrids);
+                var shapesByLevel = new Dictionary<int, (DrawnRoof Roof, float Base, RoofShapeGeometry Geometry)[]>();
+                (DrawnRoof Roof, float Base, RoofShapeGeometry Geometry)[] LevelShapes(int level)
+                {
+                    if (shapesByLevel.TryGetValue(level, out var known)) return known;
+                    var levelCoverage = prebuiltRoofCoverage.GetValueOrDefault(level);
+                    var shapedRoofs = (levelCoverage?.Roofs ??
+                            roofPlan.OnLevel(level).Concat(RoofFootprint.AutoRoofs(lot, level, world.WalkOrder, roofPlan.Auto)))
+                        .Where(roof => roof.Right <= lotSize && roof.Bottom <= lotSize);
+                    return shapesByLevel[level] = shapedRoofs.Select(roof =>
+                    {
+                        var dormerBase = roof.Shape == RoofShape.Dormer ? levelCoverage?.DormerBase(roof, settings.Pitch) ?? 0 : 0;
+                        return (Roof: roof, Base: dormerBase, Geometry: levelCoverage?.Shape(roof, settings.Pitch, dormerBase, EdgeDepth(roof)) ??
+                            RoofShapeMesh.Build(roof, settings.Pitch, dormerBase, EdgeDepth(roof)));
+                    }).ToArray();
+                }
+                RoofMeshVertex[] Placed(DrawnRoof roof, int level, RoofMeshVertex[] surface)
+                {
+                    var altitude = level * EntityTransform.StoryHeight + (Elevation(roof.X, roof.Y) + RoofLift(roof)) / 40;
+                    return surface.Select(vertex => vertex with { Height = altitude + vertex.Height }).ToArray();
+                }
+                var shade = new RoofShade(lotSize);
                 for (var level = 1; level <= Math.Min(viewLevel, totalStories); level++)
                 {
-                    var grid = roofGrids[level];
+                    foreach (var (roof, _, geometry) in LevelShapes(level))
+                        if (ghostRoof is not { } placing || !roof.SamePlace(placing)) shade.AddSurface(Placed(roof, level, geometry.Surface));
+                    if (level < Math.Min(viewLevel, totalStories) && prebuiltRoofCoverage.GetValueOrDefault(level) is { } below)
+                        for (var y = 0; y < lotSize; y++)
+                        for (var x = 0; x < lotSize; x++)
+                            if (below.UnderUpperFloor(x, y)) shade.AddBlock(x, y, (level + 1) * EntityTransform.StoryHeight + (Elevation(x, y) + TileTop(x, y)) / 40);
+                }
+                int shadeTexture = -1;
+                int ShadeFilm()
+                {
+                    if (shadeTexture >= 0) return shadeTexture;
+                    files[RoofShadeTexture] = RoofShadeBytes();
+                    shadeTexture = textures.Count;
+                    textures.Add(new Texture(RoofShadeTexture, 2, RoofShadeRows, "rgba"));
+                    return shadeTexture;
+                }
+                for (var level = 1; level <= Math.Min(viewLevel, totalStories); level++)
+                {
                     var vertices = new List<Vertex>();
-                    for (var row = 1; row < Math.Min(grid.Size - 1, lotSize * 2); row++)
-                    for (var column = 1; column < Math.Min(grid.Size - 1, lotSize * 2); column++)
+                    var gableVertices = new Dictionary<int, List<Vertex>>();
+                    var selectedVertices = new List<Vertex>();
+                    var erasingVertices = new List<Vertex>();
+                    var ghostWashVertices = new List<Vertex>();
+                    var outlineVertices = new List<Vertex>();
+                    var refusedOutlineVertices = new List<Vertex>();
+                    var ghostVertices = new Dictionary<(int Texture, bool Erasing, bool Gable), List<Vertex>>();
+                    List<Vertex> GhostList(int ghostTexture, bool erasing, bool gable)
                     {
-                        if (!grid.Has(row, column)) continue;
-                        // Sample base tile elevation so overhanging eaves do not warp with neighbor terrain.
-                        var altitude = level * EntityTransform.StoryHeight + Elevation(column / 2, row / 2) / 40;
-                        var placed = RoofCellMesh.Build(grid, row, column, settings.Pitch).Select(vertex =>
-                            (Position: new Vector3(vertex.X, altitude + vertex.Height, vertex.Y),
-                                vertex.U, vertex.V)).ToArray();
-                        for (var index = 0; index < placed.Length; index += 3)
+                        if (!ghostVertices.TryGetValue((ghostTexture, erasing, gable), out var list))
+                            ghostVertices[(ghostTexture, erasing, gable)] = list = [];
+                        return list;
+                    }
+                    var shadeVertices = new List<Vertex>();
+                    var edgeVertices = new List<Vertex>();
+                    var boardVertices = new Dictionary<RoofTrimColor, List<Vertex>>();
+                    void EmitTrim(IEnumerable<(Vector3 Position, float U, float V)> placed, float depth, RoofTrimColor color)
+                    {
+                        var all = placed.ToArray();
+                        var edge = new List<(Vector3 Position, float U, float V)>();
+                        var board = new List<(Vector3 Position, float U, float V)>();
+                        for (var index = 0; index + 2 < all.Length; index += 3)
                         {
-                            var normal = Vector3.Cross(placed[index + 1].Position - placed[index].Position,
-                                placed[index + 2].Position - placed[index].Position);
-                            if (normal.LengthSquared() > 0) normal = Vector3.Normalize(normal);
-                            else normal = Vector3.UnitY;
-                            normal = camera.CameraNormal(normal);
-                            for (var corner = 0; corner < 3; corner++)
+                            var triangle = all.AsSpan(index, 3);
+                            if (MathF.Max(triangle[0].V, MathF.Max(triangle[1].V, triangle[2].V)) <= RoofShapeMesh.TrimShingleShare + 1e-4f)
+                                foreach (var vertex in triangle) edge.Add((vertex.Position, vertex.U * 2f, vertex.V * depth * 2f));
+                            else
+                                foreach (var vertex in triangle)
+                                    board.Add((vertex.Position, vertex.U, (vertex.V - RoofShapeMesh.TrimShingleShare) / (1f - RoofShapeMesh.TrimShingleShare)));
+                        }
+                        EmitRoofTriangles(edge, edgeVertices, level, -0.0002f);
+                        if (BoardTexture(color) >= 0)
+                        {
+                            if (!boardVertices.TryGetValue(color, out var list)) boardVertices[color] = list = [];
+                            EmitRoofTriangles(board, list, level, -0.0002f);
+                        }
+                    }
+                    if (roofPlan.Auto == AutoRoofStyle.Classic)
+                    {
+                        var grid = roofGrids[level];
+                        var classic = trimDepth > 0 ? new List<RoofMeshVertex>() : null;
+                        for (var row = 1; row < Math.Min(grid.Size - 1, lotSize * 2); row++)
+                        for (var column = 1; column < Math.Min(grid.Size - 1, lotSize * 2); column++)
+                        {
+                            if (!grid.Has(row, column)) continue;
+                            // Sample base tile elevation so overhanging eaves do not warp with neighbor terrain.
+                            var altitude = level * EntityTransform.StoryHeight + (Elevation(column / 2, row / 2) + RoofCellLift(grid, row, column)) / 40;
+                            var cell = RoofCellMesh.Build(grid, row, column, settings.Pitch);
+                            classic?.AddRange(cell.Select(vertex => vertex with { Height = altitude + vertex.Height }));
+                            var placed = cell.Select(vertex =>
+                                (Position: new Vector3(vertex.X, altitude + vertex.Height, vertex.Y),
+                                    vertex.U, vertex.V)).ToArray();
+                            EmitRoofTriangles(placed, vertices, level);
+                        }
+                        if (classic is { Count: > 0 })
+                            EmitTrim(RoofShapeMesh.EaveTrim(classic, trimDepth).Select(vertex =>
+                                (Position: new Vector3(vertex.X, vertex.Height, vertex.Y), vertex.U, vertex.V)), trimDepth, roofPlan.TrimColor);
+                    }
+                    var levelCoverage = prebuiltRoofCoverage.GetValueOrDefault(level);
+                    var shapes = LevelShapes(level);
+                    var levelPattern = ExteriorPattern(level) ?? shapes.SelectMany(shape => shape.Geometry.Walls)
+                        .Select(face => GablePattern(level, face)).OfType<ushort>()
+                        .GroupBy(pattern => pattern).MaxBy(group => group.Count())?.Key ?? 0;
+                    foreach (var (roof, dormerBase, geometry) in shapes)
+                    {
+                        var altitude = level * EntityTransform.StoryHeight + (Elevation(roof.X, roof.Y) + RoofLift(roof)) / 40;
+                        bool? ghost = erasingRoofs.Any(roof.SamePlace) ? true : ghostRoof is { } placing && roof.SamePlace(placing) ? false : null;
+                        EmitRoofTriangles(geometry.Surface.Select(vertex =>
+                            (Position: new Vector3(vertex.X, altitude + vertex.Height, vertex.Y), vertex.U, vertex.V)).ToArray(),
+                            ghost is { } ghostErasing ? GhostList(texture, ghostErasing, false) : vertices, level, ghost is false ? RoofGhostBias : 0f);
+                        if (ghost is { } washed)
+                            EmitRoofTriangles(geometry.Surface.Select(vertex =>
+                                (Position: new Vector3(vertex.X, altitude + vertex.Height, vertex.Y), vertex.U, vertex.V)).ToArray(),
+                                washed ? erasingVertices : ghostWashVertices, level, washed ? RoofMarkBias : RoofGhostBias + RoofMarkBias);
+                        if (ghostRoof is { } outlined && roof.SamePlace(outlined))
+                            EmitRoofTriangles(RoofFootprintOutline(roof, altitude), ghost is true ? refusedOutlineVertices : outlineVertices, level, RoofGhostBias + RoofMarkBias * 2f);
+                        if (ghost is null && shade.Film(Placed(roof, level, geometry.Surface)) is { Length: > 0 } film)
+                            EmitRoofTriangles(film.Select(vertex =>
+                                (Position: new Vector3(vertex.X, vertex.Height, vertex.Y), vertex.U, RoofShadeV(vertex.V))).ToArray(),
+                                shadeVertices, level, RoofShadeBias);
+                        if (ghost is null && selectedRoof is { } chosen && roof.SamePlace(chosen))
+                            EmitRoofTriangles(geometry.Surface.Select(vertex =>
+                                (Position: new Vector3(vertex.X, altitude + vertex.Height, vertex.Y), vertex.U, vertex.V)).ToArray(),
+                                selectedVertices, level, RoofMarkBias);
+                        if (ghost is null && geometry.Trim.Length > 0)
+                            EmitTrim(geometry.Trim.Select(vertex =>
+                                (Position: new Vector3(vertex.X, altitude + vertex.Height, vertex.Y), vertex.U, vertex.V)), EdgeDepth(roof), EdgeColor(roof));
+                        for (var faceIndex = 0; faceIndex < geometry.Walls.Length; faceIndex++)
+                        {
+                            var face = geometry.Walls[faceIndex];
+                            if (face.Vertices.Length == 0) continue;
+                            var camOut = camera.CameraPoint(face.OutwardX, face.OutwardY) - camera.CameraPoint(0, 0);
+                            if (camOut.X + camOut.Y <= 0f) continue;
+                            var dormerEnd = roof.Shape == RoofShape.Dormer && faceIndex < 2;
+                            var startCam = camera.CameraPoint(face.OutwardX != 0 ? face.Line : face.From, face.OutwardX != 0 ? face.From : face.Line);
+                            var finishCam = camera.CameraPoint(face.OutwardX != 0 ? face.Line : face.To, face.OutwardX != 0 ? face.To : face.Line);
+                            var forwardTo = finishCam.X + finishCam.Y >= startCam.X + startCam.Y;
+                            var faceVertices = roof.Shape == RoofShape.Dormer
+                                ? face.Vertices
+                                : RoofShapeMesh.Clip(face.Vertices, face.OutwardX != 0
+                                    ? (_, ty) => forwardTo ? ty >= face.To : ty < face.From
+                                    : (tx, _) => forwardTo ? tx >= face.To : tx < face.From);
+                            if (faceVertices.Length == 0) continue;
+                            var start = camera.Project(face.OutwardX != 0 ? face.Line : face.From, face.OutwardX != 0 ? face.From : face.Line, 0);
+                            var finish = camera.Project(face.OutwardX != 0 ? face.Line : face.To, face.OutwardX != 0 ? face.To : face.Line, 0);
+                            var descending = (finish.X - start.X) * (finish.Y - start.Y) > 0;
+                            var flipU = finish.X < start.X;
+                            var gableTexture = GableTexture(roof.Shape == RoofShape.Dormer ? levelPattern : GablePattern(level, face) ?? levelPattern, descending);
+                            if (gableTexture < 0) continue;
+                            if (dormerEnd && roof.Window != 0 && faceIndex == levelCoverage?.DormerFrontWall(roof, settings.Pitch))
+                                gableTexture = DormerFrontTexture(gableTexture, roof.Window);
+                            var textureHeight = EntityTransform.StoryHeight * gableWallHeights[gableTexture];
+                            var slanted = roof.Shape == RoofShape.Dormer ? gableTexture : SlantedSiding(gableTexture, descending);
+                            var slants = slanted != gableTexture;
+                            gableTexture = slanted;
+                            var leftEnd = finish.X < start.X ? finish : start;
+                            var (slantWidth, slantHeight) = (textures[gableTexture].Width, textures[gableTexture].Height);
+                            var textureFloor = dormerEnd ? dormerBase : 0f;
+                            List<Vertex> list;
+                            if (ghost is { } wallErasing) list = GhostList(gableTexture, wallErasing, true);
+                            else if (!gableVertices.TryGetValue(gableTexture, out list!)) gableVertices[gableTexture] = list = [];
+                            var skirt = roof.Shape != RoofShape.Dormer ? 0.02f : 0f;
+                            EmitRoofTriangles(faceVertices.Select(vertex =>
                             {
-                                var vertex = placed[index + corner];
-                                var point = camera.Project(vertex.Position.X, vertex.Position.Z, vertex.Position.Y * 40);
-                                // Depth-bias roofs toward camera so wall-top sprites under eaves do not poke through.
-                                var roofDepthBias = level == totalStories ? 0.0045f : 0.0018f;
-                                var roofDepth = MathF.Max(0.001f, camera.Depth(vertex.Position.X, vertex.Position.Z, vertex.Position.Y) - roofDepthBias);
-                                var output = new Vertex(point.X, point.Y, roofDepth,
-                                    vertex.U, vertex.V, normal.X, normal.Y, normal.Z);
-                                vertices.Add(output);
-                                meshVertices.Add((output, column / 2, row / 2));
-                            }
+                                var h = vertex.Height <= 1e-4f ? -skirt : vertex.Height;
+                                if (slants)
+                                {
+                                    var point = camera.Project(vertex.X, vertex.Y, h * 40);
+                                    return (Position: new Vector3(vertex.X, altitude + h, vertex.Y),
+                                        (point.X - leftEnd.X) * 2 / slantWidth, (point.Y - leftEnd.Y) * 2 / slantHeight);
+                                }
+                                var u = flipU ? -vertex.U : vertex.U;
+                                return (Position: new Vector3(vertex.X, altitude + h, vertex.Y), u, -(h - textureFloor) / textureHeight);
+                            }).ToArray(),
+                                list, level, ghost is false ? RoofGhostBias : 0f, flushWall: roof.Shape != RoofShape.Dormer);
                         }
                     }
                     if (vertices.Count > 0) meshes.Add(new Mesh(texture, 0, 0, vertices.ToArray(), level,
                         Room: 0, Unlit: false, Layer: 2, Roof: material));
+                    if (edgeVertices.Count > 0) meshes.Add(new Mesh(texture, 0, 0, edgeVertices.ToArray(), level,
+                        Room: 0, Unlit: false, Layer: 2, Roof: gableMaterial, Tint: RoofEdgeTint));
+                    var overlayMaterial = material with { Part = "edge" };
+                    if (shadeVertices.Count > 0)
+                        meshes.Add(new Mesh(ShadeFilm(), 0, 0, shadeVertices.ToArray(), level,
+                            Room: 0, Unlit: false, Layer: 2, Roof: overlayMaterial));
+                    if (selectedVertices.Count > 0)
+                        meshes.Add(new Mesh(SelectionFilm(), 0, 0, selectedVertices.ToArray(), level,
+                            Room: 0, Unlit: false, Layer: 2, Roof: overlayMaterial, Tint: RoofSelectedTint));
+                    foreach (var ((ghostTexture, ghostErasing, ghostGable), list) in ghostVertices)
+                        meshes.Add(new Mesh(ghostTexture, 0, 0, list.ToArray(), level,
+                            Room: 0, Unlit: false, Layer: 2, Roof: ghostGable ? gableMaterial : material,
+                            Tint: ghostErasing ? RoofErasingGhostTint : RoofGhostTint));
+                    if (ghostWashVertices.Count > 0)
+                        meshes.Add(new Mesh(SelectionFilm(), 0, 0, ghostWashVertices.ToArray(), level,
+                            Room: 0, Unlit: false, Layer: 2, Roof: overlayMaterial, Tint: RoofGhostWashTint));
+                    if (erasingVertices.Count > 0)
+                        meshes.Add(new Mesh(SelectionFilm(), 0, 0, erasingVertices.ToArray(), level,
+                            Room: 0, Unlit: false, Layer: 2, Roof: overlayMaterial, Tint: RoofErasingTint));
+                    if (outlineVertices.Count > 0)
+                        meshes.Add(new Mesh(SelectionFilm(), 0, 0, outlineVertices.ToArray(), level,
+                            Room: 0, Unlit: false, Layer: 2, Roof: overlayMaterial, Tint: RoofOutlineTint));
+                    if (refusedOutlineVertices.Count > 0)
+                        meshes.Add(new Mesh(SelectionFilm(), 0, 0, refusedOutlineVertices.ToArray(), level,
+                            Room: 0, Unlit: false, Layer: 2, Roof: overlayMaterial, Tint: RoofRefusedOutlineTint));
+                    foreach (var (color, list) in boardVertices)
+                        meshes.Add(new Mesh(BoardTexture(color), 0, 0, list.ToArray(), level,
+                            Room: 0, Unlit: false, Layer: 2, Roof: gableMaterial));
+                    foreach (var (gableTexture, list) in gableVertices)
+                        meshes.Add(new Mesh(gableTexture, 0, 0, list.ToArray(), level,
+                            Room: 0, Unlit: false, Layer: 2, Roof: gableMaterial));
                 }
             }
         }
@@ -3009,7 +3496,7 @@ internal static partial class SceneExporter
                 heights,
                 baseHeight,
                 (tx, ty) => IsInThumbnailLot(tx, ty),
-                prebuiltRoofGrids,
+                prebuiltRoofCoverage,
                 shadowedObjectTiles,
                 textures,
                 files,
@@ -3033,13 +3520,18 @@ internal static partial class SceneExporter
             void EmitWindowCells(int wx, int wy, int wLevel, int wDirection, int wPlacement)
             {
                 if (wx < 0 || wy < 0 || wx >= Size || wy >= Size || wLevel < 1) return;
-                windows.Add(new SceneLighting.Window(wx, wy, wLevel));
-                if ((wDirection & 1) != 0 || (wPlacement & 0x0f) == 0) return;
+                if ((wDirection & 1) != 0 || (wPlacement & 0x0f) == 0)
+                {
+                    windows.Add(new SceneLighting.Window(wx, wy, wLevel));
+                    return;
+                }
                 var wDir = (wDirection & 7) >> 1;
                 for (var bit = 0; bit < 4; bit++)
                 {
                     if ((wPlacement & (1 << bit)) == 0) continue;
-                    var (nx, ny) = ((wDir + bit) & 3) switch
+                    var side = (wDir + bit) & 3;
+                    windows.Add(new SceneLighting.Window(wx, wy, wLevel, side));
+                    var (nx, ny) = side switch
                     {
                         0 => (wx, wy - 1),
                         1 => (wx + 1, wy),
@@ -3047,7 +3539,7 @@ internal static partial class SceneExporter
                         _ => (wx - 1, wy),
                     };
                     if (nx >= 0 && ny >= 0 && nx < Size && ny < Size)
-                        windows.Add(new SceneLighting.Window(nx, ny, wLevel));
+                        windows.Add(new SceneLighting.Window(nx, ny, wLevel, (side + 2) & 3));
                 }
             }
             HashSet<short>? emittedFireplaces = null;
@@ -3090,7 +3582,7 @@ internal static partial class SceneExporter
                     lightX += (fx / 16f) * 0.38f;
                     lightY += (fy / 16f) * 0.38f;
                 }
-                var altitude = (item.Position.Height - 1) * EntityTransform.StoryHeight + Elevation(lightX, lightY) / 40 +
+                var altitude = (item.Position.Height - 1) * EntityTransform.StoryHeight + (Elevation(lightX, lightY) + Lift(lightX, lightY, item.Position.Height)) / 40 +
                     SceneLighting.LightLiftFor(fireKind);
                 var point = camera.Project(lightX, lightY, altitude * 40);
                 var toward = camera.CameraPoint(lightX, lightY);
@@ -3138,17 +3630,17 @@ internal static partial class SceneExporter
         if (animating)
         {
             var voxelMapUpdated = false;
+            if (nextObjectPositions is not null)
+                kept.LastObjectPositions = nextObjectPositions;
             if (voxelStamps is not null)
             {
-                if (nextObjectPositions is not null)
-                    kept.LastObjectPositions = nextObjectPositions;
                 if (kept.CachedVoxelStamps is null ||
                     kept.CachedVoxelLotSize != lotSize ||
                     kept.CachedVoxelCameraOrientation != camera.Orientation ||
                     !VoxelStampsStructureEqual(kept.CachedVoxelStamps, voxelStamps))
                 {
                     kept.CachedVoxelMap = voxelStamps.Count > 0
-                        ? BuildOrthoDepthMap(lotSize, camera.Orientation, voxelStamps, Elevation)
+                        ? BuildOrthoDepthMap(lotSize, camera.Orientation, voxelStamps, Elevation, foundation is null ? null : (x, y) => Lift(x, y))
                         : null;
                     kept.CachedVoxelLotSize = lotSize;
                     kept.CachedVoxelCameraOrientation = camera.Orientation;
@@ -3507,6 +3999,36 @@ internal static partial class SceneExporter
                     floorDiagonals[y * lotSize + x] = viewWalls.Element(x, y)[0] & 0x30;
             }
         }
+        var viewFloorRooms = world.LotRoomMaps.TryGetValue(viewLevel, out var viewRooms) && viewRooms.Width >= lotSize && viewRooms.Height >= lotSize
+            ? new int[lotSize * lotSize * 2]
+            : null;
+        var floorLifts = foundation is not null && !lotThumbnail ? new float[lotSize * lotSize * 2] : null;
+        var overhangLift = lotThumbnail ? null : OverhangLift(foundation, upperFoundation, viewLevel, lotSize);
+        for (var y = 0; y < lotSize; y++)
+        for (var x = 0; x < lotSize; x++)
+        for (var slot = 0; slot < 2; slot++)
+        {
+            var tile = y * lotSize + x;
+            var (half, subX, subY) = (floorDiagonals[tile], slot) switch
+            {
+                (0x20, 0) => (1, 12, 4),
+                (0x20, _) => (2, 4, 12),
+                (0x10, 0) => (3, 4, 4),
+                (0x10, _) => (4, 12, 12),
+                _ => (0, 8, 8),
+            };
+            if (viewFloorRooms is not null)
+            {
+                int floorRoom = viewRooms!.RoomAtPosition(x * 16 + subX, y * 16 + subY);
+                if ((floorRoom & 0x3ff) != 0 &&
+                    world.ObjectsAtTile(x, y, viewLevel).Any(item => (unchecked((ushort)item[ObjectData.PlacementFlags]) & 1) == 0))
+                    floorRoom |= BlockedFloorRoom;
+                viewFloorRooms[tile * 2 + slot] = floorRoom;
+            }
+            if (floorLifts is not null)
+                floorLifts[tile * 2 + slot] = (StoryFoundation(viewLevel)?.HalfLift(x, y, half) ?? 0f)
+                    - (foundation!.IsWholeFoundation(x, y) ? foundation.TileTopLift(x, y) : 0f) - (overhangLift?[tile] ?? 0f);
+        }
         ZoomImage? ShiftShadow(ZoomImage? shadow) => shadow is null
             ? null
             : shadow with { X = shadow.X + shiftX, Y = shadow.Y + shiftY };
@@ -3637,7 +4159,7 @@ internal static partial class SceneExporter
                 var source = item!;
                 var tileX = source.Position.X / 16f + 0.5f;
                 var tileY = source.Position.Y / 16f + 0.5f;
-                var altitude = (source.Position.Height - 1) * EntityTransform.StoryHeight + Elevation(tileX, tileY) / 40f;
+                var altitude = (source.Position.Height - 1) * EntityTransform.StoryHeight + (Elevation(tileX, tileY) + Lift(source.Position.X / 16f, source.Position.Y / 16f, source.Position.Height)) / 40f;
                 return new SoundSourceRecord(source.Id, source.Position.Height, tileX, tileY, altitude * 40f);
             }).ToArray();
         OverheadMapRecord? overheadMap = null;
@@ -3662,10 +4184,45 @@ internal static partial class SceneExporter
                 var roofPitch = LotRoof.Read(lot).Pitch;
                 var roofTop = new float[mapWidth * baseHeightTiles];
                 Array.Fill(roofTop, float.NegativeInfinity);
+                var roofLift = new float[roofTop.Length];
                 var maxRoofLevel = totalStories;
                 for (var rLevel = 1; rLevel <= maxRoofLevel; rLevel++)
                 {
-                    if (rLevel >= shelterCache.Roofs.Length || shelterCache.Roofs[rLevel] is not { } roofGrid) continue;
+                    if (rLevel >= shelterCache.Roofs.Length || shelterCache.Roofs[rLevel] is not { } roofCoverage) continue;
+                    foreach (var shapedRoof in roofCoverage.Roofs)
+                    {
+                        var surface = roofCoverage.Shape(shapedRoof, roofPitch,
+                            shapedRoof.Shape == RoofShape.Dormer ? roofCoverage.DormerBase(shapedRoof, roofPitch) : 0).Surface;
+                        var shapedLift = RoofLift(shapedRoof);
+                        var shapedBase = rLevel * EntityTransform.StoryHeight +
+                            (Elevation(shapedRoof.X, shapedRoof.Y) + shapedLift) / 40f;
+                        for (var tri = 0; tri + 2 < surface.Length; tri += 3)
+                        {
+                            var a = surface[tri];
+                            var b = surface[tri + 1];
+                            var c = surface[tri + 2];
+                            var denom = (b.Y - c.Y) * (a.X - c.X) + (c.X - b.X) * (a.Y - c.Y);
+                            if (MathF.Abs(denom) < 1e-8f) continue;
+                            var minQx = Math.Max(0, (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X)) * samples));
+                            var maxQx = Math.Min(mapWidth - 1, (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X)) * samples));
+                            var minQy = Math.Max(0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)) * samples));
+                            var maxQy = Math.Min(baseHeightTiles - 1, (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y)) * samples));
+                            for (var qy = minQy; qy <= maxQy; qy++)
+                            for (var qx = minQx; qx <= maxQx; qx++)
+                            {
+                                var px = (qx + 0.5f) / samples;
+                                var py = (qy + 0.5f) / samples;
+                                var wa = ((b.Y - c.Y) * (px - c.X) + (c.X - b.X) * (py - c.Y)) / denom;
+                                var wb = ((c.Y - a.Y) * (px - c.X) + (a.X - c.X) * (py - c.Y)) / denom;
+                                var wc = 1f - wa - wb;
+                                if (wa < -1e-4f || wb < -1e-4f || wc < -1e-4f) continue;
+                                var top = shapedBase + wa * a.Height + wb * b.Height + wc * c.Height;
+                                var idx = qy * mapWidth + qx;
+                                if (top > roofTop[idx]) (roofTop[idx], roofLift[idx]) = (top, shapedLift);
+                            }
+                        }
+                    }
+                    if (roofCoverage.Classic is not { } roofGrid) continue;
                     var rowLimit = Math.Min(roofGrid.Size - 1, lotSize * 2);
                     var colLimit = Math.Min(roofGrid.Size - 1, lotSize * 2);
                     for (var row = 1; row < rowLimit; row++)
@@ -3674,7 +4231,8 @@ internal static partial class SceneExporter
                         if (!roofGrid.Has(row, column)) continue;
                         var tris = RoofCellMesh.Build(roofGrid, row, column, roofPitch);
                         if (tris.Count == 0) continue;
-                        var cellBaseAlt = rLevel * EntityTransform.StoryHeight + Elevation(column / 2, row / 2) / 40f;
+                        var cellLift = RoofCellLift(roofGrid, row, column);
+                        var cellBaseAlt = rLevel * EntityTransform.StoryHeight + (Elevation(column / 2, row / 2) + cellLift) / 40f;
                         var fallbackHeight = roofGrid.Height(row, column) * roofPitch * 0.5f;
                         for (var sy = 0; sy < 4; sy++)
                         {
@@ -3711,7 +4269,7 @@ internal static partial class SceneExporter
                                 }
                                 var top = cellBaseAlt + sampledHeight;
                                 var idx = qRow + qx;
-                                if (top > roofTop[idx]) roofTop[idx] = top;
+                                if (top > roofTop[idx]) (roofTop[idx], roofLift[idx]) = (top, cellLift);
                             }
                         }
                     }
@@ -3742,11 +4300,14 @@ internal static partial class SceneExporter
                         var worldY = ty + fy;
                         var hasUpper2Floor = totalStories >= 2 &&
                             HasUpperFloorAt(shelterCache.Floors[2], shelterCache.Walls[2], tx, ty, fx, fy);
-                        var directRoof1 = IsDirectRoofedAt(shelterCache, 1, worldX, worldY);
+                        bool UnderRoof(int rLvl) =>
+                            IsRoofFootprintAt(shelterCache, rLvl, worldX, worldY) &&
+                            !OutsideDiagonalWall(shelterCache, rLvl, tx, ty, wx16, wy16);
+                        var directRoof1 = UnderRoof(1);
                         var anyUpperRoof = false;
                         for (var rLvl = 2; rLvl <= totalStories; rLvl++)
                         {
-                            if (IsDirectRoofedAt(shelterCache, rLvl, worldX, worldY))
+                            if (UnderRoof(rLvl))
                             {
                                 anyUpperRoof = true;
                                 break;
@@ -3755,8 +4316,9 @@ internal static partial class SceneExporter
                         var hasCeil1 = hasUpper2Floor || directRoof1 || anyUpperRoof;
                         if (hasCeil1) mask |= 0x20;
 
-                        var altitude = ElevationAt(heights, baseHeight, worldX, worldY) / 40f;
                         var roofVal = roofTop[gridRow + qx];
+                        var altitude = (ElevationAt(heights, baseHeight, worldX, worldY) +
+                            MathF.Max(Lift(worldX, worldY), float.IsFinite(roofVal) ? roofLift[gridRow + qx] : 0f)) / 40f;
                         var topAboveBase = float.IsFinite(roofVal) ? roofVal - altitude : -1f;
                         ushort slabMask16 = 0;
                         if (hasCeil1) slabMask16 |= 1;
@@ -3771,7 +4333,7 @@ internal static partial class SceneExporter
                             }
                             var hasRoomU = upper < shelterCache.Rooms.Length && shelterCache.Rooms[upper] is { } roomsU &&
                                 roomsU.RoomAtPosition(wx16, wy16) is var roomU && roomU != RoomMap.NoRoom && !roomsU.IsOutside(roomU);
-                            var hasDirectRoofU = IsDirectRoofedAt(shelterCache, upper, worldX, worldY);
+                            var hasDirectRoofU = UnderRoof(upper);
                             if (hasRoomU || hasDirectRoofU)
                             {
                                 hasAnyUpperStory = true;
@@ -3826,7 +4388,7 @@ internal static partial class SceneExporter
             }
             else
             {
-                voxelMap = BuildOrthoDepthMap(lotSize, camera.Orientation, voxelStamps, Elevation);
+                voxelMap = BuildOrthoDepthMap(lotSize, camera.Orientation, voxelStamps, Elevation, foundation is null ? null : (x, y) => Lift(x, y));
                 if (retain is not null)
                 {
                     kept.CachedVoxelMap = voxelMap;
@@ -3882,7 +4444,11 @@ internal static partial class SceneExporter
             lotThumbnail,
             hasThumbFootprint ? thumbFootprintMinX + shiftX : null,
             hasThumbFootprint ? thumbFootprintMaxX + shiftX : null,
-            hasThumbFootprint ? thumbFootprintMaxY + shiftY : null);
+            hasThumbFootprint ? thumbFootprintMaxY + shiftY : null,
+            lotThumbnail ? null : RoofStories(lot, lotSize, Stories(lot, world)),
+            overhangLift,
+            viewFloorRooms,
+            floorLifts);
         static FullJsonPayload BuildJsonScene(ExportedLotScene payload) => new(
             1,
             payload.House,
@@ -3906,8 +4472,9 @@ internal static partial class SceneExporter
             payload.SoundSources.Select(s => new SoundSourceJson(s.ObjectID, s.Level, s.X, s.Y, s.Z)).ToArray(),
             payload.LotThumbnail
                 ? null
-                : payload.Terrain.Select(vertex => new TerrainVertex(
-                    vertex.X, vertex.Y - payload.PlacementLift, vertex.R, vertex.G, vertex.B,
+                : payload.Terrain.Select((vertex, index) => new TerrainVertex(
+                    vertex.X, vertex.Y - payload.PlacementLift - (payload.OverhangLift is { } overhang && index / 6 < overhang.Length ? overhang[index / 6] : 0f),
+                    vertex.R, vertex.G, vertex.B,
                     vertex.Dr, vertex.Dg, vertex.Db, vertex.Grass)).ToArray(),
             !payload.LotThumbnail && payload.Terrain.Length == payload.LotSize * payload.LotSize * 6
                 ? payload.Terrain.Select((vertex, index) =>
@@ -3939,7 +4506,10 @@ internal static partial class SceneExporter
             payload.LotThumbnail,
             payload.ThumbnailFootprintMinX,
             payload.ThumbnailFootprintMaxX,
-            payload.ThumbnailFootprintMaxY);
+            payload.ThumbnailFootprintMaxY,
+            payload.RoofStories?.Select(static story => (int)story).ToArray(),
+            payload.FloorRooms,
+            payload.FloorLifts);
         Lap("write");
         if (retain is not null)
         {
@@ -3956,6 +4526,8 @@ internal static partial class SceneExporter
             kept.Written = mergedWritten;
             kept.Heights = heights;
             kept.BaseHeight = baseHeight;
+            kept.Foundation = foundation;
+            kept.UpperFoundation = upperFoundation;
             kept.CutawayMask = cutawayMask;
             kept.WallAdjacentTiles = wallAdjacentTiles;
             kept.ViewLevel = viewLevel;
@@ -3985,6 +4557,7 @@ internal static partial class SceneExporter
             kept.Lot = lot;
             kept.RoofsVisible = roofsVisible;
             kept.StoriesOverride = storiesOverride;
+            kept.FanGroundKey = fanGround?.Key;
             kept.WallTextures = exportedWallTextures ?? [];
             kept.WallJunctionTextures = exportedWallJunctionTextures ?? [];
             kept.WallJunctionDepthTextures = exportedWallJunctionDepthTextures ?? [];
@@ -4057,28 +4630,42 @@ internal static partial class SceneExporter
     private static readonly ConcurrentDictionary<(IffFile File, int Zoom, int Frame, bool LoweredSheet), byte[]> loweredJunctionDepthBytesCache = new();
     private static readonly ConcurrentDictionary<(IffFile PatternFile, ushort PatternChunkId, IffFile MaskFile, ushort MaskChunkId, int Frame, int Zoom, bool SealTop), (int Width, int Height, byte[] Bytes)> wallRgbaBytesCache = new();
 
+    private static void TrimCacheIfNeeded<TKey, TValue>(ConcurrentDictionary<TKey, TValue> cache, int maxEntries)
+        where TKey : notnull
+    {
+        int count = cache.Count;
+        if (count <= maxEntries) return;
+        int toRemove = Math.Max(1, count - (maxEntries * 3 / 4));
+        int removed = 0;
+        foreach (var key in cache.Keys)
+        {
+            if (cache.TryRemove(key, out _) && ++removed >= toRemove)
+                break;
+        }
+    }
+
     private static T Cached<T>(ConcurrentDictionary<(IffFile File, ushort Id), T> cache, IffFile file, IffChunk chunk, int maxEntries, Func<T> read)
     {
-        if (cache.Count > maxEntries) cache.Clear();
+        TrimCacheIfNeeded(cache, maxEntries);
         return cache.GetOrAdd((file, chunk.Id), _ => read());
     }
 
-    private static DrawGroup CachedGroup(IffFile file, IffChunk chunk) => Cached(groupCache, file, chunk, 1536, () => DrawGroup.Read(file, chunk));
-    private static DepthSprite CachedDepthSprite(IffFile file, IffChunk chunk) => Cached(depthSpriteCache, file, chunk, 1024, () => DepthSprite.Read(file, chunk));
-    private static Sprite CachedSprite(IffFile file, IffChunk chunk) => Cached(spriteCache, file, chunk, 1536, () => Sprite.Read(file, chunk));
+    private static DrawGroup CachedGroup(IffFile file, IffChunk chunk) => Cached(groupCache, file, chunk, 4096, () => DrawGroup.Read(file, chunk));
+    private static DepthSprite CachedDepthSprite(IffFile file, IffChunk chunk) => Cached(depthSpriteCache, file, chunk, 4096, () => DepthSprite.Read(file, chunk));
+    private static Sprite CachedSprite(IffFile file, IffChunk chunk) => Cached(spriteCache, file, chunk, 4096, () => Sprite.Read(file, chunk));
 
     internal static void TrimTransientCaches()
     {
-        if (partRgbaBytesCache.Count > 512) partRgbaBytesCache.Clear();
-        if (partDepthBytesCache.Count > 512) partDepthBytesCache.Clear();
-        if (wallRgbaBytesCache.Count > 256) wallRgbaBytesCache.Clear();
-        if (floorShadowBytesCache.Count > 128) floorShadowBytesCache.Clear();
-        if (archDepthBytesCache.Count > 64) archDepthBytesCache.Clear();
-        if (loweredJunctionDepthBytesCache.Count > 192) loweredJunctionDepthBytesCache.Clear();
-        if (depthSpriteCache.Count > 512) depthSpriteCache.Clear();
-        if (spriteCache.Count > 768) spriteCache.Clear();
-        if (groupCache.Count > 1024) groupCache.Clear();
-        if (objectPaletteCache.Count > 256) objectPaletteCache.Clear();
+        TrimCacheIfNeeded(partRgbaBytesCache, 2048);
+        TrimCacheIfNeeded(partDepthBytesCache, 2048);
+        TrimCacheIfNeeded(wallRgbaBytesCache, 1024);
+        TrimCacheIfNeeded(floorShadowBytesCache, 256);
+        TrimCacheIfNeeded(archDepthBytesCache, 128);
+        TrimCacheIfNeeded(loweredJunctionDepthBytesCache, 384);
+        TrimCacheIfNeeded(depthSpriteCache, 2048);
+        TrimCacheIfNeeded(spriteCache, 2048);
+        TrimCacheIfNeeded(groupCache, 2048);
+        TrimCacheIfNeeded(objectPaletteCache, 512);
     }
 
     private static byte[] ResolveLoweredJunctionDepthBytes(
@@ -4089,7 +4676,7 @@ internal static partial class SceneExporter
         IndexedFrame artFrame,
         IndexedFrame maskFrame)
     {
-        if (loweredJunctionDepthBytesCache.Count > 384) loweredJunctionDepthBytesCache.Clear();
+        TrimCacheIfNeeded(loweredJunctionDepthBytesCache, 512);
         return loweredJunctionDepthBytesCache.GetOrAdd((wallArtwork, zoom, frame, loweredSheet), _ =>
         {
             var width = artFrame.Width;
@@ -4150,7 +4737,7 @@ internal static partial class SceneExporter
     {
         var key = (configuration, width, height);
         if (wallDepthTextures.TryGetValue(key, out var cached)) return cached;
-        if (archDepthBytesCache.Count > 128) archDepthBytesCache.Clear();
+        TrimCacheIfNeeded(archDepthBytesCache, 256);
         var depths = archDepthBytesCache.GetOrAdd(key, static k =>
         {
             var (cfg, w, h) = k;

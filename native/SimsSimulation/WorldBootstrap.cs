@@ -53,6 +53,21 @@ internal sealed record WorldBootstrap(
         return loaded;
     }
 
+    private const short LastMaxisCareer = 21;
+
+    private static void RetireMissingCareers(SimulationWorld world)
+    {
+        if (world.CareerHost is not { } careers) return;
+        foreach (var person in world.WalkOrder.OfType<XPerson>())
+        {
+            if (person[PersonData.JobType] <= LastMaxisCareer || careers.CareerExists(person[PersonData.JobType])) continue;
+            short[] fields = [(short)PersonData.JobType, (short)PersonData.JobPromotionLevel, (short)PersonData.JobPerformance];
+            foreach (var field in fields) person.PersonData[field] = 0;
+            if (world.Neighbors.TryGetValue(person[PersonData.NeighborId], out var neighbor))
+                foreach (var field in fields) neighbor.PersonData[field] = 0;
+        }
+    }
+
     private static void WarmSemiGlobals(GlobalLibrary library)
     {
         if (library.Folder is null || !Directory.Exists(library.Folder)) return;
@@ -152,6 +167,7 @@ internal sealed record WorldBootstrap(
         }
         Mark("world restore");
         world.CareerHost = GetOrLoadCareers(gameRoot);
+        RetireMissingCareers(world);
         SavedLotObjectLoader.RepairLegacyMissingMotiveChanges(world);
         Mark("career catalog load");
         Neighborhoods.LoadScriptVariables(world, neighborhood, neighborhoodPath);

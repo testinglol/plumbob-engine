@@ -35,6 +35,7 @@ public sealed class WaterTool(SimulationWorld world, LotWater water, LotFloors f
                         (item.Definition[(int)ObjdField.BuildModeType] == 2 || item.TypeRecord?.AutonomyAlternativeTypeFlag == 2))))
                     return Refused("occupied", erase);
                 if (pools.Occupies(x, y, 1)) return Refused("pool", erase);
+                if (world.LotFoundation?.Occupies(x, y) == true) return Refused("foundation", erase);
                 if (WallBlocks(x, y, left, top, right, bottom)) return Refused("blocked-by-wall", erase);
             }
             else if (objects.Length > 0)

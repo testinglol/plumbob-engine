@@ -48,6 +48,25 @@ public class FarArchiveTests
     }
 
     [Fact]
+    public void OpenThroughSymlinkReadsTheTargetArchive()
+    {
+        var folder = Directory.CreateTempSubdirectory("far-link").FullName;
+        try
+        {
+            var real = Path.Combine(folder, "Global.far");
+            File.WriteAllBytes(real, Archive(("Global.iff", [7, 8, 9])));
+            var link = Path.Combine(folder, "linked.far");
+            File.CreateSymbolicLink(link, real);
+            var archive = FarArchive.Open(link);
+            Assert.Equal([7, 8, 9], archive.Read(archive.Entries[0]).ToArray());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void FindIgnoresCaseAndSeparators()
     {
         var archive = new FarArchive(Archive(("Outdoors\\sim_amb.fsc", [9])), "test.far");

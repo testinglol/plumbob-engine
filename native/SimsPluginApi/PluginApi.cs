@@ -31,6 +31,10 @@ public interface ISimsPlugin
     /// <summary>Called whenever a lot world is attached and ready, before its first frame is rendered.</summary>
     void OnWorldLoaded() { }
 
+    /// <summary>Whether this plugin draws an installed seasons expansion's weather, ground, sounds and calendar, so the
+    /// host leaves them to it.</summary>
+    bool PresentsExternalSeasons => false;
+
     /// <summary>Called after every simulation update that advanced game time.</summary>
     void OnTick(long update) { }
 
@@ -341,9 +345,33 @@ public sealed record PluginAutonomyChoice(short SimId, bool Household, short Obj
     public bool Global { get; init; }
 }
 
+/// <summary>
+/// The season and weather an installed seasons expansion decides for the loaded lot. <paramref name="Season"/> is 0 spring,
+/// 1 summer, 2 autumn, 3 winter; <paramref name="Weather"/> is 0 clear, 1 rain, 2 snow, 3 thunderstorm. Intensity and the
+/// ground covers run from 0 to 1. <paramref name="FollowsSeasons"/> is false on lots whose ground never changes.
+/// </summary>
+public sealed record PluginExternalSeasons(int Season, int Weather, float Intensity, float SnowCover, float LeafCover,
+    bool FollowsSeasons);
+
+/// <summary>
+/// The installed seasons expansion's calendar for the loaded lot. Seasons use the numbering of
+/// <see cref="PluginExternalSeasons"/>. A "days to" count is 0 for today and -1 when it does not come this season.
+/// Holidays are weekend days unless <paramref name="HolidayForced"/> or <paramref name="NextHolidayForced"/> says the
+/// day was declared one. <paramref name="Controller"/> is false when no controller runs the lot's calendar.
+/// </summary>
+public sealed record PluginExternalCalendar(int Season, int DayInSeason, int SeasonLength, bool Forced, bool Controller,
+    bool SeasonsOff, bool HolidaysOff, bool HolidayForced, int DaysToHoliday, bool NextHolidayForced, int DaysToHalloween,
+    int DaysToWinterLights, int NextSeason, int DaysToNextSeason);
+
 /// <summary>Constrained simulation access. Writes go through the same validation the original game applies.</summary>
 public interface IPluginSimulation
 {
+    /// <summary>The installed seasons expansion's season and weather, or null when none is installed.</summary>
+    PluginExternalSeasons? ExternalSeasons => null;
+
+    /// <summary>The installed seasons expansion's calendar, or null when none is installed.</summary>
+    PluginExternalCalendar? ExternalCalendar => null;
+
     /// <summary>The house number of the loaded lot.</summary>
     short House { get; }
 
@@ -839,6 +867,7 @@ public enum SceneBufferKind
     EmptyIndoorMask = 14,
     WorldSceneryShadowDepth = 15,
     SurroundingsSurfaceMask = 16,
+    BuiltSurface = 17,
 }
 
 public readonly record struct PluginTextureHandle(int Id, int Width, int Height);
@@ -929,6 +958,9 @@ public interface IPluginAudioContext
     bool Paused { get; }
     void SetEnvironmentMuffle(float gain, float cutoffHz);
     void SetAmbientLoop(string cue, string packResource, float gain);
+
+    /// <summary>Plays a sound event of the game's sound sets (a HIT event name, such as one an expansion adds) once.</summary>
+    void PlayEvent(string name) { }
 }
 
 /// <summary>Entry point for client-side UI, HUD, audio, and GPU rendering extensions declared via <c>plugin.clientEntryType</c>.</summary>

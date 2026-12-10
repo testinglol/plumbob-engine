@@ -997,6 +997,18 @@ internal static partial class RouteExecutor
             }
         }
 
+        if (!ghostIgnoresWalls && person.Position.Height == 1 && world.LotFoundation is { Any: true } foundation)
+        for (var tileY = 0; tileY < map.Height; tileY++)
+        for (var tileX = 0; tileX < map.Width; tileX++)
+        {
+            if (tileX > 0 && foundation.EdgeBlocked(tileX - 1, tileY, tileX, tileY))
+                AddRouteCostRect(tileX * 16, tileY * 16, tileX * 16, (tileY + 1) * 16,
+                    10_000, SimsEngine.World.RoomMap.NoRoom, roomWallClearanceInflate, roomWallClearanceInflate);
+            if (tileY > 0 && foundation.EdgeBlocked(tileX, tileY - 1, tileX, tileY))
+                AddRouteCostRect(tileX * 16, tileY * 16, (tileX + 1) * 16, tileY * 16,
+                    10_000, SimsEngine.World.RoomMap.NoRoom, roomWallClearanceInflate, roomWallClearanceInflate);
+        }
+
         if (startTileOverride is { } retained && startCellCenterOverride is null)
         {
             if (startPointX == (retained.X + 1) * 16) startPointX--;

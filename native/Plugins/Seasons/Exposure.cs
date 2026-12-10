@@ -167,7 +167,7 @@ public sealed partial class SeasonsPlugin
     {
         SyncWeatherAndClientState();
         var lot = context.Simulation;
-        if (IsSimlessBuildMode(lot)) { ResetExposure(); return; }
+        if (IsSimlessBuildMode(lot) || FollowingExternal) { ResetExposure(); return; }
         RestoreNeighborhoodExposure();
         UpdateSnowmanWeather();
         AdvanceSnowballFights(update);
@@ -383,6 +383,7 @@ public sealed partial class SeasonsPlugin
 
     public float ScoreAutonomy(PluginAutonomyChoice choice, float score)
     {
+        if (FollowingExternal) return score;
         // Snow activity availability is verified before urgent-need exemptions because snow objects cannot
         // satisfy survival motives.
         if (IsSnowActivity(choice.ObjectGuid, choice.InteractionId, choice.Global) && !SnowActivityAvailable(choice.ObjectGuid)) return 0;

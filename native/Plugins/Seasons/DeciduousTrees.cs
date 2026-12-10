@@ -135,17 +135,17 @@ public sealed partial class SeasonsPlugin : IPluginObjectSpriteModifier
     }
 
 
-    public int SpriteVariant => CurrentFoliageStage();
+    public int SpriteVariant => FollowingExternal ? 0 : CurrentFoliageStage();
 
     public bool SelectsObject(PluginObjectSpriteMember candidate) =>
-        candidate.Outside && ClassifyDeciduousFlora(candidate.IsBuildFoliage, candidate.Guid, candidate.Name) != DeciduousHabit.None;
+        !FollowingExternal && candidate.Outside && ClassifyDeciduousFlora(candidate.IsBuildFoliage, candidate.Guid, candidate.Name) != DeciduousHabit.None;
 
     public IReadOnlyList<PluginObjectSpriteOverride?>? TransformObjectGroup(
         int cameraOrientation,
         IReadOnlyList<PluginObjectSpriteMember> members,
         IReadOnlyList<PluginObjectSpritePart> parts)
     {
-        int foliageStage = CurrentFoliageStage();
+        int foliageStage = FollowingExternal ? 0 : CurrentFoliageStage();
         if (foliageStage <= 0 || members.Count == 0 || parts.Count == 0)
             return null;
 

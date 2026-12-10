@@ -9,6 +9,28 @@ internal static class SpecialBuildCatalogPage
 {
     private static readonly int[] WallStyleIds = [1, 2, 13, 12, 14];
     private static readonly int[] WallStylePatterns = [0, 248, 250, 249, 251];
+    public const int FoundationId = 900;
+    public const int FoundationStepsId = 901;
+
+    public static readonly (string Name, string Description, int Price)[] FoundationModes =
+    [
+        ("Foundation",
+            "A raised stone base that lifts a house above the yard. Drag across level ground to lay it out, even under rooms that are already built. Pick a height and a stone or siding for the sides first. Hold Ctrl and drag to take it away.",
+            FoundationTool.TilePrice),
+        ("Foundation Steps",
+            "A short flight of steps up to a foundation. Click a tile right beside a foundation to build steps leading onto it, or drag along the edge for a wider flight. Click the steps again to turn them. Hold Ctrl and click to remove them.",
+            FoundationTool.StepsPrice),
+        ("Raise House",
+            "Sets a whole house on a foundation in one go, with steps outside each door. Click inside any room of the house. Pick a height and a stone or siding for the sides first. Hold Ctrl and click to lower the house back to the ground.",
+            0),
+    ];
+
+    public static readonly (string Name, string Description)[] FoundationHeights =
+    [
+        ("Low Foundation", "Lifts the house a short step above the yard."),
+        ("Medium Foundation", "Lifts the house about knee high, the usual height for a porch."),
+        ("Tall Foundation", "Lifts the house well above the yard, with a longer flight of steps."),
+    ];
 
     public static object WallStyles(string game, ObjectRegistry registry, byte language, int offset, int count, string session)
     {
@@ -33,6 +55,7 @@ internal static class SpecialBuildCatalogPage
             var preview = WallCatalogPage.WallSegmentPreview(walls, walls, (ushort)id, checked((ushort)(1792 + pattern)), session);
             return new
             {
+                group = id == 1 ? 0 : 1,
                 id,
                 pattern = (int?)pattern,
                 guid = (uint?)null,
@@ -55,6 +78,7 @@ internal static class SpecialBuildCatalogPage
                 (definition[ObjdField.NumGraphics] == 0 && master == 0)) continue;
             items.Add(new
             {
+                group = 2,
                 id = 0,
                 pattern = (int?)null,
                 guid = (uint?)source.Guid,
@@ -68,7 +92,8 @@ internal static class SpecialBuildCatalogPage
         }
 
         var ordered = items
-            .OrderBy(item => item.price)
+            .OrderBy(item => item.group)
+            .ThenBy(item => item.price)
             .ThenBy(item => item.guid.HasValue)
             .ThenBy(item => item.guid ?? (uint)item.id)
             .ToArray();

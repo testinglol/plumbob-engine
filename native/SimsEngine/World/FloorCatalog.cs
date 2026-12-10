@@ -121,11 +121,24 @@ public sealed class FloorCatalog
         return full;
     }
 
+    private static readonly ConcurrentDictionary<(string Root, string FileName), IffFile?> CoreIffCache = new();
+
     public static IffFile? TryOpenCoreIff(string gameOrGameData, string fileName)
     {
-        if (string.IsNullOrWhiteSpace(gameOrGameData))
+        if (string.IsNullOrWhiteSpace(gameOrGameData) || string.IsNullOrWhiteSpace(fileName))
             return null;
         var gameRoot = NormalizeGameRoot(gameOrGameData);
+        var rootKey = OperatingSystem.IsWindows() ? gameRoot.ToLowerInvariant() : gameRoot;
+        var fileKey = fileName.Trim().ToLowerInvariant();
+        if (CoreIffCache.TryGetValue((rootKey, fileKey), out var cached))
+            return cached;
+
+        var opened = OpenCoreIffUncached(gameOrGameData, gameRoot, fileName);
+        return CoreIffCache.GetOrAdd((rootKey, fileKey), opened);
+    }
+
+    private static IffFile? OpenCoreIffUncached(string gameOrGameData, string gameRoot, string fileName)
+    {
         foreach (var folder in new[] { ObjectRegistry.Resolve(gameRoot, "GameData"), gameRoot, gameOrGameData })
         {
             if (folder is null || !Directory.Exists(folder)) continue;

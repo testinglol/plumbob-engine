@@ -149,7 +149,7 @@ vec4 resolveLight(ivec2 pixel) {
     if (ambScale > 1.5) {
         ivec2 ambLimit = textureSize(ambientMap, 0) - 1;
         vec2 pCenter = vec2(pixel) + 0.5;
-        vec2 ambCoord = (pCenter - (floor(0.5 * ambScale) + 0.5)) / ambScale;
+        vec2 ambCoord = (pCenter - 0.5 - termShift(ambScale)) / ambScale;
         ivec2 baseAmb = ivec2(floor(ambCoord)) - 1;
         float rMax = 1.96 * ambScale;
         vec3 minC = vec3(2.0);
@@ -167,7 +167,7 @@ vec4 resolveLight(ivec2 pixel) {
                 else if (y == 1 && x == 2) c10 = v;
                 else if (y == 2 && x == 1) c01 = v;
                 else if (y == 2 && x == 2) c11 = v;
-                ivec2 fullTap = clamp(ivec2(floor((vec2(ambTap) + 0.5) * ambScale)), ivec2(0), limit);
+                ivec2 fullTap = clamp(ivec2(termPixel(vec2(ambTap), ambScale)), ivec2(0), limit);
                 float uDist = clamp(1.0 - length(vec2(fullTap) + 0.5 - pCenter) / rMax, 0.0, 1.0);
                 float sw = uDist * uDist * (3.0 - 2.0 * uDist);
                 radTotal += v * sw;
@@ -240,7 +240,7 @@ vec4 resolveLight(ivec2 pixel) {
         for (int y = 0; y < 4; y++) {
             for (int x = 0; x < 4; x++) {
                 ivec2 ambTap = clamp(baseAmb + ivec2(x, y), ivec2(0), ambLimit);
-                ivec2 fullTap = clamp(ivec2(floor((vec2(ambTap) + 0.5) * ambScale)), ivec2(0), limit);
+                ivec2 fullTap = clamp(ivec2(termPixel(vec2(ambTap), ambScale)), ivec2(0), limit);
                 vec2 fullCenter = vec2(fullTap) + 0.5;
                 vec2 delta = fullCenter - pCenter;
                 float uDist = clamp(1.0 - length(delta) / rMax, 0.0, 1.0);
@@ -276,7 +276,7 @@ vec4 resolveLight(ivec2 pixel) {
             float rOuter = 2.85 * ambScale;
             for (int i = 0; i < 8; i++) {
                 ivec2 ambTap = clamp(baseAmb + RING_OUT[i], ivec2(0), ambLimit);
-                ivec2 fullTap = clamp(ivec2(floor((vec2(ambTap) + 0.5) * ambScale)), ivec2(0), limit);
+                ivec2 fullTap = clamp(ivec2(termPixel(vec2(ambTap), ambScale)), ivec2(0), limit);
                 vec2 fullCenter = vec2(fullTap) + 0.5;
                 vec2 delta = fullCenter - pCenter;
                 float uDist = clamp(1.0 - length(delta) / rOuter, 0.0, 1.0);
@@ -366,6 +366,8 @@ vec4 resolveLight(ivec2 pixel) {
 const float EDGE_DEPTH_GAP = 0.0006;
 const float EDGE_PURE_BAND = 0.15;
 
+const uint EDGE_NEAR[25] = uint[25](7399u, 15855u, 32767u, 31710u, 29596u, 236775u, 507375u, 1048575u, 1014750u, 947100u, 7576807u, 16236015u, 33554431u, 32472030u, 30307228u, 7576800u, 16236000u, 33554400u, 32472000u, 30307200u, 7576576u, 16235520u, 33553408u, 32471040u, 30306304u);
+
 vec3 edgeBlendedLight(ivec2 pixel, vec3 light) {
     ivec2 limit = ivec2(ambient.extent.xy) - 1;
     float depths[25];
@@ -380,6 +382,10 @@ vec3 edgeBlendedLight(ivec2 pixel, vec3 light) {
     if (backD - frontD < EDGE_DEPTH_GAP) return light;
 
     float mid = 0.5 * (frontD + backD);
+    uint frontMask = 0u;
+    for (int i = 0; i < 25; i++) {
+        if (depths[i] < mid) frontMask |= 1u << uint(i);
+    }
     vec3 colors[25];
     vec3 front = vec3(0.0);
     vec3 back = vec3(0.0);
@@ -415,13 +421,7 @@ vec3 edgeBlendedLight(ivec2 pixel, vec3 light) {
     for (int i = 0; i < 25; i++) {
         if (i == 12) continue;
         bool isFront = depths[i] < mid;
-        int x = i % 5;
-        int y = i / 5;
-        bool clear = true;
-        for (int j = 0; j < 25 && clear; j++) {
-            if (abs(j % 5 - x) <= 2 && abs(j / 5 - y) <= 2 && (depths[j] < mid) != isFront) clear = false;
-        }
-        if (!clear) continue;
+        if (((isFront ? ~frontMask : frontMask) & EDGE_NEAR[i]) != 0u) continue;
         if (isFront) { pureFront += colors[i]; pureFrontCount += 1.0; }
         else { pureBack += colors[i]; pureBackCount += 1.0; }
     }
@@ -448,8 +448,10 @@ vec3 edgeBlendedLight(ivec2 pixel, vec3 light) {
     bool hereIsFront = depths[12] < mid;
     ivec2 frontPx = clamp(pixel + ivec2(frontTap % 5 - 2, frontTap / 5 - 2), ivec2(0), limit);
     ivec2 backPx = clamp(pixel + ivec2(backTap % 5 - 2, backTap / 5 - 2), ivec2(0), limit);
-    vec3 frontLight = hereIsFront ? light : resolveLight(frontPx).rgb;
-    vec3 backLight = hereIsFront ? resolveLight(backPx).rgb : light;
+    vec3 frontLight = light;
+    vec3 backLight = light;
+    if (hereIsFront) backLight = resolveLight(backPx).rgb;
+    else frontLight = resolveLight(frontPx).rgb;
     vec3 lit = coverage * front * frontLight + (1.0 - coverage) * back * backLight;
     vec3 blended = lit / max(here, vec3(1e-3));
     return clamp(blended, min(frontLight, backLight), max(frontLight, backLight));

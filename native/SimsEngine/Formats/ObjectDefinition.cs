@@ -108,7 +108,7 @@ public sealed record Objf(IReadOnlyList<(ushort Guard, ushort Action)> Functions
 
     public static IReadOnlyList<(ushort Guard, ushort Action)> FunctionEntries(IffFile file, IffChunk objdChunk, Objd definition)
     {
-        if (definition[ObjdField.UsesFnTable] != 0 && file.Find(ResourceType.Objf, objdChunk.Id) is { } chunk)
+        if (file.Find(ResourceType.Objf, objdChunk.Id) is { } chunk)
             return Read(file, chunk).Functions;
         return DefaultActionFunctions(definition).Select(action => ((ushort)0, action)).ToArray();
     }

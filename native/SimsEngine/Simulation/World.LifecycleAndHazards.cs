@@ -1309,6 +1309,9 @@ public sealed partial class SimulationWorld
                     if (version >= minVersion && field != (int)PersonData.FamilyNumber)
                         person.PersonData[field] = neighbor.PersonData[field];
                 }
+                foreach (var field in FanSeasons is null ? [] : FanRainwearPersonRecordFields)
+                    if (field < neighbor.PersonData.Length && field < person.PersonData.Length)
+                        person.PersonData[field] = neighbor.PersonData[field];
             }
             // Preserves the saved family number on unpersisted catalog or tutorial Sims.
             if (version > 0 || neighbor.PersonData[(int)PersonData.FamilyNumber] != 0)

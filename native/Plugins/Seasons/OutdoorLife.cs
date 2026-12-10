@@ -32,7 +32,7 @@ public sealed partial class SeasonsPlugin
     public IEnumerable<PluginMenuEntry> GetGroundMenuEntries(short simId, PluginGroundPoint point)
     {
         var lot = context.Simulation;
-        if (!SeasonalLot(lot) || lot.House is >= 40 and <= 42) yield break;
+        if (FollowingExternal || !SeasonalLot(lot) || lot.House is >= 40 and <= 42) yield break;
         if (point.Level != 1 || !point.Outside) yield break;
 
         var hour = (lot.Hours * 60 + lot.Minutes) / 60f;
@@ -46,7 +46,7 @@ public sealed partial class SeasonsPlugin
     public void OnGroundMenuEntry(short simId, PluginGroundPoint point, string entryId)
     {
         var lot = context.Simulation;
-        if (!SeasonalLot(lot) || lot.House is >= 40 and <= 42) return;
+        if (FollowingExternal || !SeasonalLot(lot) || lot.House is >= 40 and <= 42) return;
         if (entryId == "ground-snowman")
         {
             var placed = context.TryPlaceOwnedObject(0x6F2311FCu, point.TileX, point.TileY, point.Level, clearForSimId: simId);

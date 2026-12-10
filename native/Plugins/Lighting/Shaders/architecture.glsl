@@ -120,7 +120,8 @@ float canopyBlockedTexel(ivec4 data, int slabMask16, bool hasBand1, float canopy
         }
     }
     if (canopyTop >= STORY_HEIGHT - 0.05) {
-        float eaveStories = clamp(floor((canopyTop + 0.05) / STORY_HEIGHT), 1.0, float(topUpperStory));
+        float roofStories = max(floor((canopyTop + 0.05) / STORY_HEIGHT), 1.0);
+        float eaveStories = (hasCeil1 || hasAnyUpper) ? min(roofStories, float(topUpperStory)) : roofStories;
         float eaveBase = eaveStories * STORY_HEIGHT;
         float clearE = 1.0 - smoothstep(eaveBase - 0.22, eaveBase - 0.06, canopyClearZ);
         if (clearE > 0.001) {

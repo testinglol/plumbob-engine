@@ -119,8 +119,8 @@ void main() {
     bool hasLift = textureSize(liftMap, 0).x > 1;
     bool hasSimMask = textureSize(simMaskMap, 0).x > 1;
     float ambScale = ambient.extent.w > 0.5 ? ambient.extent.w : 1.0;
-    vec2 rawCenter = (vec2(ip) + 0.5) * ambScale;
-    if (rawCenter.x >= ambient.extent.x || rawCenter.y >= ambient.extent.y || ambient.sunLot.w <= 0.0 || ambient.params.z <= 0.001) {
+    vec2 rawCenter = termPixel(vec2(ip), ambScale);
+    if (rawCenter.x >= ambient.extent.x + ambScale || rawCenter.y >= ambient.extent.y + ambScale || ambient.sunLot.w <= 0.0 || ambient.params.z <= 0.001) {
         color = vec4(1.0, 0.0, 1.0, 1.0);
         return;
     }
@@ -196,7 +196,7 @@ void main() {
         }
     }
 
-    vec2 ignCoord = vec2(ip) - floor(ambient.view.xy / ambScale + 0.5) + vec2(11.0, 23.0);
+    vec2 ignCoord = vec2(ip) - floor(floor(ambient.view.xy + 0.5) / ambScale) + vec2(11.0, 23.0);
     float baseAng = ignFilter(ignCoord) * 6.2831853;
     vec2 sunSizeF = vec2(max(sunSize, ivec2(1)));
     vec2 invSunSize = 1.0 / sunSizeF;
@@ -235,7 +235,7 @@ void main() {
         ivec2 tapSun = clamp(ivec2(floor(centerSunPos + off)), ivec2(0), sunLimit);
         if (tapSun != prevTapSun) {
             prevTapSun = tapSun;
-            ivec2 tapFull = clamp(ivec2(floor((vec2(tapSun) + 0.5) * ambScale)), ivec2(0), fullLimit);
+            ivec2 tapFull = clamp(ivec2(termPixel(vec2(tapSun), ambScale)), ivec2(0), fullLimit);
             SurfaceSample tap = surfaceSampleAt(tapFull, hasLift, hasSimMask);
             if (tap.cls < 0) {
                 prevValid = false;

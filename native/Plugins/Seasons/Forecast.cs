@@ -10,6 +10,7 @@ public sealed partial class SeasonsPlugin
     private const float StormRain = 0.6f;
     private bool Storm(float time) => Precipitation(time) > StormRain && FallingAt(time) != "snow";
     private static readonly string[] SeasonNames = ["Spring", "Summer", "Autumn", "Winter"];
+    private static readonly string[] ForecastBindings = ["season", "now", "today", "today-temps", "tomorrow", "tomorrow-temps", "next", "disclaimer"];
 
     private static string Clock(float time)
     {
@@ -72,7 +73,7 @@ public sealed partial class SeasonsPlugin
         published = (day, hour, seasonal, snowing);
         if (!seasonal)
         {
-            foreach (var binding in new[] { "season", "now", "today", "today-temps", "tomorrow", "tomorrow-temps", "next" })
+            foreach (var binding in ForecastBindings)
                 context.SetPanelValue(Panel, binding, "");
             context.SetPanelValue(Panel, "today", "This town keeps its own weather.");
             return;
@@ -89,5 +90,6 @@ public sealed partial class SeasonsPlugin
         context.SetPanelValue(Panel, "tomorrow", "Tomorrow: " + Tomorrow(day) + (Holiday(day + 1) is { } coming ? $" ({coming})" : ""));
         context.SetPanelValue(Panel, "tomorrow-temps", "High near " + Degrees(guess));
         context.SetPanelValue(Panel, "next", $"{SeasonNames[(season + 1) % 4]} begins {(left == 1 ? "tomorrow" : $"in {left} days")}");
+        context.SetPanelValue(Panel, "disclaimer", "Forecasts may differ from weather.");
     }
 }

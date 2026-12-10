@@ -1077,6 +1077,7 @@ internal sealed partial class LiveController
     {
         Dictionary<string, JsonElement>? result = evt.JsonDict("result");
         var names = new List<string>();
+        var values = new List<int>();
         if (result?.JsonArray("choices") is { } choices)
         {
             foreach (var choice in choices)
@@ -1084,6 +1085,9 @@ internal sealed partial class LiveController
                 if (choice.JsonString("name") is { } name)
                 {
                     names.Add(name);
+                    values.Add(choice.TryGetValue("value", out var value) && value.TryGetInt32(out var number) && number >= 0
+                        ? number
+                        : values.Count);
                 }
             }
         }
@@ -1116,6 +1120,11 @@ internal sealed partial class LiveController
                 Ui.Font,
                 Ui.Device,
                 Strings);
+            _outfitPickerValues = values;
+            if (result?.TryGetValue("start", out var start) == true && start.TryGetInt32(out var startIndex) && startIndex > 0)
+            {
+                Ui.OutfitPicker.Move(startIndex);
+            }
             PlayUISound("ui_piemenu_appear");
             RequestOutfitPreview();
             if (Options.AnswerDialogs && Ui.OutfitPicker is { } picker)
@@ -1196,7 +1205,7 @@ internal sealed partial class LiveController
                     {
                         ["token"] = picker.Token,
                         ["code"] = 1,
-                        ["text"] = index.ToString(CultureInfo.InvariantCulture),
+                        ["text"] = (index < _outfitPickerValues.Count ? _outfitPickerValues[index] : index).ToString(CultureInfo.InvariantCulture),
                     });
                 CloseOutfitPicker();
                 break;
