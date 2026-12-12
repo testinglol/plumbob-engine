@@ -603,6 +603,8 @@ public sealed class GPUContext : IDisposable
 
     internal static string? ResolvedShaderDirectory => ShaderDirectory;
 
+    private static string? _foundShaderDirectory;
+
     private static string? ShaderDirectory
     {
         get
@@ -610,7 +612,7 @@ public sealed class GPUContext : IDisposable
             string? env = Environment.GetEnvironmentVariable("SIMS_SDL_SHADERS");
             if (!string.IsNullOrEmpty(env))
                 return env;
-            return SimsAssetPaths.FindShadersDirectory();
+            return _foundShaderDirectory ??= SimsAssetPaths.FindShadersDirectory();
         }
     }
 
@@ -741,7 +743,7 @@ public sealed class GPUContext : IDisposable
         bool metal = (formats & SDL_GPU_SHADERFORMAT_MSL) != 0;
         bool dxil = !metal && (formats & SDL_GPU_SHADERFORMAT_DXIL) != 0 && source is not null && File.Exists(source + ".dxil");
         if (string.IsNullOrEmpty(source))
-            throw new ContentError("SDL shaders are missing");
+            throw new ContentError($"SDL shaders are missing: {spec.Name} (expected in {Path.Combine(AppContext.BaseDirectory, "Shaders")})");
 
         string path = source + (metal ? ".msl" : dxil ? ".dxil" : ".spv");
         byte[] code;

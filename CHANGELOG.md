@@ -2,6 +2,11 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
+## [0.9.7] - 2026-12-12
+
+- Fixed a crash on Windows right after the neighborhood loads, with the message "SDL shaders are missing".
+- Dropping a fan expansion pack zip no longer keeps the file locked, and files in it that point outside the pack folder are refused.
+
 ## [0.9.6] - 2026-12-10
 
 **Sul sul, builders!** This one is for everyone who spends more time in Build Mode than actually playing. You can now draw your own roofs, lift the whole house onto a foundation, and paint a wall without arguing with the brush first. Grab your simoleons. Let's build!
