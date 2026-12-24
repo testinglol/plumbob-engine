@@ -1,0 +1,26 @@
+name: SDL comparison
+on:
+  push:
+    branches: [scratch/sdl-heap-comparison]
+jobs:
+  compare:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sdl: [stock, patched]
+        layer: [plain, debug]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Direct3D debug layer
+        if: matrix.layer == 'debug'
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+      - name: Prepare SDL
+        shell: pwsh
+        run: ./tools/build_windows_sdl.ps1 -OutDir "$env:RUNNER_TEMP/sdl3" -Stock:$${{ matrix.sdl == 'stock' }}
+      - name: Test
+        shell: pwsh
+        run: |
+          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter dxc.exe -Recurse | Where-Object FullName -match '\\x64\\' | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          ./tools/checks/check_windows_sdl.ps1 -SdlDir "$env:RUNNER_TEMP/sdl3" -Dxc $dxc -DebugLayer:$${{ matrix.layer == 'debug' }}
