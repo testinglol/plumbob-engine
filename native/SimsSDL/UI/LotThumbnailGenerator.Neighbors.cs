@@ -482,10 +482,10 @@ internal sealed partial class LotThumbnailGenerator
     }
 
     // Main thread only: renders one prepared neighbor and builds its color and depth images.
-    internal NeighborLotImage? RenderNeighborLot(NeighborLotJob job, int quality, bool bakedShadows)
+    internal Task<NeighborLotImage?> RenderNeighborLotAsync(NeighborLotJob job, int quality, bool bakedShadows)
     {
         if (_disposed)
-            return null;
+            return Task.FromResult<NeighborLotImage?>(null);
 
         if (_renderer is null)
         {
@@ -511,6 +511,12 @@ internal sealed partial class LotThumbnailGenerator
         byte[] rgba = _renderer.RenderLotImpostor(wantW, wantH, origin, scale, zoom, ref _neighborColor, ref _neighborDepth,
             out int renderW, out int renderH, out byte[] renderedDepth);
 
+        return Task.Run(() => ProcessNeighborPixels(job, quality, scale, origin, renderW, renderH, rgba, renderedDepth));
+    }
+
+    private static NeighborLotImage? ProcessNeighborPixels(NeighborLotJob job, int quality, float scale, Vector2 origin,
+        int renderW, int renderH, byte[] rgba, byte[] renderedDepth)
+    {
         (int x0, int y0, int x1, int y1, bool any) = FindOpaqueBounds(rgba, renderW, renderH);
         if (!any)
             return null;
