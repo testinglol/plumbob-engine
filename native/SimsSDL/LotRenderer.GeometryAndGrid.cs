@@ -343,9 +343,10 @@ public sealed partial class LotRenderer
         }
 
         bool firstSurroundingsForScene = _surroundingsMargin == 0;
-        var surroundings = _preparedSurroundings is { } prepared && prepared.Margin == margin
+        var ground = DrawsNeighborLots(scene) ? _neighborGround : [];
+        var surroundings = ground.Length == 0 && _preparedSurroundings is { } prepared && prepared.Margin == margin
             ? prepared.Value
-            : new SimsSDL.Core.LotSurroundings(scene, margin);
+            : new SimsSDL.Core.LotSurroundings(scene, margin, ground);
         _preparedSurroundings = null;
         _surroundingsDecorations = surroundings.Decorations;
         _surroundingsScenery = surroundings.SceneryInstances;
@@ -1512,11 +1513,11 @@ public sealed partial class LotRenderer
                 SDL_EndGPURenderPass(pass);
                 pass = 0;
 
-                EncodePluginRenderStages(command, color, depth, viewport, canvas);
+                var surface = EncodePluginRenderStages(command, color, depth, viewport, canvas);
                 if (HasTranslucentAvatars() || HighlightedObjects.Count > 0)
                 {
                     pass = BeginPass(command, color, depth, clearColor: false, clearDepth: false);
-                    EncodeHighlight(pass, command, canvas, SDL_GPU_SAMPLECOUNT_1);
+                    EncodeHighlight(pass, command, canvas, SDL_GPU_SAMPLECOUNT_1, surface);
                     EncodeTranslucentAvatars(pass, command, canvas, SDL_GPU_SAMPLECOUNT_1);
                     if (Scene?.CensorRects is { Count: > 0 })
                     {

@@ -52,6 +52,33 @@ public sealed class CasTravelE2ETests
     }
 
     [InstalledTheory]
+    [InlineData(62, 7)]
+    [InlineData(5, 62)]
+    public void SoloSimCanVisitAcrossOldTownAndReturnFromTheSelfMenu(short home, short destination)
+    {
+        using var profile = E2EHarness.CreateIsolatedProfile(E2EHarness.RequireGameDir(5, 7, 62), 5, 7, 62);
+        MoveFamily(profile.UserData, 5, home, solo: true);
+        MoveFamily(profile.UserData, 1, destination);
+        using var server = E2EHarness.StartServer(profile, house: home);
+        Assert.Single(server.World!.WalkOrder.OfType<XPerson>(), IsHousehold);
+
+        void Choose(string entry)
+        {
+            var objectID = server.State().GetProperty("selectedSim").GetInt16();
+            var menu = server.HandleJson("menu", new { objectID });
+            Assert.Contains(menu.GetProperty("result").EnumerateArray(),
+                item => item.TryGetProperty("entry", out var key) && key.GetString() == entry);
+            var result = server.HandleJson("interact", new { objectID, plugin = "plumbob.visit", entry });
+            Assert.True(result.GetProperty("ok").GetBoolean(), result.ToString());
+        }
+
+        Choose($"visit:{destination}");
+        Assert.Equal(destination, server.State().GetProperty("house").GetInt16());
+        Choose("goHome");
+        Assert.Equal(home, server.State().GetProperty("house").GetInt16());
+    }
+
+    [InstalledTheory]
     [InlineData(5, 7, 7)]
     [InlineData(5, 62, 62)]
     [InlineData(62, 7, 7)]
@@ -116,12 +143,13 @@ public sealed class CasTravelE2ETests
         Assert.Equal(2, map.StateClass(72));
     }
 
-    private static void MoveFamily(string userData, ushort family, short house)
+    private static void MoveFamily(string userData, ushort family, short house, bool solo = false)
     {
         var path = Path.Combine(userData, "Neighborhood.iff");
         var file = IffFile.Open(path);
         var type = ResourceType.Parse("FAMI");
         var moved = Family.Read(file, file.Find(type, family)!).WithHouseNumber(house);
+        if (solo) moved = moved.WithMembership(moved.FamilyNumber, [moved.Members[0]]);
         File.WriteAllBytes(path, file.WithAddedOrReplacedChunk(type, family, moved.Write(family)).Bytes.ToArray());
     }
 

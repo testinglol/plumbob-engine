@@ -34,6 +34,9 @@ public sealed record LotScene
         [JsonPropertyName("projectedArt")]
         public bool ProjectedArt { get; init; }
 
+        [JsonPropertyName("pointSample")]
+        public bool PointSample { get; init; }
+
         [JsonPropertyName("diagonalOpening")]
         public bool DiagonalOpening { get; init; }
     }
@@ -227,6 +230,8 @@ public sealed record LotScene
         public int? DepthTexture { get; init; }
     }
 
+    public sealed record FoliageAnchor(float RootY, float Phase);
+
     public sealed record Sprite
     {
         [JsonConstructor]
@@ -312,6 +317,9 @@ public sealed record LotScene
 
         [JsonPropertyName("dynamicShadow")]
         public bool? DynamicShadow { get; init; }
+
+        [JsonPropertyName("foliage")]
+        public FoliageAnchor? Foliage { get; init; }
 
         public ZoomImage? Image(LotZoom zoom) => zoom.AssetZoom() switch
         {
@@ -1230,6 +1238,7 @@ public sealed record LotScene
             result[i] = new Texture(t.File, t.Width, t.Height, t.Encoding)
             {
                 ProjectedArt = t.ProjectedArt,
+                PointSample = t.PointSample,
                 DiagonalOpening = t.DiagonalOpening
             };
         }
@@ -1301,6 +1310,7 @@ public sealed record LotScene
             Far = ToZoomImage(s.Far),
             HideAtFarZoom = s.HideAtFarZoom,
             DynamicShadow = s.DynamicShadow,
+            Foliage = s.Foliage is { } plant ? new FoliageAnchor(plant.RootY, plant.Phase) : null,
             Shadow = s.Shadow,
             ShadowBrightness = s.ShadowBrightness,
             FloorShadow = ToZoomImage(s.FloorShadow),
@@ -1811,7 +1821,7 @@ public sealed record LotScene
                 if (mesh.Roof is { } roof)
                 {
                     if (mesh.ObjectID != 0 || mesh.Floor is not null || mesh.Unlit != false
-                        || (roof.Part ?? "surface") is not ("surface" or "edge" or "gable")
+                        || (roof.Part ?? "surface") is not ("surface" or "edge" or "gable" or "shingle")
                         || !float.IsFinite(roof.Pitch) || roof.Pitch < 0 || roof.Pitch > 2
                         || roof.File is null || roof.File.Length > 1024)
                     {

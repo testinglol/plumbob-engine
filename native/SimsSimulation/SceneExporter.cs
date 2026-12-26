@@ -254,6 +254,15 @@ internal static partial class SceneExporter
         public bool ProjectedArt { get; init; }
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool PointSample { get; init; }
+
+        internal static Texture ObjectSprite(string name, int width, int height, uint guid, int spriteId) =>
+            new(name, width, height, "rgba")
+            {
+                PointSample = guid == 0x3E7470F6u && spriteId is 100 or 101 or 102 or 104 or 200 or 201
+            };
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public bool DiagonalOpening { get; init; }
     }
     internal sealed record WallSide(int X, int Y, int Level, int Direction, int Cut = 0, int? Edge = null, int? Side = null);
@@ -293,6 +302,7 @@ internal static partial class SceneExporter
     }
 
     internal sealed record CensorRect(float X, float Y, float Width, float Height, float Depth);
+    internal sealed record FoliageAnchor(float RootY, float Phase);
     internal sealed record SceneSprite(int Texture, float X, float Y, int Width, int Height, bool Flip, short ObjectID, float Depth, int Layer,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? DepthTexture = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? DepthNear = null,
@@ -310,7 +320,8 @@ internal static partial class SceneExporter
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ZoomImage? FloorShadowNear = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ZoomImage? FloorShadowFar = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HideAtFarZoom = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? DynamicShadow = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? DynamicShadow = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FoliageAnchor? Foliage = null);
 
     internal sealed record SoundSourceRecord(short ObjectID, int Level, float X, float Y, float Z);
 

@@ -1386,6 +1386,24 @@ flows = {
         shot {shots}/socials-3-gossip.png
         quit
     """,
+    "visit-menu": """
+        autodismiss
+        waitfor lot
+        waitfor quiet
+        key p
+        clicksim 0
+        waitfor menu 600
+        waitfor head 120
+        shot {shots}/visit-menu-1-self.png
+        choose Visit...
+        wait 12
+        shot {shots}/visit-menu-2-families.png
+        choose Newbie
+        waitfor house 7 1200
+        waitfor quiet
+        shot {shots}/visit-menu-3-arrival.png
+        quit
+    """,
     "pie-menu": """
         autodismiss
         waitfor lot
@@ -4963,6 +4981,8 @@ flows["ui-large"] = flows["ui-small"].replace("small-", "large-")
 def run(name, work):
     data = work / "data"
     arguments = ["--game", str(game), "--data-root", str(data)]
+    if name == "visit-menu":
+        arguments += ["--packs", str(root / "packs")]
     if name in ("ui-framework","ui-small","ui-large"):
         packs = work / "packs"
         example = root / "native/Examples/SavingsGoal"

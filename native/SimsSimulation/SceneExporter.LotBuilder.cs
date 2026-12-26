@@ -2367,6 +2367,16 @@ internal static partial class SceneExporter
                 }
             }
             var emitStart = sprites.Count;
+            FoliageAnchor? foliage = null;
+            if (effectiveBuildModeType == 4 && source is not null && !contained && !lotThumbnail &&
+                subtileRoom is int plantRoom && objectRooms?.IsOutside((ushort)plantRoom) == true &&
+                !IsShelteredAt(lot, world, lotSize, source.Position))
+            {
+                var root = source.MultiTileMasterId != 0 && world.ObjectById(source.MultiTileMasterId) is { } master
+                    ? ObjectPosition(master) : origin;
+                var basePoint = camera.Project(root.X, root.Y, root.Z * 40);
+                foliage = new FoliageAnchor(basePoint.Y, root.X * 0.53f + root.Y * 0.29f);
+            }
             var baseGraphic = (ushort)entry.Definition[ObjdField.BaseGraphic];
             var selectedGraphic = SelectedGraphic(baseGraphic, graphic);
             var groupChunk = entry.File.Find(ResourceType.Dgrp, selectedGraphic);
@@ -2408,7 +2418,7 @@ internal static partial class SceneExporter
                     : baseName;
                 files[name] = bytes;
                 texture = textures.Count;
-                textures.Add(new Texture(name, width, height, "rgba"));
+                textures.Add(Texture.ObjectSprite(name, width, height, guid, part.SpriteId));
                 spriteTextures[key] = texture;
                 return texture;
             }
@@ -2540,7 +2550,8 @@ internal static partial class SceneExporter
                     Shadow: shadowId,
                     ShadowBrightness: shadowBrightness,
                     FloorShadow: fsMed, FloorShadowNear: fsNear, FloorShadowFar: fsFar,
-                    DynamicShadow: isDynamicShadow ? true : null));
+                    DynamicShadow: isDynamicShadow ? true : null,
+                    Foliage: foliage is null ? null : foliage with { RootY = foliage.RootY - spriteY }));
             }
             if (canCacheObject)
             {
@@ -3625,7 +3636,7 @@ internal static partial class SceneExporter
                     if (vertices.Count > 0) meshes.Add(new Mesh(texture, 0, 0, vertices.ToArray(), level,
                         Room: 0, Unlit: false, Layer: 2, Roof: material));
                     if (edgeVertices.Count > 0) meshes.Add(new Mesh(texture, 0, 0, edgeVertices.ToArray(), level,
-                        Room: 0, Unlit: false, Layer: 2, Roof: gableMaterial, Tint: RoofEdgeTint));
+                        Room: 0, Unlit: false, Layer: 2, Roof: material with { Part = "shingle" }, Tint: RoofEdgeTint));
                     var overlayMaterial = material with { Part = "edge" };
                     if (shadeVertices.Count > 0)
                         meshes.Add(new Mesh(ShadeFilm(), 0, 0, shadeVertices.ToArray(), level,
@@ -3717,7 +3728,7 @@ internal static partial class SceneExporter
                         windows.Add(new SceneLighting.Window(nx, ny, wLevel, (side + 2) & 3));
                 }
             }
-            HashSet<short>? emittedFireplaces = null;
+            HashSet<short>? emittedLightParts = null;
             foreach (var item in world.WalkOrder)
             {
                 if (SceneLighting.IsWindow(item))
@@ -3731,35 +3742,10 @@ internal static partial class SceneExporter
                         item[ObjectData.Direction], item[ObjectData.WallPlacementFlags]);
                 }
                 if (Hidden(item.Position.Height) || LotGeometry.IsBasement(item.Position.Height) != viewingBasement) continue;
-                var previewStrength = previewLamps ? SceneLighting.PreviewStrength(item) : 0;
-                if (previewStrength == 0 && !SceneLighting.IsLightSource(item)) continue;
-                var fireKind = SceneLighting.FireKind(item);
-                var lightX = item.Position.X / 16f;
-                var lightY = item.Position.Y / 16f;
-                var strength = previewStrength > 0 ? previewStrength : SceneLighting.LightStrength(item, fireKind);
+                if (SceneLighting.ObjectLight(world, item, previewLamps, ref emittedLightParts) is not { } source) continue;
+                var (lightX, lightY, strength, fireKind) = source;
                 if (fireKind == SceneLighting.FireLightKind.Fireplace)
                 {
-                    if (emittedFireplaces is not null && emittedFireplaces.Contains(item.Id)) continue;
-                    emittedFireplaces ??= new HashSet<short>();
-                    var sumX = 0f;
-                    var sumY = 0f;
-                    var count = 0;
-                    var maxStrength = 0;
-                    foreach (var member in world.MultiTileMembers(item))
-                    {
-                        emittedFireplaces.Add(member.Id);
-                        if (!SceneLighting.IsLightSource(member) || Hidden(member.Position.Height) || LotGeometry.IsBasement(member.Position.Height) != viewingBasement) continue;
-                        sumX += member.Position.X / 16f;
-                        sumY += member.Position.Y / 16f;
-                        count++;
-                        maxStrength = Math.Max(maxStrength, SceneLighting.LightStrength(member, fireKind));
-                    }
-                    if (count > 0)
-                    {
-                        lightX = sumX / count;
-                        lightY = sumY / count;
-                        strength = maxStrength;
-                    }
                     var (fx, fy) = LotGeometry.FootprintOffset(item[ObjectData.Direction]);
                     lightX += (fx / 16f) * 0.38f;
                     lightY += (fy / 16f) * 0.38f;

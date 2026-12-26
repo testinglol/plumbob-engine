@@ -27,7 +27,8 @@ internal sealed partial class LotThumbnailGenerator
         Vector2 ProjectedOffset,
         float DepthShift,
         float Elevation,
-        bool Occupied);
+        bool Occupied,
+        LotSurroundings.NeighborGround? Ground = null);
 
     internal sealed record NeighborLotImage(
         int House,
@@ -39,7 +40,8 @@ internal sealed partial class LotThumbnailGenerator
         float ProjectedX,
         float ProjectedY,
         float DepthNear,
-        float DepthFar)
+        float DepthFar,
+        LotSurroundings.NeighborGround? Ground = null)
     {
         public IReadOnlyList<NeighborWindow> Windows { get; set; } = [];
     }
@@ -181,6 +183,14 @@ internal sealed partial class LotThumbnailGenerator
                     float depthShift = (delta.X + delta.Y - placement.ElevationOffset * 0.02f) * 0.003f;
                     projectedDelta.Y += placement.ElevationOffset;
 
+                    LotSurroundings.NeighborGround? ground = null;
+                    if (neighbor.House is >= 40 and <= 48 && neighborBounds is { } bounds)
+                    {
+                        var a = Turn(new Vector2(bounds.MinX, bounds.MinY), placement.Turns) + placement.Offset;
+                        var b = Turn(new Vector2(bounds.MaxX + 1, bounds.MaxY + 1), placement.Turns) + placement.Offset;
+                        ground = new(neighbor.House, Vector2.Min(a, b), Vector2.Max(a, b));
+                    }
+
                     jobs[i] = new NeighborLotJob(
                         neighbor.House,
                         neighbor.CellX,
@@ -193,7 +203,7 @@ internal sealed partial class LotThumbnailGenerator
                         new Vector2(originX, originY) + projectedDelta,
                         depthShift,
                         placement.ElevationOffset,
-                        neighbor.Community || homes.Contains(neighbor.House));
+                        neighbor.Community || homes.Contains(neighbor.House), ground);
                 }
                 catch (Exception ex)
                 {
@@ -563,7 +573,7 @@ internal sealed partial class LotThumbnailGenerator
             $"{translucent * 100.0 / Math.Max(1, width * height):0.#}% half-transparent pixels");
         if (Environment.GetEnvironmentVariable("SIMS_DUMP_NEIGHBOR_LOTS") == "1")
             DumpNeighborPicture(job.House, quality, cropped, width, height);
-        return new NeighborLotImage(job.House, width, height, scale, cropped, depthBytes, projectedX, projectedY, near, far);
+        return new NeighborLotImage(job.House, width, height, scale, cropped, depthBytes, projectedX, projectedY, near, far, job.Ground);
     }
 
     private static float NearestSolidDepth(ReadOnlySpan<float> depth, int width, int height, int x, int y)

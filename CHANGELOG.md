@@ -2,8 +2,26 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
-## Unreleased
+## [0.9.26] - 2026-12-26
 
+### Lighting and weather
+
+- Sunbeams carry drifting dust through windows. A light mist settles over the garden on damp mornings, and trees and shrubs sway in the wind.
+- Indoor lamps cast a warm glow along window edges and sills. Fixed light leaking across outside walls and the hard lines it left on the lawn.
+- Rain catches nearby light and falls in front of walls or disappears behind them. Drops keep falling at the same speed during fast-forward. Ripples are softer, and wet paving reflects windows without making grass look like a mirror.
+- Fixed double outlines on moving leaves and highlights on snow-covered objects. Snow and shadows now meet more closely at the feet of Sims and around furniture.
+- Turn off **Atmospheric Effects** under **Options → Graphics → Enhanced Graphics** to hide sunbeams, mist and reflections while keeping the other lighting settings.
+- Large decorations that span several tiles emit one light. Fixed seams between connected puddles.
+
+### Seasons and clothing
+
+- Raincoats and other outfits from the fan-made Seasons expansion show their patterns again. Installed skins with creator credits now load correctly.
+- Snow and fallen leaves stay in older houses after saving and reloading.
+- Use Join to invite a Sim to an available group activity. The same invitation can no longer be queued twice.
+
+### Lots and households
+
+- Neighboring vacation lots blend into the surrounding sand, grass and snow. Fixed stray shadows on neighboring houses.
 - **Call Bus to Old Town** takes the household to shops and occupied homes. Families living in Old Town can also call the bus and visit neighbors.
 - The maid can clean a dirty litter box without an error.
 - You can remove a pool even when Sims are elsewhere in the yard. Drag with Ctrl held down to preview the removal. Swimmers still need to get out first.
