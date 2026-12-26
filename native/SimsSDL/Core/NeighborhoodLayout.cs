@@ -1,0 +1,748 @@
+using System.Numerics;
+using System.Text.Json;
+using SimsSDL.Client;
+
+namespace SimsSDL.Core;
+
+/// <summary>
+/// The streets of the neighborhood map around the active lot. The Sims 1 keeps its town streets only in the
+/// painted map picture, so each standard map ships with its streets traced from the picture and straightened into
+/// lines along the two tile axes, with square corners (NeighborhoodRoads/*.json, in tiles, measured from the map's
+/// top-left corner). They are laid on the active lot's tile grid with the lot's own streets continuing into them,
+/// and paved with the lot's own street tiles: seven tiles of asphalt with the lane dashes in the middle, then a
+/// strip of grass and the sidewalk, as a lot's street is built. The neighboring lots are placed at their map
+/// positions facing the nearest street.
+/// </summary>
+public sealed class NeighborhoodLayout
+{
+    public const ushort Asphalt = 9;
+    public const ushort Sidewalk = 12;
+
+    // What a tile around the lot is paved with. Road tiles say which way their street runs, how far across it
+    // they are (0 to 6) and where along it, so the lot's own street tiles can be copied out in step with the lot.
+    public enum Kind : byte
+    {
+        None,
+        Road,
+        Crossing,
+        Crosswalk,
+        Sidewalk,
+    }
+
+    public readonly record struct Paving(Kind Kind, bool AlongX, int Across, int Along, bool Dashless);
+
+    private const int RoadTiles = 7;
+
+    private readonly record struct Road(bool AlongX, int Lo, int From, int To);
+
+    private static readonly object s_lock = new();
+    private static NeighborhoodLayout? s_current;
+    private static readonly Dictionary<string, (List<float[]> H, List<float[]> V, string Stamp)?> s_maps = new(StringComparer.Ordinal);
+
+    private readonly List<Road> _roads = [];
+    private readonly List<(Vector2 Min, Vector2 Max)> _lots = [];
+    private readonly float _scale;
+    private Vector2 _base;
+    private int _gap = 1;
+    private readonly List<int> _lotRows = [];
+    private readonly List<int> _lotColumns = [];
+
+    // The first tile of each street band of the lot running along x (rows) and along y (columns).
+    public IReadOnlyList<int> LotRows => _lotRows;
+    public IReadOnlyList<int> LotColumns => _lotColumns;
+    public const int StreetWidth = RoadTiles;
+
+    public int House { get; }
+    public int Neighborhood { get; }
+    // The lot as the scene has it, and the part of it the lot really uses (a lot saved without its size is
+    // loaded as 64 tiles, though its streets and yard stop much sooner; the streets of the town run on there).
+    public int SceneWidth { get; }
+    public int SceneHeight { get; }
+    public int LotWidth { get; }
+    public int LotHeight { get; }
+    public ushort Table { get; }
+
+    // How far the town reaches past the lot's edges, in tiles (its farthest street or lot, plus a border).
+    public float MapReach { get; private set; } = 400f;
+
+    // Which copy of the map's streets the layout was built from (the file's size and time, or "built-in").
+    public string MapStamp { get; private set; } = "built-in";
+
+    public static NeighborhoodLayout? Current
+    {
+        get { lock (s_lock) return s_current; }
+    }
+
+    public static NeighborhoodLayout? For(int house, int lotWidth, int lotHeight)
+    {
+        lock (s_lock)
+            return s_current is { } layout && layout.House == house && layout.SceneWidth == lotWidth && layout.SceneHeight == lotHeight
+                ? layout
+                : null;
+    }
+
+    // The traced streets and scale of a standard map, by its LotLocations table: 1 is the original town,
+    // 4 the town with Unleashed's Old Town. Other maps have no traced streets yet.
+    public static (string Asset, float Scale)? MapFor(ushort table) => table switch
+    {
+        1 => ("roads_classic.json", 0.087f),
+        4 => ("roads_unleashed.json", 0.052f),
+        _ => null,
+    };
+
+    /// <summary>
+    /// What the scenery needs to know about the town of a lot: the map's LotLocations table, the lot's own
+    /// position on the map, the other lots' positions and the neighborhood. Set by the game; null while no town
+    /// is known (or the town uses its own map picture).
+    /// </summary>
+    public static Func<int, (ushort Table, Vector2 Self, IReadOnlyList<Vector2> Others, int Neighborhood)?>? TownProvider { get; set; }
+
+    private static readonly bool s_disabled =
+        string.Equals(Environment.GetEnvironmentVariable("SIMS_TOWN_ROADS"), "0", StringComparison.Ordinal);
+
+    private NeighborhoodLayout(int house, int neighborhood, int sceneWidth, int sceneHeight, int lotWidth, int lotHeight, ushort table, float scale)
+    {
+        House = house;
+        Neighborhood = neighborhood;
+        SceneWidth = sceneWidth;
+        SceneHeight = sceneHeight;
+        LotWidth = lotWidth;
+        LotHeight = lotHeight;
+        Table = table;
+        _scale = scale;
+    }
+
+    /// <summary>
+    /// The layout for a lot being loaded, built from its town (see TownProvider) and kept for the lot impostors.
+    /// floors are the lot's own street and sidewalk tiles (x, y, pattern), used to line the map's streets up with
+    /// the lot's and to copy its spacing and lane dashes. Null when the town has no traced streets.
+    /// </summary>
+    public static NeighborhoodLayout? ForScene(int house, int lotWidth, int lotHeight, IReadOnlyList<(int X, int Y, ushort Pattern)> floors)
+    {
+        if (s_disabled || house <= 0 || house == 99 || TownProvider is not { } provider)
+            return null;
+        try
+        {
+            if (provider(house) is not { } town)
+                return null;
+            if (MapFor(town.Table) is not { } map || LoadMap(map.Asset) is not { } lines)
+                return null;
+            lock (s_lock)
+            {
+                if (s_current is { } current && current.House == house && current.Neighborhood == town.Neighborhood &&
+                    current.SceneWidth == lotWidth && current.SceneHeight == lotHeight && current.Table == town.Table &&
+                    current.MapStamp == lines.Stamp)
+                    return current;
+            }
+
+            // The part of the lot in use ends just past its streets and sidewalks, which run along its edges.
+            int used = 0;
+            foreach (var (x, y, pattern) in floors)
+                if (pattern is >= Asphalt and <= Sidewalk)
+                    used = Math.Max(used, Math.Max(x, y) + 2);
+            int usedWidth = used >= 12 ? Math.Min(lotWidth, used) : lotWidth;
+            int usedHeight = used >= 12 ? Math.Min(lotHeight, used) : lotHeight;
+
+            var layout = new NeighborhoodLayout(house, town.Neighborhood, lotWidth, lotHeight, usedWidth, usedHeight, town.Table, map.Scale);
+            layout.MapStamp = lines.Stamp;
+            layout.Build(lines.H, lines.V, town.Self, floors);
+            foreach (var lot in town.Others)
+            {
+                Vector2 center = layout.MapToWorld(lot);
+                layout._lots.Add((center - new Vector2(21f), center + new Vector2(21f)));
+            }
+            layout.MapReach = layout.Reach();
+
+            lock (s_lock)
+                s_current = layout;
+            AppLog.Info($"Neighborhood layout: house {house} on map {town.Table}, {layout._roads.Count} streets, " +
+                $"map at {layout._base.X:0.#},{layout._base.Y:0.#}, sidewalk gap {layout._gap}, lot {layout.LotWidth}x{layout.LotHeight} of {lotWidth}x{lotHeight}, " +
+            $"streets on the lot: rows {string.Join("/", layout._lotRows)} columns {string.Join("/", layout._lotColumns)}");
+            return layout;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Neighborhood layout: house {house} failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static Vector2 MapPixelToTiles(Vector2 map, float scale) =>
+        new Vector2(map.X + 2f * map.Y, 2f * map.Y - map.X) / (64f * scale);
+
+    // A map position (pixels of the 800x600 map) in the active lot's tiles.
+    public Vector2 MapToWorld(Vector2 map) => MapPixelToTiles(map, _scale) + _base;
+
+    private void Build(List<float[]> h, List<float[]> v, Vector2 self, IReadOnlyList<(int X, int Y, ushort Pattern)> floors)
+    {
+        // The lot's middle is where the map puts the lot.
+        _base = new Vector2(LotWidth * 0.5f, LotHeight * 0.5f) - MapPixelToTiles(self, _scale);
+
+        // The lot's own streets: rows (y) and columns (x) that are asphalt across most of the lot.
+        var asphalt = new HashSet<(int, int)>();
+        var sidewalks = new List<(int X, int Y)>();
+        foreach (var (x, y, pattern) in floors)
+        {
+            if (pattern is >= Asphalt and < Sidewalk)
+                asphalt.Add((x, y));
+            else if (pattern == Sidewalk)
+                sidewalks.Add((x, y));
+        }
+        List<int> lotRows = Bands(asphalt, LotHeight, LotWidth, alongX: true);
+        List<int> lotColumns = Bands(asphalt, LotWidth, LotHeight, alongX: false);
+        _lotRows.AddRange(lotRows);
+        _lotColumns.AddRange(lotColumns);
+
+        // Line the map's streets up with the lot's (the nearest map street to each lot street, within 16 tiles).
+        _base.Y += Shift(h, lotRows, alongX: true);
+        _base.X += Shift(v, lotColumns, alongX: false);
+
+        // The strip of grass between the asphalt and the sidewalk, as on the lot.
+        int bestCount = 0;
+        for (int gap = 0; gap <= 2; gap++)
+        {
+            int count = 0;
+            foreach (int lo in lotRows)
+                count += sidewalks.Count(s => s.Y == lo + RoadTiles + gap || s.Y == lo - 1 - gap);
+            foreach (int lo in lotColumns)
+                count += sidewalks.Count(s => s.X == lo + RoadTiles + gap || s.X == lo - 1 - gap);
+            if (count > bestCount)
+            {
+                bestCount = count;
+                _gap = gap;
+            }
+        }
+
+        void Add(List<float[]> lines, bool alongX, List<int> lotBands)
+        {
+            foreach (var line in lines)
+            {
+                if (line.Length < 3)
+                    continue;
+                float at = line[0] + (alongX ? _base.Y : _base.X);
+                float a = line[1] + (alongX ? _base.X : _base.Y);
+                float b = line[2] + (alongX ? _base.X : _base.Y);
+                int lo = (int)MathF.Floor(at - RoadTiles * 0.5f + 0.5f);
+                foreach (int band in lotBands)
+                    if (Math.Abs(band - lo) <= 6)
+                        lo = band;
+                int from = (int)MathF.Floor(MathF.Min(a, b) - RoadTiles * 0.5f + 0.5f);
+                int to = (int)MathF.Floor(MathF.Max(a, b) + RoadTiles * 0.5f + 0.5f) - 1;
+                _roads.Add(new Road(alongX, lo, from, to));
+            }
+        }
+
+        Add(h, alongX: true, lotRows);
+        Add(v, alongX: false, lotColumns);
+
+        // A street that ends just short of (or just past) a crossing street ends flush with it.
+        for (int i = 0; i < _roads.Count; i++)
+        {
+            var r = _roads[i];
+            foreach (var c in _roads)
+            {
+                if (c.AlongX == r.AlongX)
+                    continue;
+                int crossFrom = c.Lo, crossTo = c.Lo + RoadTiles - 1;
+                if (r.Lo + RoadTiles - 1 < c.From - 2 || r.Lo > c.To + 2)
+                    continue;
+                if (Math.Abs(r.From - crossFrom) <= 8)
+                    r = r with { From = crossFrom };
+                if (Math.Abs(r.To - crossTo) <= 8)
+                    r = r with { To = crossTo };
+            }
+            _roads[i] = r;
+        }
+
+        ClipAtLot(asphalt);
+        JoinLooseEnds();
+        ConnectLotExits(asphalt);
+    }
+
+    // A street that stops near another street without meeting it (where the map bends round a corner, or where
+    // it stopped at the lot) runs on to meet it, and the other street reaches over to it.
+    private void JoinLooseEnds()
+    {
+        for (int i = 0; i < _roads.Count; i++)
+        {
+            foreach (bool start in new[] { true, false })
+            {
+                var r = _roads[i];
+                if (Touches(r, start))
+                    continue;
+                int end = start ? r.From : r.To;
+                int middle = r.Lo + RoadTiles / 2;
+                // Ends inside the lot already meet the lot's own street.
+                int ex = r.AlongX ? end : middle, ey = r.AlongX ? middle : end;
+                if (ex >= 1 && ex <= LotWidth - 2 && ey >= 1 && ey <= LotHeight - 2)
+                    continue;
+
+                int best = -1;
+                int bestDistance = int.MaxValue;
+                for (int j = 0; j < _roads.Count; j++)
+                {
+                    var c = _roads[j];
+                    if (c.AlongX == r.AlongX)
+                        continue;
+                    int centre = c.Lo + RoadTiles / 2;
+                    int ahead = start ? end - centre : centre - end; // how far the street must run on
+                    if (ahead < -12 || ahead > 18)
+                        continue;
+                    int gap = r.Lo > c.To ? r.Lo - c.To : c.From > r.Lo + RoadTiles - 1 ? c.From - (r.Lo + RoadTiles - 1) : 0;
+                    if (gap > 26)
+                        continue;
+                    int distance = Math.Abs(ahead) + gap;
+                    if (distance < bestDistance)
+                    {
+                        bestDistance = distance;
+                        best = j;
+                    }
+                }
+                if (best < 0)
+                    continue;
+
+                var cross = _roads[best];
+                _roads[i] = start ? r with { From = cross.Lo } : r with { To = cross.Lo + RoadTiles - 1 };
+                _roads[best] = cross with
+                {
+                    From = Math.Min(cross.From, r.Lo),
+                    To = Math.Max(cross.To, r.Lo + RoadTiles - 1),
+                };
+            }
+        }
+    }
+
+    private float Reach()
+    {
+        float reach = 0f;
+        void Take(float x0, float y0, float x1, float y1)
+        {
+            reach = MathF.Max(reach, MathF.Max(MathF.Max(-x0, x1 - LotWidth), MathF.Max(-y0, y1 - LotHeight)));
+        }
+        foreach (var r in _roads)
+        {
+            if (r.AlongX) Take(r.From, r.Lo, r.To + 1, r.Lo + RoadTiles);
+            else Take(r.Lo, r.From, r.Lo + RoadTiles, r.To + 1);
+        }
+        foreach (var (min, max) in _lots)
+            Take(min.X, min.Y, max.X, max.Y);
+        return Math.Clamp(reach + 40f, 60f, 640f);
+    }
+
+    private bool LotBand(bool alongX, int lo) => (alongX ? _lotRows : _lotColumns).Contains(lo);
+
+    // A map street that runs into the lot where the lot has no street of its own stops at the lot's edge, or
+    // joins the lot's street when it meets one there.
+    private void ClipAtLot(HashSet<(int, int)> asphalt)
+    {
+        // Streets that run along the lot's edge, partly inside it, are kept off the lot.
+        for (int i = _roads.Count - 1; i >= 0; i--)
+        {
+            var r = _roads[i];
+            if (LotBand(r.AlongX, r.Lo))
+                continue;
+            int size = r.AlongX ? LotWidth : LotHeight;
+            int across = r.AlongX ? LotHeight : LotWidth;
+            bool overlapsAlong = r.To >= 1 && r.From <= size - 2;
+            if (!overlapsAlong)
+                continue;
+            // Its sidewalk (and the grass strip before it) counts: they must stay off the lot too.
+            int ring = 1 + _gap;
+            bool straddles = (r.Lo < 1 && r.Lo + RoadTiles - 1 + ring >= 1) || (r.Lo + RoadTiles - 1 > across - 2 && r.Lo - ring <= across - 2);
+            if (straddles)
+            {
+                // Straddles the edge: push it outside.
+                int pushLow = 1 - (r.Lo + RoadTiles) - _gap - 1;
+                int pushHigh = across - 1 + _gap + 1 - r.Lo;
+                _roads[i] = r with { Lo = r.Lo + (Math.Abs(pushLow) <= Math.Abs(pushHigh) ? pushLow : pushHigh) };
+            }
+        }
+
+        for (int i = _roads.Count - 1; i >= 0; i--)
+        {
+            var r = _roads[i];
+            if (LotBand(r.AlongX, r.Lo))
+                continue;
+            int size = r.AlongX ? LotWidth : LotHeight;      // along the street
+            int across = r.AlongX ? LotHeight : LotWidth;     // across it
+            if (r.Lo + RoadTiles - 1 < 1 || r.Lo > across - 2 || r.To < 1 || r.From > size - 2)
+                continue;
+
+            // Where the lot's own crossing streets are, the map street ends flush with them.
+            var crossing = r.AlongX ? _lotColumns : _lotRows;
+            int? joinLow = null, joinHigh = null;
+            foreach (int band in crossing)
+            {
+                if (band >= 1 && band <= size - 2)
+                {
+                    joinLow = joinLow is null ? band : Math.Min(joinLow.Value, band);
+                    joinHigh = joinHigh is null ? band : Math.Max(joinHigh.Value, band);
+                }
+            }
+
+            // It only joins the lot's street when that street is right at the lot's edge where it arrives.
+            int middle = r.Lo + RoadTiles / 2;
+            bool MeetsAt(int along) => asphalt.Contains(r.AlongX ? (along, middle) : (middle, along));
+            int lowEnd = joinLow is int jl && (MeetsAt(1) || MeetsAt(2)) ? jl + RoadTiles - 1 : 0;
+            int highEnd = joinHigh is int jh && (MeetsAt(size - 2) || MeetsAt(size - 3)) ? jh : size - 1;
+
+            bool fromOutsideLow = r.From < 1;
+            bool fromOutsideHigh = r.To > size - 2;
+            if (fromOutsideLow && fromOutsideHigh)
+            {
+                // Runs right across the lot: keep the two outside parts.
+                _roads[i] = r with { To = lowEnd };
+                _roads.Add(r with { From = highEnd });
+            }
+            else if (fromOutsideLow)
+                _roads[i] = r with { To = lowEnd };
+            else if (fromOutsideHigh)
+                _roads[i] = r with { From = highEnd };
+            else
+                _roads.RemoveAt(i);
+        }
+
+    }
+
+    // Each place where the lot's own street leaves the lot carries on into the town: when the map has no street
+    // there, one runs straight out to the first crossing street (or a short way, ending in a sidewalk).
+    private void ConnectLotExits(HashSet<(int, int)> asphalt)
+    {
+        void Exit(bool alongX, int lo, bool high)
+        {
+            int size = alongX ? LotWidth : LotHeight;
+            int edge = high ? size - 2 : 1;
+            if (!asphalt.Contains(alongX ? (edge, lo + RoadTiles / 2) : (lo + RoadTiles / 2, edge)))
+                return;
+            // A corner of the lot where its own two streets meet: the street turns there, it does not go on.
+            foreach (int cross in alongX ? _lotColumns : _lotRows)
+                if (high ? cross + RoadTiles - 1 >= edge - 2 : cross <= edge + 2)
+                    return;
+            int outside = high ? size - 1 : 0;
+            foreach (var r in _roads)
+                if (r.AlongX == alongX && r.Lo == lo && r.From <= outside && r.To >= outside)
+                    return;
+
+            // The nearest crossing street ahead.
+            int? stop = null;
+            foreach (var c in _roads)
+            {
+                if (c.AlongX == alongX)
+                    continue;
+                if (c.From > lo + RoadTiles - 1 + 2 || c.To < lo - 2)
+                    continue;
+                if (high ? c.Lo >= outside : c.Lo + RoadTiles - 1 <= outside)
+                {
+                    int end = high ? c.Lo + RoadTiles - 1 : c.Lo;
+                    if (Math.Abs(end - outside) <= 120 && (stop is null || Math.Abs(end - outside) < Math.Abs(stop.Value - outside)))
+                        stop = end;
+                }
+            }
+            int far = stop ?? (high ? outside + 30 : outside - 30);
+            _roads.Add(new Road(alongX, lo, Math.Min(outside, far), Math.Max(outside, far)));
+            if (stop is { } s)
+            {
+                // The crossing street reaches over to meet it.
+                for (int i = 0; i < _roads.Count; i++)
+                {
+                    var c = _roads[i];
+                    if (c.AlongX == alongX || (high ? c.Lo + RoadTiles - 1 : c.Lo) != s)
+                        continue;
+                    if (c.From > lo)
+                        _roads[i] = c with { From = lo };
+                    if (c.To < lo + RoadTiles - 1)
+                        _roads[i] = _roads[i] with { To = lo + RoadTiles - 1 };
+                    break;
+                }
+            }
+        }
+
+        foreach (int lo in _lotRows.ToList())
+        {
+            Exit(alongX: true, lo, high: false);
+            Exit(alongX: true, lo, high: true);
+        }
+        foreach (int lo in _lotColumns.ToList())
+        {
+            Exit(alongX: false, lo, high: false);
+            Exit(alongX: false, lo, high: true);
+        }
+    }
+
+    // The first tile (lo) of each street band of the lot running along x (rows) or along y (columns).
+    private static List<int> Bands(HashSet<(int, int)> asphalt, int across, int along, bool alongX)
+    {
+        var full = new List<int>();
+        for (int k = 1; k < across - 1; k++)
+        {
+            int count = 0;
+            for (int t = 1; t < along - 1; t++)
+                if (asphalt.Contains(alongX ? (t, k) : (k, t)))
+                    count++;
+            if (count >= (along - 2) / 2)
+                full.Add(k);
+        }
+
+        var bands = new List<int>();
+        for (int i = 0; i < full.Count;)
+        {
+            int j = i;
+            while (j + 1 < full.Count && full[j + 1] == full[j] + 1)
+                j++;
+            int length = full[j] - full[i] + 1;
+            // A street cut by the lot's edge keeps only part of its width on the lot: the rest lies outside.
+            if (length < RoadTiles && full[i] <= 1)
+                bands.Add(full[j] - (RoadTiles - 1));
+            else if (length < RoadTiles && full[j] >= across - 2)
+                bands.Add(full[i]);
+            else if (length >= 5)
+                bands.Add(length == RoadTiles ? full[i] : (full[i] + full[j] + 1) / 2 - RoadTiles / 2);
+            i = j + 1;
+        }
+        return bands;
+    }
+
+    // How far to move the map across a set of lines so its nearest line meets one of the lot's street bands.
+    private float Shift(List<float[]> lines, List<int> lotBands, bool alongX)
+    {
+        float best = 0f;
+        float bestDistance = 16.5f;
+        float size = alongX ? LotWidth : LotHeight;
+        foreach (int lo in lotBands)
+        {
+            float center = lo + RoadTiles * 0.5f;
+            foreach (var line in lines)
+            {
+                if (line.Length < 3)
+                    continue;
+                float at = line[0] + (alongX ? _base.Y : _base.X);
+                float a = MathF.Min(line[1], line[2]) + (alongX ? _base.X : _base.Y);
+                float b = MathF.Max(line[1], line[2]) + (alongX ? _base.X : _base.Y);
+                if (b < -12f || a > size + 12f)
+                    continue;
+                float d = center - at;
+                if (MathF.Abs(d) < bestDistance)
+                {
+                    bestDistance = MathF.Abs(d);
+                    best = d;
+                }
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// What paves the tile whose corner is (tx, ty): a street tile (with its street's direction, its place
+    /// across the street and along it), a crossing, a crosswalk stripe on each street that meets a crossing, the
+    /// sidewalk along the streets, or nothing (grass).
+    /// </summary>
+    public Paving TileAt(int tx, int ty)
+    {
+        Road? onX = null, onY = null;
+        foreach (var r in _roads)
+        {
+            int across = r.AlongX ? ty : tx;
+            int along = r.AlongX ? tx : ty;
+            if (across < r.Lo || across >= r.Lo + RoadTiles || along < r.From || along > r.To)
+                continue;
+            if (r.AlongX) onX ??= r;
+            else onY ??= r;
+        }
+
+        if (onX is not null && onY is not null)
+            return new Paving(Kind.Crossing, true, 0, tx, true);
+        if ((onX ?? onY) is { } road)
+        {
+            int across = road.AlongX ? ty : tx;
+            int along = road.AlongX ? tx : ty;
+            bool dashless = false;
+            foreach (var c in _roads)
+            {
+                if (c.AlongX == road.AlongX || c.From > road.Lo + RoadTiles - 1 || c.To < road.Lo)
+                    continue;
+                // Two crosswalk stripes on each side of a crossing, one and three tiles past it, as on a lot.
+                if (along == c.Lo - 2 || along == c.Lo - 4 || along == c.Lo + RoadTiles + 1 || along == c.Lo + RoadTiles + 3)
+                    return new Paving(Kind.Crosswalk, road.AlongX, across - road.Lo, along, true);
+                if (along >= c.Lo - 6 && along <= c.Lo + RoadTiles + 5)
+                    dashless = true;
+            }
+            return new Paving(Kind.Road, road.AlongX, across - road.Lo, along, dashless);
+        }
+
+        int ring = 1 + _gap;
+        foreach (var r in _roads)
+        {
+            int across = r.AlongX ? ty : tx;
+            int along = r.AlongX ? tx : ty;
+            bool side = (across == r.Lo - ring || across == r.Lo + RoadTiles - 1 + ring) && along >= r.From - ring && along <= r.To + ring;
+            // Where a street stops without meeting another, the sidewalk runs around its end.
+            bool end = across >= r.Lo - ring && across <= r.Lo + RoadTiles - 1 + ring &&
+                ((along == r.From - ring && !Touches(r, start: true)) || (along == r.To + ring && !Touches(r, start: false)));
+            if ((side || end) && !InGap(tx, ty))
+                return new Paving(Kind.Sidewalk, r.AlongX, 0, along, true);
+        }
+        return default;
+    }
+
+    // The grass strip between a street and its sidewalk stays grass.
+    private bool InGap(int tx, int ty)
+    {
+        if (_gap == 0)
+            return false;
+        foreach (var r in _roads)
+        {
+            int across = r.AlongX ? ty : tx;
+            int along = r.AlongX ? tx : ty;
+            bool beside = (across >= r.Lo - _gap && across < r.Lo) || (across >= r.Lo + RoadTiles && across < r.Lo + RoadTiles + _gap);
+            if (beside && along >= r.From && along <= r.To)
+                return true;
+        }
+        return false;
+    }
+
+    // Whether a street's end meets another street (then no sidewalk closes it).
+    private bool Touches(Road r, bool start)
+    {
+        int end = start ? r.From : r.To;
+        foreach (var c in _roads)
+        {
+            if (c.AlongX == r.AlongX)
+                continue;
+            if (end >= c.Lo - 1 && end <= c.Lo + RoadTiles && r.Lo + RoadTiles - 1 >= c.From && r.Lo <= c.To)
+                return true;
+        }
+        return false;
+    }
+
+    // Distance in tiles from a point to the nearest paved area (street and sidewalk), 0 on it.
+    public float StreetDistance(float x, float y)
+    {
+        float best = float.MaxValue;
+        int ring = 1 + _gap;
+        foreach (var r in _roads)
+        {
+            float across = r.AlongX ? y : x;
+            float along = r.AlongX ? x : y;
+            float lo = r.Lo - ring, hi = r.Lo + RoadTiles + ring;
+            float a0 = r.From - ring, a1 = r.To + 1 + ring;
+            float dAcross = across < lo ? lo - across : across > hi ? across - hi : 0f;
+            float dAlong = along < a0 ? a0 - along : along > a1 ? along - a1 : 0f;
+            best = MathF.Min(best, MathF.Sqrt(dAcross * dAcross + dAlong * dAlong));
+        }
+        return best;
+    }
+
+    // Whether a point lies on another lot of the map (no scenery trees there).
+    public bool OnOtherLot(float x, float y)
+    {
+        foreach (var (min, max) in _lots)
+            if (x >= min.X && x <= max.X && y >= min.Y && y <= max.Y)
+                return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The street nearest to a point, measured straight along x or y: the direction from the point to it and the
+    /// coordinate of its middle line on that axis. Null when no street lies within reach.
+    /// </summary>
+    public (Vector2 Facing, float Line)? NearestStreet(Vector2 point, float reach = 60f)
+    {
+        (Vector2 Facing, float Line, float Distance)? best = null;
+        foreach (var r in _roads)
+        {
+            float center = r.Lo + RoadTiles * 0.5f;
+            float along = r.AlongX ? point.X : point.Y;
+            if (along < r.From || along > r.To + 1)
+                continue;
+            float d = center - (r.AlongX ? point.Y : point.X);
+            if (MathF.Abs(d) > reach || d == 0f)
+                continue;
+            if (best is null || MathF.Abs(d) < best.Value.Distance)
+            {
+                Vector2 facing = r.AlongX ? new Vector2(0f, MathF.Sign(d)) : new Vector2(MathF.Sign(d), 0f);
+                best = (facing, center, MathF.Abs(d));
+            }
+        }
+        return best is { } b ? (b.Facing, b.Line) : null;
+    }
+
+    // The streets of each map are kept as a plain file next to the game, NeighborhoodRoads/<map>.json, so they can
+    // be corrected or added to without building the game again: "h" lists the streets running along x and "v"
+    // those running along y, each as [middle line, from, to] in tiles from the map picture's top-left corner. The
+    // copy built into the game is used when the file is missing or cannot be read. An edited file is read again
+    // the next time a lot opens.
+    public static string RoadsFolder => Path.Combine(AppContext.BaseDirectory, "NeighborhoodRoads");
+
+    private static (List<float[]> H, List<float[]> V, string Stamp)? LoadMap(string asset)
+    {
+        string file = Path.Combine(RoadsFolder, asset);
+        string stamp = "built-in";
+        try
+        {
+            var info = new FileInfo(file);
+            if (info.Exists)
+                stamp = $"{info.Length}-{info.LastWriteTimeUtc.Ticks}";
+        }
+        catch
+        {
+        }
+
+        lock (s_lock)
+        {
+            if (s_maps.TryGetValue(asset, out var cached) && cached?.Stamp == stamp)
+                return cached;
+
+            static (List<float[]> H, List<float[]> V) Parse(Stream stream)
+            {
+                using var json = JsonDocument.Parse(stream);
+                List<float[]> Read(string key) => json.RootElement.GetProperty(key).EnumerateArray()
+                    .Select(line => line.EnumerateArray().Select(n => n.GetSingle()).ToArray())
+                    .Where(line => line.Length >= 3)
+                    .ToList();
+                return (Read("h"), Read("v"));
+            }
+
+            (List<float[]> H, List<float[]> V, string Stamp)? loaded = null;
+            if (stamp != "built-in")
+            {
+                try
+                {
+                    using var stream = File.OpenRead(file);
+                    var (h, v) = Parse(stream);
+                    loaded = (h, v, stamp);
+                    AppLog.Info($"Neighborhood layout: streets read from {file} ({h.Count + v.Count} streets)");
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn($"Neighborhood layout: could not read {file}, using the built-in streets: {ex.Message}");
+                    stamp = "built-in";
+                }
+            }
+
+            if (loaded is null)
+            {
+                try
+                {
+                    var assembly = typeof(NeighborhoodLayout).Assembly;
+                    string? name = assembly.GetManifestResourceNames()
+                        .FirstOrDefault(n => n.EndsWith("." + asset, StringComparison.OrdinalIgnoreCase));
+                    if (name is not null && assembly.GetManifestResourceStream(name) is { } stream)
+                    {
+                        using (stream)
+                        {
+                            var (h, v) = Parse(stream);
+                            loaded = (h, v, stamp);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn($"Neighborhood layout: could not read the built-in {asset}: {ex.Message}");
+                }
+            }
+
+            s_maps[asset] = loaded;
+            return loaded;
+        }
+    }
+}

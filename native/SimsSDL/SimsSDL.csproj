@@ -38,6 +38,7 @@
     <EmbeddedResource Include="VectorUI\**\*.svg" />
     <EmbeddedResource Include="VectorUI\**\*.json" />
     <EmbeddedResource Include="ExtendedMaps\**\*.jpg" />
+    <EmbeddedResource Include="NeighborhoodRoads\**\*.json" />
   </ItemGroup>
 
   <ItemGroup>
@@ -45,6 +46,11 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <Link>Shaders\%(Filename)%(Extension)</Link>
+    </Content>
+    <Content Include="NeighborhoodRoads\*.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Link>NeighborhoodRoads\%(Filename)%(Extension)</Link>
     </Content>
     <Content Include="lang\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

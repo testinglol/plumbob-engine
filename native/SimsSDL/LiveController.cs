@@ -2528,6 +2528,8 @@ internal sealed partial class LiveController
         Renderer.LightingEnabled = loadedOptions.Lighting && Options.Lighting;
         Renderer.AntiAliasedSprites = loadedOptions.AntiAlias;
         Renderer.SmoothSpriteEdges = loadedOptions.SmoothEdges;
+        Renderer.FreeCamera = loadedOptions.FreeCamera;
+        Renderer.ViewDistance = loadedOptions.Detail(OriginalOptionsPanelOverlay.DetailSetting.ViewDistance);
         Renderer.ShadowsEnabled = loadedOptions.Shadows;
         Renderer.TerrainDetail = loadedOptions.Detail(OriginalOptionsPanelOverlay.DetailSetting.Terrain);
         Renderer.CharacterDetail = loadedOptions.Detail(OriginalOptionsPanelOverlay.DetailSetting.Character);
@@ -2611,6 +2613,10 @@ internal sealed partial class LiveController
             case OriginalOptionsPanelOverlay.DetailSetting.LotImpostors:
                 updated.LotImpostorDetail = level;
                 break;
+
+            case OriginalOptionsPanelOverlay.DetailSetting.ViewDistance:
+                updated.ViewDistance = level;
+                break;
         }
 
         SavePlayOptions(updated);
@@ -2657,6 +2663,8 @@ internal sealed partial class LiveController
         Renderer.LightingEnabled = updated.Lighting && Options.Lighting;
         Renderer.AntiAliasedSprites = updated.AntiAlias;
         Renderer.SmoothSpriteEdges = updated.SmoothEdges;
+        Renderer.FreeCamera = updated.FreeCamera;
+        Renderer.ViewDistance = updated.Detail(OriginalOptionsPanelOverlay.DetailSetting.ViewDistance);
         Renderer.ShadowsEnabled = updated.Shadows;
         Renderer.TerrainDetail = updated.Detail(OriginalOptionsPanelOverlay.DetailSetting.Terrain);
         Renderer.CharacterDetail = updated.Detail(OriginalOptionsPanelOverlay.DetailSetting.Character);

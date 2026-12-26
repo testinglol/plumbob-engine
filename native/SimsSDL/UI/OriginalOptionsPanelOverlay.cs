@@ -95,9 +95,18 @@ public sealed partial class OriginalOptionsPanelOverlay
         [JsonPropertyName("neighborLots")]
         public bool NeighborLots { get; set; } = true;
 
+        // The camera may leave the lot and look round the town (on by default); off keeps it on the lot.
+        [JsonPropertyName("freeCamera")]
+        public bool FreeCamera { get; set; } = true;
+
         // Neighboring lots drawn around the active lot: 0 = low, 1 = medium (default), 2 = high.
         [JsonPropertyName("lotImpostorDetail")]
         public int LotImpostorDetail { get; set; } = 1;
+
+        // How much of the town is built round the lot: 0 = low (as in the original game), 1 = medium (half the
+        // town, default), 2 = high (the whole town with all its lots).
+        [JsonPropertyName("viewDistance")]
+        public int ViewDistance { get; set; } = 1;
 
         [JsonPropertyName("language")]
         public int Language { get; set; }
@@ -133,6 +142,7 @@ public sealed partial class OriginalOptionsPanelOverlay
         {
             DetailSetting.Terrain => TerrainDetail,
             DetailSetting.Character => CharacterDetail,
+            DetailSetting.ViewDistance => ViewDistance,
             _ => LotImpostorDetail,
         }, 0, 2);
 
@@ -153,7 +163,8 @@ public sealed partial class OriginalOptionsPanelOverlay
     {
         Terrain,
         Character,
-        LotImpostors
+        LotImpostors,
+        ViewDistance
     }
 
     public enum PlayOption
@@ -173,7 +184,8 @@ public sealed partial class OriginalOptionsPanelOverlay
         SharpText,
         Fullscreen,
         SmoothEdges,
-        NeighborLots
+        NeighborLots,
+        FreeCamera
     }
 
     private abstract record PopupTopic
@@ -570,6 +582,16 @@ public sealed partial class OriginalOptionsPanelOverlay
         foreach (var setting in AllDetailSettings)
         {
             var topic = new PopupTopic.DetailTopic(setting);
+            if (setting == DetailSetting.ViewDistance)
+            {
+                const string viewTitle = "About View Distance";
+                const string viewBody = "How much of the town is shown around your lot. Low: only the scenery next to the lot and a few neighbors; the rest stays grey, as in the original game. Med: half the town. High: the whole town with every street and lot, which takes longer to load and uses much more memory.";
+                _detailTitles[setting] = MakeText(setting.FallbackLabel(), _labelFont, (195, 205, 205));
+                _detailHoverTitles[setting] = MakeText(setting.FallbackLabel(), _labelFont, (255, 255, 255));
+                _detailAbout[setting] = viewBody;
+                _slidePopups[topic] = MakePopupText(topic, viewTitle, viewBody, setting.PopupAsset());
+                continue;
+            }
             if (setting.StringIndex() < 0)
             {
                 const string impostorTitle = "About Lot Impostors";
@@ -639,6 +661,13 @@ public sealed partial class OriginalOptionsPanelOverlay
                 const string neighborBody = "Shows the neighboring houses around your lot. Turn it off to see only the lot and its scenery, which also saves memory. The Lot Impostors level on the first page sets their quality.";
                 _playAbout[option] = neighborBody;
                 _slidePopups[topic] = MakePopupText(topic, neighborTitle, neighborBody, option.PopupAsset());
+            }
+            else if (option == PlayOption.FreeCamera)
+            {
+                const string freeCameraTitle = "About Free Camera";
+                const string freeCameraBody = "Lets the camera leave your lot and go round the whole town. Turn it off to keep the camera on the lot, as in the original game.";
+                _playAbout[option] = freeCameraBody;
+                _slidePopups[topic] = MakePopupText(topic, freeCameraTitle, freeCameraBody, option.PopupAsset());
             }
             else if (option == PlayOption.Fullscreen)
             {
@@ -1493,8 +1522,8 @@ public sealed partial class OriginalOptionsPanelOverlay
     private const double SecondPlayColumnX = 392;
     private const double ResetTutorialX = 548;
     private const double PlayLabelInset = 23;
-    private const double GraphicsDetailStartY = 36.0;
-    private const double GraphicsDetailPitchY = 20.0;
+    private const double GraphicsDetailStartY = 31.0;
+    private const double GraphicsDetailPitchY = 17.0;
     private const double GraphicsLeftStartY = 25.0;
     private const double GraphicsLeftPitchY = 24.0;
 
@@ -1687,7 +1716,7 @@ public sealed partial class OriginalOptionsPanelOverlay
 
     private CGRect RadioRect(DetailSetting setting, int level, double top)
     {
-        const double button = 20.0;
+        const double button = 18.0;
         var x = SubpanelOrigin.X + _radioRows.Origin.X + level * (_radioSize.Width - button) / 2.0;
         return new CGRect(
             Math.Floor(x),
@@ -1709,7 +1738,7 @@ public sealed partial class OriginalOptionsPanelOverlay
             SubpanelOrigin.X + labelRightX - widest,
             y,
             widest + (_radioRows.Origin.X - labelRightX) + _radioSize.Width,
-            20.0);
+            17.0);
     }
 
     public (DetailSetting Setting, int Level)? RadioAt(CGPoint point, CGSize canvas)
@@ -2102,7 +2131,7 @@ public sealed partial class OriginalOptionsPanelOverlay
                         title,
                         new CGRect(
                             SubpanelOrigin.X + labelRightX - title.Size.Width,
-                            radioY + Math.Floor((20.0 - title.Size.Height) / 2.0),
+                            radioY + Math.Floor((18.0 - title.Size.Height) / 2.0),
                             title.Size.Width,
                             title.Size.Height)));
                 }
@@ -2126,7 +2155,7 @@ public sealed partial class OriginalOptionsPanelOverlay
                     label,
                     new CGRect(
                         Math.Floor(spanMinX + level * third + (third - label.Size.Width) / 2.0),
-                        top + SubpanelOrigin.Y + 23.0,
+                        top + SubpanelOrigin.Y + 18.0,
                         label.Size.Width,
                         label.Size.Height)));
             }
@@ -2261,6 +2290,7 @@ public static class OriginalOptionsPanelOverlayExtensions
     {
         OriginalOptionsPanelOverlay.DetailSetting.Terrain => "Terrain Detail",
         OriginalOptionsPanelOverlay.DetailSetting.Character => "Character Detail",
+        OriginalOptionsPanelOverlay.DetailSetting.ViewDistance => "View Distance",
         _ => "Lot Impostors",
     };
 
@@ -2269,6 +2299,7 @@ public static class OriginalOptionsPanelOverlayExtensions
         OriginalOptionsPanelOverlay.DetailSetting.Terrain => "UIGraphics/CPanel/PopupOptTerrainDetail.bmp",
         OriginalOptionsPanelOverlay.DetailSetting.Character => "UIGraphics/CPanel/PopupOptCharDetail.bmp",
         OriginalOptionsPanelOverlay.DetailSetting.LotImpostors => "UIGraphics/CPanel/PopupOptTerrainDetail.bmp",
+        OriginalOptionsPanelOverlay.DetailSetting.ViewDistance => "UIGraphics/CPanel/PopupOptTerrainDetail.bmp",
         _ => throw new ArgumentOutOfRangeException(nameof(setting), setting, null)
     };
 
@@ -2287,6 +2318,7 @@ public static class OriginalOptionsPanelOverlayExtensions
         OriginalOptionsPanelOverlay.PlayOption.InterfaceEffects => 1,
         OriginalOptionsPanelOverlay.PlayOption.SmoothEdges => 2,
         OriginalOptionsPanelOverlay.PlayOption.NeighborLots => 2,
+        OriginalOptionsPanelOverlay.PlayOption.FreeCamera => 2,
         _ => 0,
     };
 
@@ -2300,6 +2332,7 @@ public static class OriginalOptionsPanelOverlayExtensions
         OriginalOptionsPanelOverlay.PlayOption.InterfaceEffects => 2,
         OriginalOptionsPanelOverlay.PlayOption.SmoothEdges => 0,
         OriginalOptionsPanelOverlay.PlayOption.NeighborLots => 1,
+        OriginalOptionsPanelOverlay.PlayOption.FreeCamera => 2,
         _ => (int)option % 4,
     };
 
@@ -2324,6 +2357,7 @@ public static class OriginalOptionsPanelOverlayExtensions
         13 => -1,
         14 => -1,
         15 => -1,
+        16 => -1,
         _ => throw new ArgumentOutOfRangeException(nameof(option), option, null)
     };
 
@@ -2345,6 +2379,7 @@ public static class OriginalOptionsPanelOverlayExtensions
         13 => "Fullscreen",
         14 => "Smooth Edges",
         15 => "Neighbor Lots",
+        16 => "Free Camera",
         _ => throw new ArgumentOutOfRangeException(nameof(option), option, null)
     };
 
@@ -2366,6 +2401,7 @@ public static class OriginalOptionsPanelOverlayExtensions
         OriginalOptionsPanelOverlay.PlayOption.Fullscreen => "UIGraphics/CPanel/PopupOptTransUI.bmp",
         OriginalOptionsPanelOverlay.PlayOption.SmoothEdges => "UIGraphics/CPanel/PopupOptAntiAlias.bmp",
         OriginalOptionsPanelOverlay.PlayOption.NeighborLots => "UIGraphics/CPanel/PopupOptTransUI.bmp",
+        OriginalOptionsPanelOverlay.PlayOption.FreeCamera => "UIGraphics/CPanel/PopupOptAutoCenter.bmp",
         _ => throw new ArgumentOutOfRangeException(nameof(option), option, null)
     };
 
@@ -2391,6 +2427,7 @@ public static class OriginalOptionsPanelOverlayExtensions
         OriginalOptionsPanelOverlay.PlayOption.Fullscreen => options.Fullscreen,
         OriginalOptionsPanelOverlay.PlayOption.SmoothEdges => options.SmoothEdges,
         OriginalOptionsPanelOverlay.PlayOption.NeighborLots => options.NeighborLots,
+        OriginalOptionsPanelOverlay.PlayOption.FreeCamera => options.FreeCamera,
         _ => throw new ArgumentOutOfRangeException(nameof(option), option, null)
     };
 
@@ -2448,6 +2485,9 @@ public static class OriginalOptionsPanelOverlayExtensions
                 break;
             case OriginalOptionsPanelOverlay.PlayOption.NeighborLots:
                 copy.NeighborLots = !copy.NeighborLots;
+                break;
+            case OriginalOptionsPanelOverlay.PlayOption.FreeCamera:
+                copy.FreeCamera = !copy.FreeCamera;
                 break;
         }
         return copy;

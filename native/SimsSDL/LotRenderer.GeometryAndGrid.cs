@@ -304,7 +304,17 @@ public sealed partial class LotRenderer
     private int SurroundingsMargin(Vector2 canvas)
     {
         float scale = MathF.Max(0.01f, UIScale * MathF.Min(Zoom.Factor(), _visualZoomFactor));
-        return (int)MathF.Ceiling((canvas.X + canvas.Y) / (32f * scale)) + 8;
+        int margin = (int)MathF.Ceiling((canvas.X + canvas.Y) / (32f * scale)) + 8;
+        // View Distance: medium builds half the town round the lot, high all of it, in steps of 32 tiles so
+        // zooming out does not rebuild it every time. Low keeps what the screen shows, as in the original game.
+        if (ViewDistance > 0)
+        {
+            float town = SimsSDL.Core.SceneViewport.CameraReach(Scene);
+            // Kept under 480 tiles: past that the scenery alone would take seconds to build and a lot of memory.
+            float reach = MathF.Min(480f, ViewDistance >= 2 ? town : town * 0.5f);
+            margin = ((Math.Max(margin, (int)reach) + 31) / 32) * 32;
+        }
+        return margin;
     }
 
     private void UpdateAmbientMaps(Vector2 canvas, nint command)
