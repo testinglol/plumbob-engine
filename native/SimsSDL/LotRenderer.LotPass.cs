@@ -1434,7 +1434,8 @@ public sealed partial class LotRenderer
                     }
                     float uvX = !unlit && mesh.Roof is not null
                         ? (mesh.Roof.Part == "gable" ? 1f : 2f)
-                        : (!unlit && mesh.Roof is null && CharacterDetail == 0) ? 1f : 0f;
+                        : !unlit && CharacterDetail == 0 ? 1f
+                        : !unlit && mesh.ObjectID > 0 && mesh.Tint is null && !IsOutsideRoom(mesh.Room) ? -1f : 0f;
                     Vector3 sunDir = !unlit
                         ? (mesh.Roof is not null
                             ? roofSunDir

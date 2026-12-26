@@ -7548,7 +7548,7 @@ void frag_main()
     {
         float _16822;
         float _16878;
-        float _16919;
+        float _16928;
         for (int index = 0; index < 64; index++)
         {
             if (index >= lampCount)
@@ -7596,31 +7596,32 @@ void frag_main()
                 _16878 = clamp((dot(lampNormal, direction_1) * 0.7200000286102294921875f) + 0.2800000011920928955078125f, 0.0f, 1.0f);
             }
             float facing = _16878;
-            facing = lerp(facing, 1.0f, nearBulb);
+            float indoorFill = (onDynamicSim * inside) * (isFire ? 0.25f : 0.550000011920928955078125f);
+            facing = lerp(facing, 1.0f, max(nearBulb, indoorFill));
             float rawContrib = ((strength * flicker) * falloff) * facing;
             if (rawContrib < 0.00120000005699694156646728515625f)
             {
                 continue;
             }
-            bool _16914 = ambient_extent.z < 0.5f;
-            bool _16930;
-            if (_16914)
+            bool _16923 = ambient_extent.z < 0.5f;
+            bool _16939;
+            if (_16923)
             {
                 if (isFire)
                 {
-                    _16919 = fireGainEst;
+                    _16928 = fireGainEst;
                 }
                 else
                 {
-                    _16919 = ambient_lamp.z;
+                    _16928 = ambient_lamp.z;
                 }
-                _16930 = (rawContrib * _16919) < 0.0005000000237487256526947021484375f;
+                _16939 = (rawContrib * _16928) < 0.0005000000237487256526947021484375f;
             }
             else
             {
-                _16930 = _16914;
+                _16939 = _16923;
             }
-            if (_16930)
+            if (_16939)
             {
                 continue;
             }
@@ -7634,37 +7635,37 @@ void frag_main()
                 float2 param_133 = ambient_frame.xy;
                 lampLot = lotPoint(param_130, param_131, param_132, param_133);
                 float3 param_134 = lampLot;
-                bool _16954 = indoors(param_134) > 0.25f;
-                bool _16974;
-                if (_16954)
+                bool _16963 = indoors(param_134) > 0.25f;
+                bool _16983;
+                if (_16963)
                 {
-                    bool _16958 = roofCalm > 0.20000000298023223876953125f;
-                    bool _16973;
-                    if (!_16958)
+                    bool _16967 = roofCalm > 0.20000000298023223876953125f;
+                    bool _16982;
+                    if (!_16967)
                     {
-                        bool _16963 = inside < 0.25f;
-                        bool _16972;
-                        if (_16963)
+                        bool _16972 = inside < 0.25f;
+                        bool _16981;
+                        if (_16972)
                         {
-                            _16972 = hereSurf.z > (lampLot.z + 1.0f);
+                            _16981 = hereSurf.z > (lampLot.z + 1.0f);
                         }
                         else
                         {
-                            _16972 = _16963;
+                            _16981 = _16972;
                         }
-                        _16973 = _16972;
+                        _16982 = _16981;
                     }
                     else
                     {
-                        _16973 = _16958;
+                        _16982 = _16967;
                     }
-                    _16974 = _16973;
+                    _16983 = _16982;
                 }
                 else
                 {
-                    _16974 = _16954;
+                    _16983 = _16963;
                 }
-                if (_16974)
+                if (_16983)
                 {
                     continue;
                 }
@@ -7686,8 +7687,8 @@ void frag_main()
                     continue;
                 }
             }
-            bool3 _17009 = isFire.xxx;
-            roomGlow += (float3(_17009.x ? float3(1.0f, 0.3400000035762786865234375f, 0.0500000007450580596923828125f).x : float3(1.0f, 0.819999992847442626953125f, 0.579999983310699462890625f).x, _17009.y ? float3(1.0f, 0.3400000035762786865234375f, 0.0500000007450580596923828125f).y : float3(1.0f, 0.819999992847442626953125f, 0.579999983310699462890625f).y, _17009.z ? float3(1.0f, 0.3400000035762786865234375f, 0.0500000007450580596923828125f).z : float3(1.0f, 0.819999992847442626953125f, 0.579999983310699462890625f).z) * ((((strength * win) * win) * sameSide) * smoothstep(0.00120000005699694156646728515625f, 0.008000000379979610443115234375f, rawContrib * sameSide)));
+            bool3 _17018 = isFire.xxx;
+            roomGlow += (float3(_17018.x ? float3(1.0f, 0.3400000035762786865234375f, 0.0500000007450580596923828125f).x : float3(1.0f, 0.819999992847442626953125f, 0.579999983310699462890625f).x, _17018.y ? float3(1.0f, 0.3400000035762786865234375f, 0.0500000007450580596923828125f).y : float3(1.0f, 0.819999992847442626953125f, 0.579999983310699462890625f).y, _17018.z ? float3(1.0f, 0.3400000035762786865234375f, 0.0500000007450580596923828125f).z : float3(1.0f, 0.819999992847442626953125f, 0.579999983310699462890625f).z) * ((((strength * win) * win) * sameSide) * smoothstep(0.00120000005699694156646728515625f, 0.008000000379979610443115234375f, rawContrib * sameSide)));
             float contrib = rawContrib * sameSide;
             if (contrib < 0.00120000005699694156646728515625f)
             {
@@ -7718,16 +7719,16 @@ void frag_main()
     }
     float nightFactor = clamp(ambient_weather.w, 0.0f, 1.0f);
     float lowSun = 1.0f - smoothstep(0.119999997317790985107421875f, 0.519999980926513671875f, ambient_sunLot.z);
-    float _17132;
+    float _17141;
     if (ambient_tone.w >= 0.0f)
     {
-        _17132 = clamp(ambient_tone.w, 0.0f, 1.0f);
+        _17141 = clamp(ambient_tone.w, 0.0f, 1.0f);
     }
     else
     {
-        _17132 = 0.5f + (0.449999988079071044921875f * lowSun);
+        _17141 = 0.5f + (0.449999988079071044921875f * lowSun);
     }
-    float dayProgress = _17132;
+    float dayProgress = _17141;
     float param_150 = dayProgress;
     float3 param_151;
     float3 param_152;
@@ -7753,16 +7754,16 @@ void frag_main()
     float sunWeight = lerp(1.0f, 0.699999988079071044921875f, inside);
     float3 sunViewDir = normalize(ambient_light.xyz + float3(0.0f, 0.0f, 9.9999997473787516355514526367188e-05f));
     float keyWrap = dot(normal, sunViewDir);
-    float _17247;
+    float _17256;
     if (hasObjectGTAO)
     {
-        _17247 = lerp(1.0f, smoothstep(-0.4199999868869781494140625f, 0.519999980926513671875f, dot(bentNormal, sunViewDir)), 0.4199999868869781494140625f * isObjectSprite);
+        _17256 = lerp(1.0f, smoothstep(-0.4199999868869781494140625f, 0.519999980926513671875f, dot(bentNormal, sunViewDir)), 0.4199999868869781494140625f * isObjectSprite);
     }
     else
     {
-        _17247 = 1.0f;
+        _17256 = 1.0f;
     }
-    float bentSunOcc = _17247;
+    float bentSunOcc = _17256;
     float shadowActive = clamp(ambient_params.z * 1.7999999523162841796875f, 0.0f, 1.0f) * (1.0f - (0.800000011920928955078125f * nightFactor));
     float dirShade = 1.0f + ((((((((keyWrap * 0.20000000298023223876953125f) - 0.039999999105930328369140625f) * lerp(1.0f, 0.550000011920928955078125f, inside)) * lit) * shadowActive) * (1.0f - (0.449999988079071044921875f * onFlatFloor))) * (1.0f - onDynamicSim)) * (1.0f - (0.87999999523162841796875f * isObjectSprite)));
     dirShade *= lerp(1.0f, bentSunOcc, shadowActive * lit);
@@ -7778,18 +7779,18 @@ void frag_main()
     float giStrength = (((((1.0f - nightFactor) * (1.0f - (lit * 0.550000011920928955078125f))) * lerp(0.319999992847442626953125f, 0.1599999964237213134765625f, inside)) * (1.0f - (0.64999997615814208984375f * onFlatFloor))) * (1.0f - (0.75f * isVertical))) * (1.0f - (0.699999988079071044921875f * isObjectSprite));
     float3 bounceAlbedo = 0.2800000011920928955078125f.xxx;
     bool hasSceneAlbedo = false;
-    bool _17388 = !onSnow;
-    bool _17397;
-    if (_17388)
+    bool _17397 = !onSnow;
+    bool _17406;
+    if (_17397)
     {
-        uint _17394_dummy_parameter;
-        _17397 = int2(spvTextureSize(sceneColorMap, uint(0), _17394_dummy_parameter)).x > 1;
+        uint _17403_dummy_parameter;
+        _17406 = int2(spvTextureSize(sceneColorMap, uint(0), _17403_dummy_parameter)).x > 1;
     }
     else
     {
-        _17397 = _17388;
+        _17406 = _17397;
     }
-    if (_17397)
+    if (_17406)
     {
         float4 baseCol = sceneColorMap.Load(int3(fullPx, 0));
         if (baseCol.w > 0.0199999995529651641845703125f)
@@ -7800,30 +7801,30 @@ void frag_main()
             hasSceneAlbedo = true;
         }
     }
-    float3 _17438;
+    float3 _17447;
     if (((!onSnow) && hasSceneAlbedo) && (occlusion < 0.999000012874603271484375f))
     {
         float param_154 = occlusion;
         float3 param_155 = bounceAlbedo;
-        _17438 = lerp(occlusion.xxx, multiBounceAO(param_154, param_155), lerp(0.63999998569488525390625f, 0.2599999904632568359375f, isObjectSprite).xxx);
+        _17447 = lerp(occlusion.xxx, multiBounceAO(param_154, param_155), lerp(0.63999998569488525390625f, 0.2599999904632568359375f, isObjectSprite).xxx);
     }
     else
     {
-        _17438 = occlusion.xxx;
+        _17447 = occlusion.xxx;
     }
-    float3 mbOcc = _17438;
-    bool _17461 = (!onSnow) && worldSpaceAO;
-    bool _17467;
-    if (_17461)
+    float3 mbOcc = _17447;
+    bool _17470 = (!onSnow) && worldSpaceAO;
+    bool _17476;
+    if (_17470)
     {
-        _17467 = ambient_params.y > 0.001000000047497451305389404296875f;
+        _17476 = ambient_params.y > 0.001000000047497451305389404296875f;
     }
     else
     {
-        _17467 = _17461;
+        _17476 = _17470;
     }
-    float3 _17468;
-    if (_17467)
+    float3 _17477;
+    if (_17476)
     {
         float3 param_156 = hereSurf;
         float2 param_157 = horizN;
@@ -7832,13 +7833,13 @@ void frag_main()
         float param_160 = onFlatFloor;
         float param_161 = onDynamicSim;
         int param_162 = storiesCount;
-        _17468 = gatherRoomBounceGI(param_156, param_157, param_158, param_159, param_160, param_161, param_162);
+        _17477 = gatherRoomBounceGI(param_156, param_157, param_158, param_159, param_160, param_161, param_162);
     }
     else
     {
-        _17468 = 0.0f.xxx;
+        _17477 = 0.0f.xxx;
     }
-    float3 roomBounceGI = _17468;
+    float3 roomBounceGI = _17477;
     float bounceShadeMask = (1.0f - ((0.680000007152557373046875f * lit) * clamp(shadowStr * 1.60000002384185791015625f, 0.0f, 1.0f))) * lerp(0.2199999988079071044921875f, 1.0f, inside);
     float3 giTerm = (roomBounceGI * ((0.300000011920928955078125f * clamp(ambient_params.y, 0.0f, 1.2000000476837158203125f)) * bounceShadeMask)) * lerp(1.0f.xxx, mbOcc, 0.449999988079071044921875f.xxx);
     float effVertGrad = lerp(lerp(vertSkyLift, lerp(vertSkyLift, 1.0299999713897705078125f, 0.2199999988079071044921875f), lit * shadowActive), 1.0f, 0.64999997615814208984375f * maxNearBulb);
@@ -7857,16 +7858,16 @@ void frag_main()
     sunTint /= dot(sunTint, float3(0.2125999927520751953125f, 0.715200006961822509765625f, 0.072200000286102294921875f)).xxx;
     float fireShare = dot(fires, float3(0.2125999927520751953125f, 0.715200006961822509765625f, 0.072200000286102294921875f)) / ((ambient_lamp.w + dot(fires, float3(0.2125999927520751953125f, 0.715200006961822509765625f, 0.072200000286102294921875f))) + 9.9999997473787516355514526367188e-05f);
     float3 tint = lerp(1.0f.xxx, sunTint, (((clamp(ambient_tone.x, 0.0f, 1.35000002384185791015625f) * daylight) * lerp(1.0f, 0.64999997615814208984375f, inside)) * (1.0f - (0.85000002384185791015625f * fireShare))).xxx);
-    float _17658;
+    float _17667;
     if (dayProgress < 0.5f)
     {
-        _17658 = smoothstep(0.550000011920928955078125f, 0.800000011920928955078125f, nightFactor) * (1.0f - smoothstep(0.85000002384185791015625f, 0.980000019073486328125f, nightFactor));
+        _17667 = smoothstep(0.550000011920928955078125f, 0.800000011920928955078125f, nightFactor) * (1.0f - smoothstep(0.85000002384185791015625f, 0.980000019073486328125f, nightFactor));
     }
     else
     {
-        _17658 = smoothstep(0.2800000011920928955078125f, 0.579999983310699462890625f, nightFactor) * (1.0f - smoothstep(0.7200000286102294921875f, 0.959999978542327880859375f, nightFactor));
+        _17667 = smoothstep(0.2800000011920928955078125f, 0.579999983310699462890625f, nightFactor) * (1.0f - smoothstep(0.7200000286102294921875f, 0.959999978542327880859375f, nightFactor));
     }
-    float twilight = _17658;
+    float twilight = _17667;
     float3 blueHour = float3(0.863165557384490966796875f, 0.99945485591888427734375f, 1.40832269191741943359375f);
     float lampShare = dot(totalLamps, float3(0.2125999927520751953125f, 0.715200006961822509765625f, 0.072200000286102294921875f)) / ((ambient_lamp.w + dot(totalLamps, float3(0.2125999927520751953125f, 0.715200006961822509765625f, 0.072200000286102294921875f))) + 9.9999997473787516355514526367188e-05f);
     tint = lerp(tint, blueHour, ((((twilight * lerp(1.0f, 0.3499999940395355224609375f, inside)) * ambient_tone.x) * 0.699999988079071044921875f) * (1.0f - lampShare)).xxx);
@@ -7875,26 +7876,26 @@ void frag_main()
     float3 moon = lerp(moonShade, moonLit, lit.xxx);
     tint = lerp(tint, moon, (((nightFactor * lerp(1.0f, 0.4199999868869781494140625f, inside)) * 0.87999999523162841796875f) * (1.0f - lampShare)).xxx);
     light *= tint;
-    bool _17733 = nightFactor > 0.0500000007450580596923828125f;
-    bool _17739;
-    if (_17733)
+    bool _17742 = nightFactor > 0.0500000007450580596923828125f;
+    bool _17748;
+    if (_17742)
     {
-        _17739 = ambient_sunLot.w > 0.0f;
+        _17748 = ambient_sunLot.w > 0.0f;
     }
     else
     {
-        _17739 = _17733;
+        _17748 = _17742;
     }
-    bool _17745;
-    if (_17739)
+    bool _17754;
+    if (_17748)
     {
-        _17745 = centre.w > 0.25f;
+        _17754 = centre.w > 0.25f;
     }
     else
     {
-        _17745 = _17739;
+        _17754 = _17748;
     }
-    if (_17745)
+    if (_17754)
     {
         float3 param_163 = here;
         float param_164 = onGround;
@@ -7909,45 +7910,45 @@ void frag_main()
         flashLight = (0.2599999904632568359375f * lerp(0.449999988079071044921875f, 1.0f, outdoor)) + ((1.2000000476837158203125f * boltLit) * lerp(boltFacing, 0.85000002384185791015625f, max(0.60000002384185791015625f * isObjectSprite, onDynamicSim)));
     }
     light += ((float3(0.85000002384185791015625f, 0.949999988079071044921875f, 1.25f) * occlusion) * (ambient_tone.y * flashLight));
-    float _17818;
+    float _17827;
     if (ambient_skyExtra.x > 0.5f)
     {
-        _17818 = 0.0f;
+        _17827 = 0.0f;
     }
     else
     {
-        _17818 = ambient_weather.y * outdoor;
+        _17827 = ambient_weather.y * outdoor;
     }
-    float rawWet = _17818;
+    float rawWet = _17827;
     float3 param_165 = here;
     float wet = rawWet * architecturalExposure(param_165);
     float standing = 0.0f;
     if (rawWet > 0.0f)
     {
-        bool _17841 = centre.w < 0.25f;
-        bool _17847;
-        if (_17841)
+        bool _17850 = centre.w < 0.25f;
+        bool _17856;
+        if (_17850)
         {
-            _17847 = ambient_sunLot.w > 0.0f;
+            _17856 = ambient_sunLot.w > 0.0f;
         }
         else
         {
-            _17847 = _17841;
+            _17856 = _17850;
         }
-        bool _17859;
-        if (_17847)
+        bool _17868;
+        if (_17856)
         {
             float2 param_166 = pixel;
             float3 param_167 = p;
             float3 param_168 = here;
             float3 param_169 = nSurf;
-            _17859 = isRainRoofPixel(param_166, param_167, param_168, param_169);
+            _17868 = isRainRoofPixel(param_166, param_167, param_168, param_169);
         }
         else
         {
-            _17859 = _17847;
+            _17868 = _17856;
         }
-        bool onRoof = _17859;
+        bool onRoof = _17868;
         if (onRoof)
         {
             float3 param_170 = here + float3(0.0f, 0.0f, 0.449999988079071044921875f);

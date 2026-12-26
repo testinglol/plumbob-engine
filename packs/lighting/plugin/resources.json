@@ -1,7 +1,7 @@
 {
-  "downloads/local.lighting/shaders/ambient.frag.metallib": "d5753708c19da8f7dd822f93895fccd1469dc06990e03acce2ffb1db9f8ad6dc",
-  "downloads/local.lighting/shaders/ambient.frag.msl": "1b72cd73e1b3b7edc5dd04d4969fe755ea576915913b7f136ccedb2a49872ae4",
-  "downloads/local.lighting/shaders/ambient.frag.spv": "6b679c41d161dd2b5ece9c21319026c1dd99f0435b2bf4858a6a7a7e50065e79",
+  "downloads/local.lighting/shaders/ambient.frag.metallib": "418b270991c3ec21c12dd6944b791140690f629ea3d950e8ffb109efd76438f9",
+  "downloads/local.lighting/shaders/ambient.frag.msl": "275419b408a1b3c676c4c588b8927e468ebaea2e4a7367946d54c20c395452c1",
+  "downloads/local.lighting/shaders/ambient.frag.spv": "e1b39a7fc78db69412442640e874bdbf60bc5242c8b70ab8d8388f24f1305fbf",
   "downloads/local.lighting/shaders/ambientapply.frag.metallib": "a8bc686e68749463189aeda162e67f411b42f132d6672613071221c6992e5288",
   "downloads/local.lighting/shaders/ambientapply.frag.msl": "b70dec7d6ddee5f80edb463f61b32324636f62fe566999230816c0c28706db2b",
   "downloads/local.lighting/shaders/ambientapply.frag.spv": "6e0621fdc5c4f9af729e65ca7afdcbb8e83f0aacb68b5d641a6259c99bd56963",

@@ -2187,7 +2187,8 @@ void main() {
             float facing = isFire
                 ? clamp(dot(lampNormal, direction) * 0.65 + 0.35, 0.0, 1.0)
                 : clamp(dot(lampNormal, direction) * 0.72 + 0.28, 0.0, 1.0);
-            facing = mix(facing, 1.0, nearBulb);
+            float indoorFill = onDynamicSim * inside * (isFire ? 0.25 : 0.55);
+            facing = mix(facing, 1.0, max(nearBulb, indoorFill));
             float rawContrib = strength * flicker * falloff * facing;
             if (rawContrib < 0.0012) continue;
             if (ambient.extent.z < 0.5 && rawContrib * (isFire ? fireGainEst : ambient.lamp.z) < 0.0005) continue;

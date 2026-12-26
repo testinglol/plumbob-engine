@@ -7543,7 +7543,7 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     {
         float _16822;
         float _16878;
-        float _16919;
+        float _16928;
         for (int index = 0; index < 64; index++)
         {
             if (index >= lampCount)
@@ -7591,31 +7591,32 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
                 _16878 = fast::clamp((dot(lampNormal, direction_1) * 0.7200000286102294921875) + 0.2800000011920928955078125, 0.0, 1.0);
             }
             float facing = _16878;
-            facing = mix(facing, 1.0, nearBulb);
+            float indoorFill = (onDynamicSim * inside) * (isFire ? 0.25 : 0.550000011920928955078125);
+            facing = mix(facing, 1.0, fast::max(nearBulb, indoorFill));
             float rawContrib = ((strength * flicker) * falloff) * facing;
             if (rawContrib < 0.00120000005699694156646728515625)
             {
                 continue;
             }
-            bool _16914 = ambient.extent.z < 0.5;
-            bool _16930;
-            if (_16914)
+            bool _16923 = ambient.extent.z < 0.5;
+            bool _16939;
+            if (_16923)
             {
                 if (isFire)
                 {
-                    _16919 = fireGainEst;
+                    _16928 = fireGainEst;
                 }
                 else
                 {
-                    _16919 = ambient.lamp.z;
+                    _16928 = ambient.lamp.z;
                 }
-                _16930 = (rawContrib * _16919) < 0.0005000000237487256526947021484375;
+                _16939 = (rawContrib * _16928) < 0.0005000000237487256526947021484375;
             }
             else
             {
-                _16930 = _16914;
+                _16939 = _16923;
             }
-            if (_16930)
+            if (_16939)
             {
                 continue;
             }
@@ -7629,37 +7630,37 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
                 float2 param_133 = ambient.frame.xy;
                 lampLot = lotPoint(param_130, param_131, param_132, param_133);
                 float3 param_134 = lampLot;
-                bool _16954 = indoors(param_134, ambient, indoorMap, indoorMapSmplr) > 0.25;
-                bool _16974;
-                if (_16954)
+                bool _16963 = indoors(param_134, ambient, indoorMap, indoorMapSmplr) > 0.25;
+                bool _16983;
+                if (_16963)
                 {
-                    bool _16958 = roofCalm > 0.20000000298023223876953125;
-                    bool _16973;
-                    if (!_16958)
+                    bool _16967 = roofCalm > 0.20000000298023223876953125;
+                    bool _16982;
+                    if (!_16967)
                     {
-                        bool _16963 = inside < 0.25;
-                        bool _16972;
-                        if (_16963)
+                        bool _16972 = inside < 0.25;
+                        bool _16981;
+                        if (_16972)
                         {
-                            _16972 = hereSurf.z > (lampLot.z + 1.0);
+                            _16981 = hereSurf.z > (lampLot.z + 1.0);
                         }
                         else
                         {
-                            _16972 = _16963;
+                            _16981 = _16972;
                         }
-                        _16973 = _16972;
+                        _16982 = _16981;
                     }
                     else
                     {
-                        _16973 = _16958;
+                        _16982 = _16967;
                     }
-                    _16974 = _16973;
+                    _16983 = _16982;
                 }
                 else
                 {
-                    _16974 = _16954;
+                    _16983 = _16963;
                 }
-                if (_16974)
+                if (_16983)
                 {
                     continue;
                 }
@@ -7712,16 +7713,16 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     }
     float nightFactor = fast::clamp(ambient.weather.w, 0.0, 1.0);
     float lowSun = 1.0 - smoothstep(0.119999997317790985107421875, 0.519999980926513671875, ambient.sunLot.z);
-    float _17132;
+    float _17141;
     if (ambient.tone.w >= 0.0)
     {
-        _17132 = fast::clamp(ambient.tone.w, 0.0, 1.0);
+        _17141 = fast::clamp(ambient.tone.w, 0.0, 1.0);
     }
     else
     {
-        _17132 = 0.5 + (0.449999988079071044921875 * lowSun);
+        _17141 = 0.5 + (0.449999988079071044921875 * lowSun);
     }
-    float dayProgress = _17132;
+    float dayProgress = _17141;
     float param_150 = dayProgress;
     float3 param_151;
     float3 param_152;
@@ -7747,16 +7748,16 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     float sunWeight = mix(1.0, 0.699999988079071044921875, inside);
     float3 sunViewDir = fast::normalize(ambient.light.xyz + float3(0.0, 0.0, 9.9999997473787516355514526367188e-05));
     float keyWrap = dot(normal, sunViewDir);
-    float _17247;
+    float _17256;
     if (hasObjectGTAO)
     {
-        _17247 = mix(1.0, smoothstep(-0.4199999868869781494140625, 0.519999980926513671875, dot(bentNormal, sunViewDir)), 0.4199999868869781494140625 * isObjectSprite);
+        _17256 = mix(1.0, smoothstep(-0.4199999868869781494140625, 0.519999980926513671875, dot(bentNormal, sunViewDir)), 0.4199999868869781494140625 * isObjectSprite);
     }
     else
     {
-        _17247 = 1.0;
+        _17256 = 1.0;
     }
-    float bentSunOcc = _17247;
+    float bentSunOcc = _17256;
     float shadowActive = fast::clamp(ambient.params.z * 1.7999999523162841796875, 0.0, 1.0) * (1.0 - (0.800000011920928955078125 * nightFactor));
     float dirShade = 1.0 + ((((((((keyWrap * 0.20000000298023223876953125) - 0.039999999105930328369140625) * mix(1.0, 0.550000011920928955078125, inside)) * lit) * shadowActive) * (1.0 - (0.449999988079071044921875 * onFlatFloor))) * (1.0 - onDynamicSim)) * (1.0 - (0.87999999523162841796875 * isObjectSprite)));
     dirShade *= mix(1.0, bentSunOcc, shadowActive * lit);
@@ -7772,17 +7773,17 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     float giStrength = (((((1.0 - nightFactor) * (1.0 - (lit * 0.550000011920928955078125))) * mix(0.319999992847442626953125, 0.1599999964237213134765625, inside)) * (1.0 - (0.64999997615814208984375 * onFlatFloor))) * (1.0 - (0.75 * isVertical))) * (1.0 - (0.699999988079071044921875 * isObjectSprite));
     float3 bounceAlbedo = float3(0.2800000011920928955078125);
     bool hasSceneAlbedo = false;
-    bool _17388 = !onSnow;
-    bool _17397;
-    if (_17388)
+    bool _17397 = !onSnow;
+    bool _17406;
+    if (_17397)
     {
-        _17397 = int2(sceneColorMap.get_width(), sceneColorMap.get_height()).x > 1;
+        _17406 = int2(sceneColorMap.get_width(), sceneColorMap.get_height()).x > 1;
     }
     else
     {
-        _17397 = _17388;
+        _17406 = _17397;
     }
-    if (_17397)
+    if (_17406)
     {
         float4 baseCol = sceneColorMap.read(uint2(fullPx), 0);
         if (baseCol.w > 0.0199999995529651641845703125)
@@ -7793,30 +7794,30 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
             hasSceneAlbedo = true;
         }
     }
-    float3 _17438;
+    float3 _17447;
     if (((!onSnow) && hasSceneAlbedo) && (occlusion < 0.999000012874603271484375))
     {
         float param_154 = occlusion;
         float3 param_155 = bounceAlbedo;
-        _17438 = mix(float3(occlusion), multiBounceAO(param_154, param_155), float3(mix(0.63999998569488525390625, 0.2599999904632568359375, isObjectSprite)));
+        _17447 = mix(float3(occlusion), multiBounceAO(param_154, param_155), float3(mix(0.63999998569488525390625, 0.2599999904632568359375, isObjectSprite)));
     }
     else
     {
-        _17438 = float3(occlusion);
+        _17447 = float3(occlusion);
     }
-    float3 mbOcc = _17438;
-    bool _17461 = (!onSnow) && worldSpaceAO;
-    bool _17467;
-    if (_17461)
+    float3 mbOcc = _17447;
+    bool _17470 = (!onSnow) && worldSpaceAO;
+    bool _17476;
+    if (_17470)
     {
-        _17467 = ambient.params.y > 0.001000000047497451305389404296875;
+        _17476 = ambient.params.y > 0.001000000047497451305389404296875;
     }
     else
     {
-        _17467 = _17461;
+        _17476 = _17470;
     }
-    float3 _17468;
-    if (_17467)
+    float3 _17477;
+    if (_17476)
     {
         float3 param_156 = hereSurf;
         float2 param_157 = horizN;
@@ -7825,13 +7826,13 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
         float param_160 = onFlatFloor;
         float param_161 = onDynamicSim;
         int param_162 = storiesCount;
-        _17468 = gatherRoomBounceGI(param_156, param_157, param_158, param_159, param_160, param_161, param_162, ambient, indoorMap, indoorMapSmplr, bounceMap, bounceMapSmplr);
+        _17477 = gatherRoomBounceGI(param_156, param_157, param_158, param_159, param_160, param_161, param_162, ambient, indoorMap, indoorMapSmplr, bounceMap, bounceMapSmplr);
     }
     else
     {
-        _17468 = float3(0.0);
+        _17477 = float3(0.0);
     }
-    float3 roomBounceGI = _17468;
+    float3 roomBounceGI = _17477;
     float bounceShadeMask = (1.0 - ((0.680000007152557373046875 * lit) * fast::clamp(shadowStr * 1.60000002384185791015625, 0.0, 1.0))) * mix(0.2199999988079071044921875, 1.0, inside);
     float3 giTerm = (roomBounceGI * ((0.300000011920928955078125 * fast::clamp(ambient.params.y, 0.0, 1.2000000476837158203125)) * bounceShadeMask)) * mix(float3(1.0), mbOcc, float3(0.449999988079071044921875));
     float effVertGrad = mix(mix(vertSkyLift, mix(vertSkyLift, 1.0299999713897705078125, 0.2199999988079071044921875), lit * shadowActive), 1.0, 0.64999997615814208984375 * maxNearBulb);
@@ -7850,16 +7851,16 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     sunTint /= float3(dot(sunTint, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)));
     float fireShare = dot(fires, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)) / ((ambient.lamp.w + dot(fires, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875))) + 9.9999997473787516355514526367188e-05);
     float3 tint = mix(float3(1.0), sunTint, float3(((fast::clamp(ambient.tone.x, 0.0, 1.35000002384185791015625) * daylight) * mix(1.0, 0.64999997615814208984375, inside)) * (1.0 - (0.85000002384185791015625 * fireShare))));
-    float _17658;
+    float _17667;
     if (dayProgress < 0.5)
     {
-        _17658 = smoothstep(0.550000011920928955078125, 0.800000011920928955078125, nightFactor) * (1.0 - smoothstep(0.85000002384185791015625, 0.980000019073486328125, nightFactor));
+        _17667 = smoothstep(0.550000011920928955078125, 0.800000011920928955078125, nightFactor) * (1.0 - smoothstep(0.85000002384185791015625, 0.980000019073486328125, nightFactor));
     }
     else
     {
-        _17658 = smoothstep(0.2800000011920928955078125, 0.579999983310699462890625, nightFactor) * (1.0 - smoothstep(0.7200000286102294921875, 0.959999978542327880859375, nightFactor));
+        _17667 = smoothstep(0.2800000011920928955078125, 0.579999983310699462890625, nightFactor) * (1.0 - smoothstep(0.7200000286102294921875, 0.959999978542327880859375, nightFactor));
     }
-    float twilight = _17658;
+    float twilight = _17667;
     float3 blueHour = float3(0.863165557384490966796875, 0.99945485591888427734375, 1.40832269191741943359375);
     float lampShare = dot(totalLamps, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)) / ((ambient.lamp.w + dot(totalLamps, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875))) + 9.9999997473787516355514526367188e-05);
     tint = mix(tint, blueHour, float3((((twilight * mix(1.0, 0.3499999940395355224609375, inside)) * ambient.tone.x) * 0.699999988079071044921875) * (1.0 - lampShare)));
@@ -7868,26 +7869,26 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     float3 moon = mix(moonShade, moonLit, float3(lit));
     tint = mix(tint, moon, float3(((nightFactor * mix(1.0, 0.4199999868869781494140625, inside)) * 0.87999999523162841796875) * (1.0 - lampShare)));
     light *= tint;
-    bool _17733 = nightFactor > 0.0500000007450580596923828125;
-    bool _17739;
-    if (_17733)
+    bool _17742 = nightFactor > 0.0500000007450580596923828125;
+    bool _17748;
+    if (_17742)
     {
-        _17739 = ambient.sunLot.w > 0.0;
+        _17748 = ambient.sunLot.w > 0.0;
     }
     else
     {
-        _17739 = _17733;
+        _17748 = _17742;
     }
-    bool _17745;
-    if (_17739)
+    bool _17754;
+    if (_17748)
     {
-        _17745 = centre.w > 0.25;
+        _17754 = centre.w > 0.25;
     }
     else
     {
-        _17745 = _17739;
+        _17754 = _17748;
     }
-    if (_17745)
+    if (_17754)
     {
         float3 param_163 = here;
         float param_164 = onGround;
@@ -7902,45 +7903,45 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
         flashLight = (0.2599999904632568359375 * mix(0.449999988079071044921875, 1.0, outdoor)) + ((1.2000000476837158203125 * boltLit) * mix(boltFacing, 0.85000002384185791015625, fast::max(0.60000002384185791015625 * isObjectSprite, onDynamicSim)));
     }
     light += ((float3(0.85000002384185791015625, 0.949999988079071044921875, 1.25) * occlusion) * (ambient.tone.y * flashLight));
-    float _17818;
+    float _17827;
     if (ambient.skyExtra.x > 0.5)
     {
-        _17818 = 0.0;
+        _17827 = 0.0;
     }
     else
     {
-        _17818 = ambient.weather.y * outdoor;
+        _17827 = ambient.weather.y * outdoor;
     }
-    float rawWet = _17818;
+    float rawWet = _17827;
     float3 param_165 = here;
     float wet = rawWet * architecturalExposure(param_165, ambient, overheadMap, overheadMapSmplr);
     float standing = 0.0;
     if (rawWet > 0.0)
     {
-        bool _17841 = centre.w < 0.25;
-        bool _17847;
-        if (_17841)
+        bool _17850 = centre.w < 0.25;
+        bool _17856;
+        if (_17850)
         {
-            _17847 = ambient.sunLot.w > 0.0;
+            _17856 = ambient.sunLot.w > 0.0;
         }
         else
         {
-            _17847 = _17841;
+            _17856 = _17850;
         }
-        bool _17859;
-        if (_17847)
+        bool _17868;
+        if (_17856)
         {
             float2 param_166 = pixel;
             float3 param_167 = p;
             float3 param_168 = here;
             float3 param_169 = nSurf;
-            _17859 = isRainRoofPixel(param_166, param_167, param_168, param_169, ambient, depthMap, depthMapSmplr, groundMap, groundMapSmplr, overheadMap, overheadMapSmplr);
+            _17868 = isRainRoofPixel(param_166, param_167, param_168, param_169, ambient, depthMap, depthMapSmplr, groundMap, groundMapSmplr, overheadMap, overheadMapSmplr);
         }
         else
         {
-            _17859 = _17847;
+            _17868 = _17856;
         }
-        bool onRoof = _17859;
+        bool onRoof = _17868;
         if (onRoof)
         {
             float3 param_170 = here + float3(0.0, 0.0, 0.449999988079071044921875);
