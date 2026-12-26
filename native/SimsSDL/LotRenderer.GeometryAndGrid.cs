@@ -303,8 +303,10 @@ public sealed partial class LotRenderer
 
     private int SurroundingsMargin(Vector2 canvas)
     {
-        float scale = MathF.Max(0.01f, UIScale * MathF.Min(Zoom.Factor(), _visualZoomFactor));
-        return (int)MathF.Ceiling((canvas.X + canvas.Y) / (32f * scale)) + 8;
+        float scale = MathF.Max(0.01f, UIScale * LotZoom.Farthest.Factor());
+        float halfWidth = canvas.X / (128f * scale);
+        float halfHeight = canvas.Y / (64f * scale);
+        return (int)MathF.Ceiling(halfWidth + halfHeight) + 12;
     }
 
     private void UpdateAmbientMaps(Vector2 canvas, nint command)
@@ -341,9 +343,10 @@ public sealed partial class LotRenderer
         }
 
         bool firstSurroundingsForScene = _surroundingsMargin == 0;
-        var surroundings = _preparedSurroundings is { } prepared && prepared.Margin == margin
+        var ground = DrawsNeighborLots(scene) ? _neighborGround : [];
+        var surroundings = ground.Length == 0 && _preparedSurroundings is { } prepared && prepared.Margin == margin
             ? prepared.Value
-            : new SimsSDL.Core.LotSurroundings(scene, margin);
+            : new SimsSDL.Core.LotSurroundings(scene, margin, ground);
         _preparedSurroundings = null;
         _surroundingsDecorations = surroundings.Decorations;
         _surroundingsScenery = surroundings.SceneryInstances;
@@ -847,6 +850,7 @@ public sealed partial class LotRenderer
         bool reuseGhostTextures = false)
     {
         _foundationSideBrush = null;
+        _poolErasePreview = null;
         _placementVertices = vertices;
         _upperPlacementVertices = upperVertices ?? [];
         _placementGhost = ghost;
@@ -993,11 +997,36 @@ public sealed partial class LotRenderer
         SetPlacement(vertices);
     }
 
+    private HashSet<(int, int)>? _poolErasePreview;
+
     public void UpdateFloorBrush(FloorBrushSelection? rectangle, bool deleting = false, string? textureFile = null)
     {
         if (rectangle is null || Scene is null)
         {
             SetPlacement([]);
+            return;
+        }
+
+        if (deleting && rectangle.Water)
+        {
+            SetPlacement([]);
+            var area = rectangle.Rectangle;
+            HashSet<(int, int)> removed = [];
+            HashSet<(int, int)> retainedDeck = [];
+            foreach (var mesh in Scene.Meshes ?? [])
+            {
+                if (mesh.Floor is not { Pattern: 65535 } pool) continue;
+                if ((uint)(pool.X - area.X) <= area.Width && (uint)(pool.Y - area.Y) <= area.Height)
+                    removed.Add((pool.X, pool.Y));
+                else
+                    for (int x = pool.X - 1; x <= pool.X + 1; x++)
+                    for (int y = pool.Y - 1; y <= pool.Y + 1; y++)
+                        retainedDeck.Add((x, y));
+            }
+            foreach (var mesh in Scene.Meshes ?? [])
+                if (mesh.Floor is { PoolDeck: true } deck && !retainedDeck.Contains((deck.X, deck.Y)))
+                    removed.Add((deck.X, deck.Y));
+            _poolErasePreview = removed;
             return;
         }
 
@@ -1403,6 +1432,7 @@ public sealed partial class LotRenderer
             Buffers = buffers,
             VertexCounts = vertexCounts,
             Bounds = bounds,
+            PreviewScale = preview.PreviewScale,
             MaxTurntableSpan = MathF.Max((float)bounds.Width, maxTurntableSpan),
         };
     }
@@ -1483,11 +1513,11 @@ public sealed partial class LotRenderer
                 SDL_EndGPURenderPass(pass);
                 pass = 0;
 
-                EncodePluginRenderStages(command, color, depth, viewport, canvas);
+                var surface = EncodePluginRenderStages(command, color, depth, viewport, canvas);
                 if (HasTranslucentAvatars() || HighlightedObjects.Count > 0)
                 {
                     pass = BeginPass(command, color, depth, clearColor: false, clearDepth: false);
-                    EncodeHighlight(pass, command, canvas, SDL_GPU_SAMPLECOUNT_1);
+                    EncodeHighlight(pass, command, canvas, SDL_GPU_SAMPLECOUNT_1, surface);
                     EncodeTranslucentAvatars(pass, command, canvas, SDL_GPU_SAMPLECOUNT_1);
                     if (Scene?.CensorRects is { Count: > 0 })
                     {
