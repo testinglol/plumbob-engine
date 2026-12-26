@@ -8,7 +8,9 @@ All notable changes to **Plumbob Engine** are documented in this file.
 - The maid can clean a dirty litter box without an error.
 - You can remove a pool even when Sims are elsewhere in the yard. Drag with Ctrl held down to preview the removal. Swimmers still need to get out first.
 - Create a Sim plays music from your installation and gives tall hair and wide outfits more room in the preview.
-- Fixed a missing texture that could leave a neighboring house invisible.
+- Fixed a missing texture that could leave a neighboring house invisible. High-detail houses do less work on the main thread, and zooming out reuses the surrounding terrain.
+- Indoor lighting now shows more detail on Sims’ faces and clothing, especially near lamps at night.
+- Legacy Collection houses in Saved Games now refresh when you load the neighborhood. Plumbob Engine leaves occupied lots and your local edits alone.
 
 ## [0.9.25] - 2026-12-26
 

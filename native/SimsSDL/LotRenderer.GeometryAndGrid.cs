@@ -303,8 +303,10 @@ public sealed partial class LotRenderer
 
     private int SurroundingsMargin(Vector2 canvas)
     {
-        float scale = MathF.Max(0.01f, UIScale * MathF.Min(Zoom.Factor(), _visualZoomFactor));
-        return (int)MathF.Ceiling((canvas.X + canvas.Y) / (32f * scale)) + 8;
+        float scale = MathF.Max(0.01f, UIScale * LotZoom.Farthest.Factor());
+        float halfWidth = canvas.X / (128f * scale);
+        float halfHeight = canvas.Y / (64f * scale);
+        return (int)MathF.Ceiling(halfWidth + halfHeight) + 12;
     }
 
     private void UpdateAmbientMaps(Vector2 canvas, nint command)
