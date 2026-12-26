@@ -162,7 +162,7 @@ internal sealed partial class LotThumbnailGenerator
                     if (_disposed || isCancelled?.Invoke() == true)
                         return;
 
-                    (object prepared, LotScene scene) = LotRenderer.PrepareSceneForThumbnail(scenePath, _gpu);
+                    (object prepared, LotScene scene) = LotRenderer.PrepareSceneForThumbnail(scenePath);
                     if (scene.OriginX is not float originX || scene.OriginY is not float originY)
                         return;
                     int neighborWidth = scene.LotWidth ?? neighborSize;
@@ -524,7 +524,8 @@ internal sealed partial class LotThumbnailGenerator
         float projectedY = job.ProjectedOffset.Y + (y0 - origin.Y) / scale;
 
         ReadOnlySpan<float> sceneDepth = MemoryMarshal.Cast<byte, float>(renderedDepth);
-        var depths = new float[width * height];
+        var depthBytes = new byte[width * height * sizeof(float)];
+        Span<float> depths = MemoryMarshal.Cast<byte, float>(depthBytes);
         float near = float.MaxValue;
         float far = float.MinValue;
         int translucent = 0;
@@ -549,14 +550,13 @@ internal sealed partial class LotThumbnailGenerator
         }
 
         far = MathF.Max(far, near + 1e-6f);
-        var depthBytes = new byte[depths.Length * sizeof(float)];
-        Span<float> normalized = MemoryMarshal.Cast<byte, float>(depthBytes);
         for (int i = 0; i < depths.Length; i++)
-            normalized[i] = depths[i] == 0f ? 1f : (depths[i] - near) / (far - near) * (254f / 255f);
+            depths[i] = depths[i] == 0f ? 1f : (depths[i] - near) / (far - near) * (254f / 255f);
 
         AppLog.Info($"Neighbor lots: house {job.House} picture {width}x{height} at scale {scale:0.##}, " +
             $"{translucent * 100.0 / Math.Max(1, width * height):0.#}% half-transparent pixels");
-        DumpNeighborPicture(job.House, quality, cropped, width, height);
+        if (Environment.GetEnvironmentVariable("SIMS_DUMP_NEIGHBOR_LOTS") == "1")
+            DumpNeighborPicture(job.House, quality, cropped, width, height);
         return new NeighborLotImage(job.House, width, height, scale, cropped, depthBytes, projectedX, projectedY, near, far);
     }
 

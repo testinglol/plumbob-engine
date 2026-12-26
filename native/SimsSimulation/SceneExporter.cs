@@ -262,7 +262,7 @@ internal static partial class SceneExporter
     internal sealed record WallJunction(int X, int Y, int Level, int Flags, int Frame, bool Down,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Roofed = false);
     internal sealed record WaterSurface(int Adjacency, ushort Sprite, ushort[] Corners);
-    internal sealed record FloorSurface(int X, int Y, ushort Pattern, int Half, int Level = 1, WaterSurface? Water = null);
+    internal sealed record FloorSurface(int X, int Y, ushort Pattern, int Half, int Level = 1, WaterSurface? Water = null, bool PoolDeck = false);
     internal sealed record ZoomImage(int Texture, float X, float Y, float Width, float Height,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? DepthTexture = null);
     internal sealed record RoofSurface(string Part, uint Style, float Pitch, string File);

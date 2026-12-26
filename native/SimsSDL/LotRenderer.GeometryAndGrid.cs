@@ -847,6 +847,7 @@ public sealed partial class LotRenderer
         bool reuseGhostTextures = false)
     {
         _foundationSideBrush = null;
+        _poolErasePreview = null;
         _placementVertices = vertices;
         _upperPlacementVertices = upperVertices ?? [];
         _placementGhost = ghost;
@@ -993,11 +994,36 @@ public sealed partial class LotRenderer
         SetPlacement(vertices);
     }
 
+    private HashSet<(int, int)>? _poolErasePreview;
+
     public void UpdateFloorBrush(FloorBrushSelection? rectangle, bool deleting = false, string? textureFile = null)
     {
         if (rectangle is null || Scene is null)
         {
             SetPlacement([]);
+            return;
+        }
+
+        if (deleting && rectangle.Water)
+        {
+            SetPlacement([]);
+            var area = rectangle.Rectangle;
+            HashSet<(int, int)> removed = [];
+            HashSet<(int, int)> retainedDeck = [];
+            foreach (var mesh in Scene.Meshes ?? [])
+            {
+                if (mesh.Floor is not { Pattern: 65535 } pool) continue;
+                if ((uint)(pool.X - area.X) <= area.Width && (uint)(pool.Y - area.Y) <= area.Height)
+                    removed.Add((pool.X, pool.Y));
+                else
+                    for (int x = pool.X - 1; x <= pool.X + 1; x++)
+                    for (int y = pool.Y - 1; y <= pool.Y + 1; y++)
+                        retainedDeck.Add((x, y));
+            }
+            foreach (var mesh in Scene.Meshes ?? [])
+                if (mesh.Floor is { PoolDeck: true } deck && !retainedDeck.Contains((deck.X, deck.Y)))
+                    removed.Add((deck.X, deck.Y));
+            _poolErasePreview = removed;
             return;
         }
 
@@ -1403,6 +1429,7 @@ public sealed partial class LotRenderer
             Buffers = buffers,
             VertexCounts = vertexCounts,
             Bounds = bounds,
+            PreviewScale = preview.PreviewScale,
             MaxTurntableSpan = MathF.Max((float)bounds.Width, maxTurntableSpan),
         };
     }

@@ -75,6 +75,7 @@ public sealed partial class LotRenderer : IDisposable
         public required List<GPUBuffer?> Buffers { get; init; }
         public required List<int> VertexCounts { get; init; }
         public required CGRect Bounds { get; init; }
+        public float PreviewScale { get; init; }
         public float MaxTurntableSpan { get; init; }
     }
 
@@ -1072,10 +1073,10 @@ public sealed partial class LotRenderer : IDisposable
         GPU.BatchingUploads(() => Install(prepared, path, revision));
     }
 
-    internal static (object Prepared, LotScene Scene) PrepareSceneForThumbnail(string path, GPUContext gpu)
+    internal static (object Prepared, LotScene Scene) PrepareSceneForThumbnail(string path)
     {
         var loaded = LotScene.LoadMetadataWithRoot(path);
-        PreparedScene prepared = PrepareScene(loaded, path, new Dictionary<string, (int Width, int Height, bool Depth8, PickerAlphaMask? Mask)>(), deferMasks: true, gpu: gpu);
+        PreparedScene prepared = PrepareScene(loaded, path, new Dictionary<string, (int Width, int Height, bool Depth8, PickerAlphaMask? Mask)>(), deferMasks: true);
         return (prepared, loaded.Scene);
     }
 

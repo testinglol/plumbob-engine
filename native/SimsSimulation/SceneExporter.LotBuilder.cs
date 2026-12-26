@@ -712,7 +712,8 @@ internal static partial class SceneExporter
         Lap("preFloors");
         foreach (var floorLevel in EntityTransform.DrawnLevels(viewLevel, buriedBasement))
         {
-            var floors = ReadFloors(lot, floorLevel);
+            HashSet<(int, int)> deck = [];
+            var floors = ReadFloors(lot, floorLevel, deck);
             var floorWalls = ReadWalls(lot, floorLevel);
             var floorRooms = world.LotRoomMaps.TryGetValue(floorLevel, out var floorRoomMap) ? floorRoomMap : null;
             var levelOffset = EntityTransform.StoryBase(floorLevel) * 40;
@@ -800,7 +801,7 @@ internal static partial class SceneExporter
                 var vertices = corners.Select(c => Corner(tileX + c.Dx, tileY + c.Dy, c.U, c.V, pattern, lift)).ToArray();
                 var depth = camera.DepthOrder(tileX + 0.5f, tileY + 0.5f);
                 meshes.Add(new Mesh(texture, 0, depth, vertices, floorLevel, room, Unlit: true,
-                    Floor: new FloorSurface(tileX, tileY, pattern, half, floorLevel, water),
+                    Floor: new FloorSurface(tileX, tileY, pattern, half, floorLevel, water, pattern == 12 && deck.Contains((tileX, tileY))),
                     NearTexture: nearTexture >= 0 ? nearTexture : null,
                     FarTexture: farTexture >= 0 ? farTexture : null,
                     Layer: 0,

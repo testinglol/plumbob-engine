@@ -108,7 +108,14 @@ public sealed partial class LotRenderer
             float widthSpan = key == 0 && _previewTurntableActive && preview.MaxTurntableSpan > 0f
                 ? preview.MaxTurntableSpan
                 : (float)preview.Bounds.Width;
-            float scale = MathF.Min(rect.Z / MathF.Max(widthSpan, 0.001f), rect.W);
+            float height = rect.W;
+            if (key == 0 && _previewTurntableActive && preview.PreviewScale > 0f)
+            {
+                const float standardHeight = 220f / 255f;
+                const float standardScale = 0.94f / 80f;
+                height *= Math.Clamp(standardHeight * standardScale / preview.PreviewScale, standardHeight, 1f);
+            }
+            float scale = MathF.Min(rect.Z / MathF.Max(widthSpan, 0.001f), height);
             drawRect = new Vector4(rect.X + rect.Z * 0.5f - scale * 0.5f, rect.Y + rect.W - scale, scale, scale);
             if (key == 0 && _previewTurntableActive)
             {
@@ -1370,6 +1377,11 @@ public sealed partial class LotRenderer
 
                     LotScene.Mesh mesh = scene.Meshes[index];
                     if (skipRoofs && mesh.Roof is not null)
+                    {
+                        continue;
+                    }
+                    if (ShowsPlacement && _poolErasePreview is { } erase && mesh.Floor is { } surface &&
+                        (surface.Pattern == 65535 || surface.PoolDeck) && erase.Contains((surface.X, surface.Y)))
                     {
                         continue;
                     }

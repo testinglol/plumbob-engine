@@ -447,6 +447,9 @@ public sealed record LotScene
         [JsonPropertyName("half")]
         public required int Half { get; init; }
 
+        [JsonPropertyName("poolDeck")]
+        public bool PoolDeck { get; init; }
+
         [JsonPropertyName("water")]
         public WaterSurface? Water { get; init; }
 
@@ -1085,7 +1088,7 @@ public sealed record LotScene
                         floor.Water is { } water
                             ? new WaterSurface(water.Adjacency, water.Sprite, water.Corners)
                             : null,
-                        floor.Level)
+                        floor.Level) { PoolDeck = floor.PoolDeck }
                     : null,
                 NearTexture = m.NearTexture,
                 FarTexture = m.FarTexture,

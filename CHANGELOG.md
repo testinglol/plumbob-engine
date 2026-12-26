@@ -2,6 +2,14 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
+## Unreleased
+
+- **Call Bus to Old Town** takes the household to shops and occupied homes. Families living in Old Town can also call the bus and visit neighbors.
+- The maid can clean a dirty litter box without an error.
+- You can remove a pool even when Sims are elsewhere in the yard. Drag with Ctrl held down to preview the removal. Swimmers still need to get out first.
+- Create a Sim plays music from your installation and gives tall hair and wide outfits more room in the preview.
+- Fixed a missing texture that could leave a neighboring house invisible.
+
 ## [0.9.25] - 2026-12-26
 
 ### Generations
