@@ -360,6 +360,7 @@ internal static class NeighborhoodEdits
 
     internal static object Evict(string userPath, string game, int house, byte language = 1)
     {
+        using var fileGrid = global::SimsEngine.World.LotGrid.UseFileGrid(); // other lots are read as saved
         var zoning = NeighborhoodExport.ReadZoningDictionary(userPath, game);
         if (!zoning.TryGetValue((short)house, out var zone) || zone != 0)
             throw new InvalidOperationException("Only a residential lot can be evicted");
@@ -421,6 +422,7 @@ internal static class NeighborhoodEdits
 
     internal static object Bulldoze(string userPath, string game, int house, byte language = 1, int mapMode = 1)
     {
+        using var fileGrid = global::SimsEngine.World.LotGrid.UseFileGrid(); // other lots are read as saved
         var zoning = NeighborhoodExport.ReadZoningDictionary(userPath, game);
         var zoned = house is > 0 and <= short.MaxValue && zoning.ContainsKey((short)house);
         if (!zoned && (!NeighborhoodExport.IsCommunityMap(mapMode) ||
@@ -463,7 +465,7 @@ internal static class NeighborhoodEdits
             var inWorld = entity.Position.X >= 0 && entity.Position.Y >= 0;
             var tileX = entity.Position.X >> 4;
             var tileY = entity.Position.Y >> 4;
-            var buildable = tileX is >= 0 and < LotWalls.Size && tileY is >= 0 and < LotWalls.Size && tiles.Buildable(tileX, tileY, 1);
+            var buildable = (tileX >= 0 && tileX < LotWalls.Size) && (tileY >= 0 && tileY < LotWalls.Size) && tiles.Buildable(tileX, tileY, 1);
             if (!LeavesOnEvict(entity) && inWorld && (stays || !buildable)) continue;
             if (!LeavesOnEvict(entity) && inWorld && entity.Position.Height == 1 && water.IsWater(tileX, tileY)) continue;
             if (entity.MultiTileMasterId != 0 && world.ObjectById(entity.MultiTileMasterId) is { } master)

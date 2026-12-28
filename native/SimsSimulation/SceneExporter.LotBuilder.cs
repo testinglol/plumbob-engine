@@ -20,13 +20,17 @@ namespace SimsSimulation;
 internal static partial class SceneExporter
 {
 
-    private static object Build(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, int viewLevel, string wallMode, int cameraOrientation, (int X, int Y)? cutawayTile, bool roofsVisible, AnimationState? retain, bool animating, long sequence, long updates, IReadOnlyList<ushort>? cutawayRooms, (int X, int Y)? cutawaySim, int cutawayZoom, bool showLoweredPortals = false, float subTickAlpha = 0f, bool directAnimation = false, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false, SimsNative.Plugins.IPluginObjectSpriteModifier? spriteModifier = null, int cachedSpriteVariant = 0, int? storiesOverride = null, bool lotThumbnail = false, bool externalSeasonsPresented = false, bool includeVoxelMap = true, bool cutawayDeltaOnly = false)
+    // Lots whose water is the sea (the beaches of Vacation Island) keep it running on past the lot; elsewhere a
+    // lot's lake or pond ends at the lot's edge with a shore.
+    private static bool LakeEndsAtLotEdge(short house) => house is not (28 or 29) and not (>= 40 and <= 48);
+
+    private static object Build(IffFile lot, SimulationWorld world, ObjectRegistry registry, string gameRoot, string directory, short house, long revision, int viewLevel, string wallMode, int cameraOrientation, (int X, int Y)? cutawayTile, bool roofsVisible, AnimationState? retain, bool animating, long sequence, long updates, IReadOnlyList<ushort>? cutawayRooms, (int X, int Y)? cutawaySim, int cutawayZoom, bool showLoweredPortals = false, float subTickAlpha = 0f, bool directAnimation = false, bool hideInteriorPeople = false, bool allowPlumbbob = true, short? authoritativeSelectedPersonId = null, bool raiseHoveredWalls = false, SimsNative.Plugins.IPluginObjectSpriteModifier? spriteModifier = null, int cachedSpriteVariant = 0, int? storiesOverride = null, bool lotThumbnail = false, bool externalSeasonsPresented = false, bool includeVoxelMap = true, bool cutawayDeltaOnly = false, bool thumbnailPeople = false)
     {
         if (roofsVisible) wallMode = "up";
         var shadowParts = GetShadowParts(registry);
         // SIMI global 23 defines the active lot size, while saved ARRY layers retain a fixed 64-cell
         // storage stride.
-        var lotSize = world.Globals.Length > 23 && world.Globals[23] is > 0 and <= Size ? world.Globals[23] : Size;
+        var lotSize = world.GridOrigin == 0 && world.Globals.Length > 23 && world.Globals[23] is > 0 and <= global::SimsEngine.World.LotGrid.FileSize ? world.Globals[23] : Size;
         bool[]? thumbnailMask = null;
         bool[]? thumbnailUnmasked = null;
         if (lotThumbnail)
@@ -730,7 +734,7 @@ internal static partial class SceneExporter
             {
                 var elevation = Elevation(cornerX, cornerY) + levelOffset + lift;
                 var point = camera.Project(cornerX, cornerY, elevation);
-                var depth = floorLevel == 1 && pattern != 65535 && lift == 0 ? 1
+                var depth = floorLevel == 1 && pattern != 65535 && lift == 0 && !GroundFloorDepth ? 1
                     : camera.Depth(cornerX, cornerY, elevation / 40) + (pattern < 65534 ? SceneDepth.FloorBias : 0f);
                 var rotatedUv = camera.TexturePoint(u, v);
                 if (pattern is >= 9 and <= 11)
@@ -753,6 +757,11 @@ internal static partial class SceneExporter
                 int nearTexture;
                 int farTexture;
                 WaterSurface? water = null;
+                // A town lot's lake stops at the lot's edge: the water saved on the border row outside it is not drawn,
+                // so the shore inside the lot is the lake's last edge.
+                if (pattern == 65534 && lotSize > 2 && LakeEndsAtLotEdge(house) &&
+                    (tileX < 1 || tileX > lotSize - 2 || tileY < 1 || tileY > lotSize - 2))
+                    return;
                 if (pattern is 65534 or 65535)
                 {
                     ReadOnlySpan<(int Dx, int Dy)> neighbourOffsets =
@@ -765,8 +774,18 @@ internal static partial class SceneExporter
                         var ny = tileY + (int)MathF.Round(offset.Y);
                         if (pattern == 65534 && lotSize > 2)
                         {
-                            nx = Math.Clamp(nx, 1, lotSize - 2);
-                            ny = Math.Clamp(ny, 1, lotSize - 2);
+                            // Beach lots: the sea runs on past the lot's edge. A town lot's lake ends at the edge,
+                            // so it gets a shore there instead of a straight cut.
+                            bool inside = nx >= 1 && nx <= lotSize - 2 && ny >= 1 && ny <= lotSize - 2;
+                            if (!inside && !LakeEndsAtLotEdge(house))
+                            {
+                                nx = Math.Clamp(nx, 1, lotSize - 2);
+                                ny = Math.Clamp(ny, 1, lotSize - 2);
+                            }
+                            else if (!inside)
+                            {
+                                continue;
+                            }
                         }
                         if (nx >= 0 && nx < Size && ny >= 0 && ny < Size && floors[nx * Size + ny] == pattern)
                             adjacency |= 1 << i;
@@ -2023,7 +2042,7 @@ internal static partial class SceneExporter
                 list.Add(walkGuid);
             }
         }
-        if (!lotThumbnail)
+        if (!lotThumbnail || thumbnailPeople) // the live picture of an open neighbor shows its Sims
         foreach (var walkEntry in world.WalkOrder)
         {
             if (walkEntry is not XPerson person) continue;
@@ -2035,7 +2054,7 @@ internal static partial class SceneExporter
             BuildAvatar(person);
         }
 
-        if (!lotThumbnail) world.ViewOrientation = cameraOrientation;
+        if (!lotThumbnail || thumbnailPeople) world.ViewOrientation = cameraOrientation;
 
         void BuildAvatar(XPerson person, bool refreshPose = false, bool poseOnly = false)
         {
@@ -4616,7 +4635,8 @@ internal static partial class SceneExporter
             overhangLift,
             viewFloorRooms,
             floorLifts,
-            TerrainFrost: fanGround?.Frost ?? 0f);
+            TerrainFrost: fanGround?.Frost ?? 0f,
+            LotOrigin: world.GridOrigin);
         static FullJsonPayload BuildJsonScene(ExportedLotScene payload) => new(
             1,
             payload.House,

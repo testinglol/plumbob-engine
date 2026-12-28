@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using SimsSDL.Client;
 using SimsSDL.UI;
 
 namespace SimsSDL;
@@ -340,8 +341,21 @@ public sealed partial class LotRenderer
 
     private int SurroundingsMargin(Vector2 canvas)
     {
-        float scale = MathF.Max(0.01f, UIScale * MathF.Min(Zoom.Factor(), _visualZoomFactor));
-        return (int)MathF.Ceiling((canvas.X + canvas.Y) / (32f * scale)) + 8;
+        // Sized for the farthest zoom, so zooming out reuses the terrain already built (0.9.26).
+        float scale = MathF.Max(0.01f, UIScale * LotZoom.Farthest.Factor());
+        float halfWidth = canvas.X / (128f * scale);
+        float halfHeight = canvas.Y / (64f * scale);
+        int margin = (int)MathF.Ceiling(halfWidth + halfHeight) + 12;
+        // View Distance: medium builds half the town round the lot, high all of it, in steps of 32 tiles so
+        // zooming out does not rebuild it every time. Low keeps what the screen shows, as in the original game.
+        if (ViewDistance > 0)
+        {
+            float town = SimsSDL.Core.SceneViewport.CameraReach(Scene);
+            // Kept under 480 tiles: past that the scenery alone would take seconds to build and a lot of memory.
+            float reach = MathF.Min(480f, ViewDistance >= 2 ? town : town * 0.5f);
+            margin = ((Math.Max(margin, (int)reach) + 31) / 32) * 32;
+        }
+        return margin;
     }
 
     private void UpdateAmbientMaps(Vector2 canvas, nint command)
@@ -381,7 +395,9 @@ public sealed partial class LotRenderer
         var ground = DrawsNeighborLots(scene) ? _neighborGround : [];
         var surroundings = ground.Length == 0 && _preparedSurroundings is { } prepared && prepared.Margin == margin
             ? prepared.Value
-            : new SimsSDL.Core.LotSurroundings(scene, margin, ground);
+            : new SimsSDL.Core.LotSurroundings(
+                _installedScene is { } installed && installed.House == scene.House && installed.Camera == scene.Camera ? installed : scene,
+                margin, ground);
         _preparedSurroundings = null;
         _surroundingsDecorations = surroundings.Decorations;
         _surroundingsScenery = surroundings.SceneryInstances;
@@ -417,6 +433,7 @@ public sealed partial class LotRenderer
             }
         });
         _surroundingsMargin = margin;
+        _builtStreetTiles = StreetFloorCount(scene);
         _surroundingsGeneration++;
         _groundDepthCacheKey = default;
     }

@@ -71,7 +71,7 @@ internal sealed partial class SimulationServer
             case "toggleBuildTile":
             {
                 int x = request.GetProperty("x").GetInt32(), y = request.GetProperty("y").GetInt32();
-                if (world?.MapEdit != true || speed != 0 || x is < 0 or >= 64 || y is < 0 or >= 64 ||
+                if (world?.MapEdit != true || speed != 0 || x < 0 || x >= global::SimsEngine.World.LotGrid.Size || y < 0 || y >= global::SimsEngine.World.LotGrid.Size ||
                     lot == null || !LotTiles.Read(lot).InsideLot(x, y)) throw new ArgumentException("Invalid map edit.");
                 ChangeBuildFlags((tx, ty, buildable) => tx == x && ty == y ? !buildable : buildable);
                 Export();
@@ -1123,8 +1123,71 @@ internal sealed partial class SimulationServer
                 result = new { warmed = true, entries = reg.Entries.Count };
                 break;
             }
+            case "streetFloors":
+            {
+                // The lot's unbuildable border repainted as the town's streets meet it (asphalt, lane dashes,
+                // crosswalks, sidewalks, grass where no street runs): [[x, y, pattern], ...] in the scene's grid.
+                // Patterns 0 (none) and 9-12 (street, dashes, sidewalk) only; the tiles the player builds on are
+                // never touched.
+                if (world is null || lot is null) { result = new { changed = 0 }; break; }
+                var streetFloors = global::SimsEngine.World.LotFloors.Read(lot, 1);
+                var streetLotTiles = global::SimsEngine.World.LotTiles.Read(lot);
+                int streetChanged = 0;
+                int gridSize = global::SimsEngine.World.LotGrid.Size;
+                if (request.TryGetProperty("tiles", out var streetTiles) && streetTiles.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var t in streetTiles.EnumerateArray())
+                    {
+                        if (t.ValueKind != JsonValueKind.Array || t.GetArrayLength() != 3) continue;
+                        int sx = t[0].GetInt32(), sy = t[1].GetInt32(), sp = t[2].GetInt32();
+                        if (sx < 1 || sy < 1 || sx >= gridSize - 1 || sy >= gridSize - 1 || sp is not (0 or (>= 9 and <= 12))) continue;
+                        // A lot's street and sidewalk count as off the lot; only the ground the player builds on is kept.
+                        if (streetLotTiles.InsideLot(sx, sy) && streetLotTiles.Buildable(sx, sy, 1)) continue;
+                        ushort current = streetFloors[sx, sy];
+                        if (current == sp) continue;
+                        streetFloors[sx, sy] = (ushort)sp;
+                        streetChanged++;
+                    }
+                }
+                if (streetChanged > 0)
+                {
+                    lot = streetFloors.WriteTo(lot);
+                    streetFloorsFixed = true;
+                    Export();
+                }
+                Console.Error.WriteLine($"SimsSimulation: street fix changed {streetChanged} tiles of house {house}.");
+                result = new { changed = streetChanged };
+                break;
+            }
+            case "offLotBlocks":
+            {
+                // Open World: the ground of neighbor lots drawn round this one, as tile rectangles
+                // [minX, minY, maxX, maxY) in the scene's grid. Sims route round them.
+                if (world is null) { result = new { blocked = 0 }; break; }
+                var tiles = new List<(int X, int Y)>();
+                if (request.TryGetProperty("rects", out var rects) && rects.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var rect in rects.EnumerateArray())
+                    {
+                        if (rect.ValueKind != JsonValueKind.Array || rect.GetArrayLength() != 4) continue;
+                        int x0 = rect[0].GetInt32(), y0 = rect[1].GetInt32(), x1 = rect[2].GetInt32(), y1 = rect[3].GetInt32();
+                        int size = global::SimsEngine.World.LotGrid.Size;
+                        for (int x = Math.Max(0, x0); x < Math.Min(size, x1); x++)
+                        for (int y = Math.Max(0, y0); y < Math.Min(size, y1); y++)
+                            tiles.Add((x, y));
+                    }
+                }
+                world.SetOffLotBlocks(tiles);
+                result = new { blocked = world.OffLotBlockedTiles };
+                break;
+            }
+            case "neighborLot":
+                result = NeighborLotCommand(request);
+                break;
             case "openLot":
             {
+                UnloadAllNeighborLots();
+                streetFloorsFixed = false;
                 var requestedHouse = request.TryGetProperty("house", out var houseProp) && houseProp.TryGetInt16(out var hVal) && hVal > 0
                     ? hVal : throw new ArgumentException("house must be a positive integer");
                 ushort? moveInFamily = request.TryGetProperty("moveInFamily", out var moveInFamProp) && moveInFamProp.ValueKind != JsonValueKind.Null
@@ -1133,6 +1196,9 @@ internal sealed partial class SimulationServer
                 ushort? activeFamilyOverride = request.TryGetProperty("activeFamily", out var activeFamProp) && activeFamProp.ValueKind != JsonValueKind.Null
                     ? (activeFamProp.TryGetUInt16(out var parsedActiveFam) ? parsedActiveFam : throw new ArgumentException("activeFamily must be an unsigned 16-bit family id"))
                     : null;
+                if (request.TryGetProperty("openWorld", out var openWorldProp) &&
+                    openWorldProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    global::SimsEngine.World.LotGrid.OpenWorldRequested = openWorldProp.GetBoolean();
                 int? centerX = request.TryGetProperty("centerX", out var cxProp) && cxProp.TryGetInt32(out var cxVal) ? cxVal : null;
                 int? centerY = request.TryGetProperty("centerY", out var cyProp) && cyProp.TryGetInt32(out var cyVal) ? cyVal : null;
                 result = OpenLotInternal(requestedHouse, moveInFamily, activeFamilyOverride, (centerX, centerY));
@@ -1141,6 +1207,7 @@ internal sealed partial class SimulationServer
             case "closeLot":
             {
                 var saveBeforeClose = request.TryGetProperty("save", out var saveProp) && saveProp.ValueKind == JsonValueKind.True;
+                UnloadAllNeighborLots();
                 result = CloseLotInternal(saveBeforeClose);
                 Write(new { type = "state", state = State() });
                 break;

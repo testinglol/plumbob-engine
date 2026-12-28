@@ -18,7 +18,7 @@ public sealed class LotFoundation
     private const byte HalfBase = 0x20;
     private const byte SteppedHalfBase = 0x30;
     public const float DiagonalStepWidth = 0.66f;
-    private const int TileCount = LotWalls.Size * LotWalls.Size;
+    private static int TileCount => LotWalls.Size * LotWalls.Size;
     public static readonly (int Dx, int Dy)[] Directions = [(-1, 0), (0, -1), (1, 0), (0, 1)];
 
     public const int StepsSide = 4;
@@ -30,8 +30,8 @@ public sealed class LotFoundation
     private readonly byte[] units;
     private readonly ushort[] patterns;
     private readonly TreadCovering[] treadCoverings;
-    private const int TreadOffset = 1 + TileCount * 10;
-    private const int TreadKindOffset = TreadOffset + TileCount * 2;
+    private static int TreadOffset => 1 + TileCount * 10;
+    private static int TreadKindOffset => TreadOffset + TileCount * 2;
 
     private LotFoundation(byte[] tiles, byte[] units, ushort[] patterns, TreadCovering[] treadCoverings)
     {
@@ -454,5 +454,5 @@ public sealed class LotFoundation
         return !(ox == sx + dx && oy == sy + dy) && !(ox == sx - dx && oy == sy - dy);
     }
 
-    private static bool InBounds(int x, int y) => x is >= 0 and < LotWalls.Size && y is >= 0 and < LotWalls.Size;
+    private static bool InBounds(int x, int y) => (x >= 0 && x < LotWalls.Size) && (y >= 0 && y < LotWalls.Size);
 }

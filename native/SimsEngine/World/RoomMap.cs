@@ -285,7 +285,7 @@ public readonly record struct RoomScoreResult(float RoomScore, float Light, floa
 
 public sealed class RoomLightCoordinateGrid
 {
-    public const int GridSize = 64;
+    public static int GridSize => LotGrid.Size;
     public const float SimsExecutableInitialLightingScalar = 0f;
     private const short UnassignedDividerRoom = -5;
     private readonly RoomLightCoordinateCell[] _cells =
@@ -300,7 +300,7 @@ public sealed class RoomLightCoordinateGrid
             : RoomLightCoordinateCell.Empty;
 
     public int RemoveSource(int centerFirstCoordinate, int centerSecondCoordinate, int level, float lightingScalar,
-        int mapDimension = GridSize)
+        int mapDimension = 0)
     {
         if (!IsInterior(centerFirstCoordinate, centerSecondCoordinate, level, mapDimension)) return 0;
         var radius = RadiusFromLightingScalar(lightingScalar);
@@ -323,7 +323,7 @@ public sealed class RoomLightCoordinateGrid
     public int AddSource(int centerFirstCoordinate, int centerSecondCoordinate, int level, float lightingScalar,
         Func<int, int, int, short> roomAt,
         Func<int, int, int, (short? First, short? Second)>? adjacentRooms = null,
-        bool bridgeUnassignedRoomCells = false, int mapDimension = GridSize)
+        bool bridgeUnassignedRoomCells = false, int mapDimension = 0)
     {
         ArgumentNullException.ThrowIfNull(roomAt);
         if (!IsInterior(centerFirstCoordinate, centerSecondCoordinate, level, mapDimension)) return 0;
@@ -353,13 +353,17 @@ public sealed class RoomLightCoordinateGrid
         return updated;
     }
 
+    // A map dimension of 0 means the whole world grid.
     private static bool IsInterior(int x, int y, int level, int mapDimension) =>
+        IsInteriorOf(x, y, level, mapDimension == 0 ? GridSize : mapDimension);
+
+    private static bool IsInteriorOf(int x, int y, int level, int mapDimension) =>
         level is >= 1 and <= SimsEngine.Simulation.LotGeometry.MaxSupportedStories &&
-        mapDimension is > 2 and <= GridSize && x > 0 && y > 0 &&
+        (mapDimension > 2 && mapDimension <= GridSize) && x > 0 && y > 0 &&
         x < mapDimension - 1 && y < mapDimension - 1;
 
     private static bool IsCellInBounds(int x, int y, int level) =>
-        x is >= 0 and < GridSize && y is >= 0 and < GridSize &&
+        (x >= 0 && x < GridSize) && (y >= 0 && y < GridSize) &&
         level is >= 1 and <= SimsEngine.Simulation.LotGeometry.MaxSupportedStories;
 
     private static int Index(int firstCoordinate, int secondCoordinate, int level) =>
@@ -373,7 +377,7 @@ public sealed record RoomLightGridCallbackContext(
     Func<int, int, int, short> RoomAt,
     Func<int, int, int, (short? First, short? Second)>? AdjacentRooms = null,
     bool BridgeUnassignedRoomCells = false,
-    int MapDimension = RoomLightCoordinateGrid.GridSize)
+    int MapDimension = 0)
 {
     public void RefreshObject(SimsEngine.Simulation.XObject item, bool hasNonzeroContribution)
     {
@@ -1007,6 +1011,22 @@ public sealed class RoomMap
 
     public ushort RoomAt(int x, int y) => _rooms[y * Width + x];
 
+    // Open World: ground taken by a neighbor lot drawn as an impostor counts as no room, so routes go round it.
+    // Returns the room the tile had, to give it back later.
+    internal ushort Block(int x, int y)
+    {
+        var index = y * Width + x;
+        var previous = _rooms[index];
+        _rooms[index] = NoRoom;
+        return previous;
+    }
+
+    internal void Unblock(int x, int y, ushort room)
+    {
+        var index = y * Width + x;
+        if (_rooms[index] == NoRoom) _rooms[index] = room;
+    }
+
     public byte DiagonalKind(int x, int y) => InBounds(x, y) ? _diagonalDividers[y * Width + x] : (byte)0;
 
     public (ushort First, ushort Second)? AdjacentRoomsAtTile(int x, int y)
@@ -1075,7 +1095,7 @@ public sealed class RoomMap
 
     internal static bool[] ComputeWallOutsideMask(LotWalls walls)
     {
-        const int size = LotWalls.Size;
+        int size = LotWalls.Size;
         bool Blocks(int x, int y, int side)
         {
             var record = walls[x, y];

@@ -4,6 +4,8 @@ namespace SimsSDL.Core;
 
 public sealed class LotSurroundings
 {
+    // "Shrub - Hedge Low" (the low boxwood hedge) from the base game's Shrubs.iff: the boulevard's hedge.
+    private const uint BoulevardHedgeGuid = 0xBB83A08Au;
     private static readonly (byte R, byte G, byte B)[] LightGreen =
     [
         (0x50, 0x74, 0x3b), (0x50, 0x74, 0x3b), (0x50, 0x74, 0x3b), (0xe6, 0xf0, 0xff),
@@ -31,6 +33,10 @@ public sealed class LotSurroundings
     public IReadOnlyList<LotScene.TerrainVertex> Terrain { get; }
     public float[] Depths { get; }
     public IReadOnlyList<LotScene.Mesh> Roads { get; }
+
+    // The lot's own street and sidewalk tiles hidden while drawing, the town's street drawn in their place (Fix Lot
+    // Streets). The lot file keeps them: only the picture changes.
+    public IReadOnlySet<(int X, int Y)> HiddenLotFloors { get; private set; } = new HashSet<(int X, int Y)>();
     public IReadOnlyList<LotScene.Sprite> Decorations { get; }
     public IReadOnlyList<SimsNative.Plugins.PluginSceneryInstance> SceneryInstances { get; }
     public int SurfaceMaskWidth { get; }
@@ -113,6 +119,9 @@ public sealed class LotSurroundings
     }
 
     public LotSurroundings(LotScene scene, int margin) : this(scene, margin, []) { }
+
+    // The town layout generation the last scenery was built with (see NeighborhoodLayout.Generation).
+    public static int LastBuiltGeneration { get; private set; } = -1;
 
     internal LotSurroundings(LotScene scene, int margin, NeighborGround[] neighbors)
     {
@@ -402,9 +411,9 @@ public sealed class LotSurroundings
             return null;
         }
 
-        void PlaceAt(LotScene.Mesh source, (int X, int Y) from, (int X, int Y) target, int? mirrorEdge)
+        void PlaceAt(LotScene.Mesh source, (int X, int Y) from, (int X, int Y) target, int? mirrorEdge, bool transpose = false, bool lotRing = false)
         {
-            if (target.X >= 1 && target.X <= width - 2 && target.Y >= 1 && target.Y <= height - 2)
+            if (!lotRing && target.X >= 1 && target.X <= width - 2 && target.Y >= 1 && target.Y <= height - 2)
                 return;
             if (!placedRoadCoords.Add(target))
                 return;
@@ -439,7 +448,15 @@ public sealed class LotSurroundings
             {
                 LotScene.MeshVertex v = source.Vertices[i];
                 Vector2 p = new(v.X, v.Y);
-                if (mirrorEdge is int me && determinant != 0f)
+                if (transpose && determinant != 0f)
+                {
+                    // Swaps the tile's two axes, so a stripe along one axis runs along the other.
+                    Vector2 d = p - centre;
+                    float a = (d.X * axisY.Y - d.Y * axisY.X) / determinant;
+                    float b = (axisX.X * d.Y - axisX.Y * d.X) / determinant;
+                    p = centre + b * axisX + a * axisY;
+                }
+                else if (mirrorEdge is int me && determinant != 0f)
                 {
                     Vector2 d = p - centre;
                     if (me < 2)
@@ -452,796 +469,811 @@ public sealed class LotSurroundings
             }
         }
 
-        var edgeLengthwiseAlongs = new HashSet<int>[4];
-        var edgeRawExits = new List<(int Lo, int Hi)>[4];
-        var edgeUniformBand = new int[4];
-        var edgeMirrorHalf = new bool[4];
-        var edgeCenterlineOnBorder = new bool[4];
-        var edgeOneLaneClipped = new bool[4];
-        var edgeOuterSidewalkStep = new int[4];
-        var edgeOuterBand = new int[4];
-        var edgeExitPlans = new List<(int Lo, int Hi, int? WindowStart, List<int> Sidewalks, LotScene.Mesh? PlainRoad, bool IsBoulevard)>[4];
-        List<(int Edge, int Along)> boulevardMedians = [];
-
-        for (int edge = 0; edge < 4; edge++)
+        // On the standard towns the streets come from the neighborhood map (see NeighborhoodLayout): they turn
+        // and cross the way the map shows instead of running straight on from the lot's edges.
+        List<(int X, int Y, ushort Pattern)> layoutFloors = [];
+        foreach (var (coord, mesh) in tiles)
         {
-            int maxAlong = (edge < 2 ? height : width) - 2;
-            int maxLotInward = (edge < 2 ? width : height) - 3;
-            var lwSet = new HashSet<int>();
-            var exits = new List<(int Lo, int Hi)>();
-            edgeLengthwiseAlongs[edge] = lwSet;
-            edgeRawExits[edge] = exits;
-            edgeExitPlans[edge] = [];
+            if (coord.X >= 1 && coord.X <= width - 2 && coord.Y >= 1 && coord.Y <= height - 2 && mesh.Floor is { } lf)
+                layoutFloors.Add((coord.X, coord.Y, lf.Pattern));
+        }
+        NeighborhoodLayout? layout = NeighborhoodLayout.ForScene(scene.House, width, height, layoutFloors, scene.LotOrigin);
+        if (!scene.LotThumbnail) LastBuiltGeneration = NeighborhoodLayout.Generation;
+        List<(int Edge, int Along)> boulevardMedians = [];
+        if (layout is null)
+        {
+            var edgeLengthwiseAlongs = new HashSet<int>[4];
+            var edgeRawExits = new List<(int Lo, int Hi)>[4];
+            var edgeUniformBand = new int[4];
+            var edgeMirrorHalf = new bool[4];
+            var edgeCenterlineOnBorder = new bool[4];
+            var edgeOneLaneClipped = new bool[4];
+            var edgeOuterSidewalkStep = new int[4];
+            var edgeOuterBand = new int[4];
+            var edgeExitPlans = new List<(int Lo, int Hi, int? WindowStart, List<int> Sidewalks, LotScene.Mesh? PlainRoad, bool IsBoulevard)>[4];
 
-            if (maxAlong < 2 || maxLotInward < 1)
-                continue;
-
-            int AsphaltDepth(int along)
+            for (int edge = 0; edge < 4; edge++)
             {
-                int d = 0;
-                while (d <= maxLotInward && IsRoadAt(edge, along, d))
-                    d++;
-                return d;
-            }
+                int maxAlong = (edge < 2 ? height : width) - 2;
+                int maxLotInward = (edge < 2 ? width : height) - 3;
+                var lwSet = new HashSet<int>();
+                var exits = new List<(int Lo, int Hi)>();
+                edgeLengthwiseAlongs[edge] = lwSet;
+                edgeRawExits[edge] = exits;
+                edgeExitPlans[edge] = [];
 
-            int TotalBandDepth(int along)
-            {
-                int count = 0;
-                bool seenAsphalt = false;
-                int trailingSidewalk = 0;
-                while (count <= maxLotInward && tiles.TryGetValue(TileForEdge(edge, along, count), out LotScene.Mesh? m))
-                {
-                    if (IsRoadSurface(m.Floor!.Pattern))
-                    {
-                        seenAsphalt = true;
-                        trailingSidewalk = 0;
-                    }
-                    else if (seenAsphalt)
-                    {
-                        trailingSidewalk++;
-                        if (trailingSidewalk > 1)
-                            break;
-                    }
-                    count++;
-                }
-                return count;
-            }
-
-            List<(int Lo, int Hi)> roadSpans = [];
-            for (int a = 1; a <= maxAlong; a++)
-            {
-                if (!IsRoadAt(edge, a, 0))
+                if (maxAlong < 2 || maxLotInward < 1)
                     continue;
-                if (roadSpans.Count > 0 && roadSpans[^1].Hi == a - 1)
-                    roadSpans[^1] = (roadSpans[^1].Lo, a);
-                else
-                    roadSpans.Add((a, a));
-            }
 
-            foreach (var (lo, hi) in roadSpans)
-            {
-                int spanLen = hi - lo + 1;
-                List<int> spanDepths = new(spanLen);
-                for (int a = lo; a <= hi; a++)
-                    spanDepths.Add(AsphaltDepth(a));
-                spanDepths.Sort();
-                int baseDepth = spanDepths[spanDepths.Count / 2];
-
-                if (spanLen >= 8 && baseDepth * 2 < spanLen)
+                int AsphaltDepth(int along)
                 {
-                    int crossThreshold = Math.Max(12, baseDepth * 2);
-                    List<int> run = [];
-                    void FlushRun()
+                    int d = 0;
+                    while (d <= maxLotInward && IsRoadAt(edge, along, d))
+                        d++;
+                    return d;
+                }
+
+                int TotalBandDepth(int along)
+                {
+                    int count = 0;
+                    bool seenAsphalt = false;
+                    int trailingSidewalk = 0;
+                    while (count <= maxLotInward && tiles.TryGetValue(TileForEdge(edge, along, count), out LotScene.Mesh? m))
                     {
-                        if (run.Count == 0)
-                            return;
-                        int peak = 0;
-                        for (int i = 0; i < run.Count; i++)
-                            peak = Math.Max(peak, AsphaltDepth(run[i]));
-                        bool touchesCorner = run[0] <= 2 || run[^1] >= maxAlong - 1;
-                        bool hasCrosswalk = false;
-                        if (touchesCorner && customRoadPattern is null)
+                        if (IsRoadSurface(m.Floor!.Pattern))
                         {
-                            int dMax = Math.Min(maxLotInward, baseDepth + 5);
-                            for (int d = Math.Max(1, baseDepth - 1); d <= dMax; d++)
+                            seenAsphalt = true;
+                            trailingSidewalk = 0;
+                        }
+                        else if (seenAsphalt)
+                        {
+                            trailingSidewalk++;
+                            if (trailingSidewalk > 1)
+                                break;
+                        }
+                        count++;
+                    }
+                    return count;
+                }
+
+                List<(int Lo, int Hi)> roadSpans = [];
+                for (int a = 1; a <= maxAlong; a++)
+                {
+                    if (!IsRoadAt(edge, a, 0))
+                        continue;
+                    if (roadSpans.Count > 0 && roadSpans[^1].Hi == a - 1)
+                        roadSpans[^1] = (roadSpans[^1].Lo, a);
+                    else
+                        roadSpans.Add((a, a));
+                }
+
+                foreach (var (lo, hi) in roadSpans)
+                {
+                    int spanLen = hi - lo + 1;
+                    List<int> spanDepths = new(spanLen);
+                    for (int a = lo; a <= hi; a++)
+                        spanDepths.Add(AsphaltDepth(a));
+                    spanDepths.Sort();
+                    int baseDepth = spanDepths[spanDepths.Count / 2];
+
+                    if (spanLen >= 8 && baseDepth * 2 < spanLen)
+                    {
+                        int crossThreshold = Math.Max(12, baseDepth * 2);
+                        List<int> run = [];
+                        void FlushRun()
+                        {
+                            if (run.Count == 0)
+                                return;
+                            int peak = 0;
+                            for (int i = 0; i < run.Count; i++)
+                                peak = Math.Max(peak, AsphaltDepth(run[i]));
+                            bool touchesCorner = run[0] <= 2 || run[^1] >= maxAlong - 1;
+                            bool hasCrosswalk = false;
+                            if (touchesCorner && customRoadPattern is null)
                             {
-                                int dashes = 0;
-                                for (int i = 0; i < run.Count; i++)
+                                int dMax = Math.Min(maxLotInward, baseDepth + 5);
+                                for (int d = Math.Max(1, baseDepth - 1); d <= dMax; d++)
                                 {
-                                    if (tiles.TryGetValue(TileForEdge(edge, run[i], d), out var cm) && cm.Floor!.Pattern is 10 or 11)
-                                        dashes++;
-                                }
-                                if (dashes >= Math.Max(3, (run.Count + 1) / 2))
-                                {
-                                    hasCrosswalk = true;
-                                    break;
+                                    int dashes = 0;
+                                    for (int i = 0; i < run.Count; i++)
+                                    {
+                                        if (tiles.TryGetValue(TileForEdge(edge, run[i], d), out var cm) && cm.Floor!.Pattern is 10 or 11)
+                                            dashes++;
+                                    }
+                                    if (dashes >= Math.Max(3, (run.Count + 1) / 2))
+                                    {
+                                        hasCrosswalk = true;
+                                        break;
+                                    }
                                 }
                             }
+
+                            bool cornerBend = touchesCorner && !hasCrosswalk && (baseDepth <= 4 || customRoadPattern is not null);
+                            if (run.Count >= 4 && peak >= maxLotInward - 2 && !cornerBend)
+                                exits.Add((run[0], run[^1]));
+                            else
+                            {
+                                for (int i = 0; i < run.Count; i++)
+                                    lwSet.Add(run[i]);
+                            }
+                            run.Clear();
                         }
 
-                        bool cornerBend = touchesCorner && !hasCrosswalk && (baseDepth <= 4 || customRoadPattern is not null);
-                        if (run.Count >= 4 && peak >= maxLotInward - 2 && !cornerBend)
-                            exits.Add((run[0], run[^1]));
-                        else
+                        for (int a = lo; a <= hi; a++)
                         {
-                            for (int i = 0; i < run.Count; i++)
-                                lwSet.Add(run[i]);
+                            if (AsphaltDepth(a) >= crossThreshold)
+                                run.Add(a);
+                            else
+                            {
+                                FlushRun();
+                                lwSet.Add(a);
+                            }
                         }
-                        run.Clear();
+                        FlushRun();
                     }
-
-                    for (int a = lo; a <= hi; a++)
+                    else
                     {
-                        if (AsphaltDepth(a) >= crossThreshold)
-                            run.Add(a);
-                        else
+                        exits.Add((lo, hi));
+                    }
+                }
+
+                for (int i = 0; i < exits.Count; i++)
+                {
+                    var (lo, hi) = exits[i];
+                    if (hi - lo + 1 >= 8 && maxLotInward >= 20)
+                    {
+                        bool TrimCorner(int cornerCol, int innerCol)
                         {
-                            FlushRun();
-                            lwSet.Add(a);
+                            for (int d = 12; d <= 20; d++)
+                            {
+                                if (IsRoadAt(edge, cornerCol, d) || !IsRoadAt(edge, innerCol, d))
+                                    return false;
+                            }
+                            return true;
+                        }
+
+                        if (lo == 1 && TrimCorner(1, 2))
+                        {
+                            var tc = TileForEdge(edge, 1, 0);
+                            asphaltCoords.Remove(tc);
+                            surfMask[(tc.Y + clampedMargin) * surfMaskW + (tc.X + clampedMargin)] &= unchecked((byte)~0x40);
+                            lo = 2;
+                        }
+                        if (hi == maxAlong && TrimCorner(maxAlong, maxAlong - 1))
+                        {
+                            var tc = TileForEdge(edge, maxAlong, 0);
+                            asphaltCoords.Remove(tc);
+                            surfMask[(tc.Y + clampedMargin) * surfMaskW + (tc.X + clampedMargin)] &= unchecked((byte)~0x40);
+                            hi = maxAlong - 1;
+                        }
+                        exits[i] = (lo, hi);
+                    }
+                }
+
+                if (lwSet.Count > 0)
+                {
+                    List<int> lwTotals = new(lwSet.Count);
+                    List<int> lwAsphalts = new(lwSet.Count);
+                    int centerlineCount = 0;
+                    int clAt2Count = 0;
+                    foreach (int a in lwSet)
+                    {
+                        lwTotals.Add(TotalBandDepth(a));
+                        lwAsphalts.Add(AsphaltDepth(a));
+                        if (tiles.TryGetValue(TileForEdge(edge, a, 0), out var b0) && b0.Floor!.Pattern is 10 or 11 &&
+                            tiles.TryGetValue(TileForEdge(edge, a, 1), out var b1) && b1.Floor!.Pattern == 9)
+                        {
+                            centerlineCount++;
+                        }
+                        if (customRoadPattern is null &&
+                            tiles.TryGetValue(TileForEdge(edge, a, 0), out var c0) && c0.Floor!.Pattern == 9 &&
+                            tiles.TryGetValue(TileForEdge(edge, a, 1), out var c1) && c1.Floor!.Pattern == 9 &&
+                            tiles.TryGetValue(TileForEdge(edge, a, 2), out var c2) && c2.Floor!.Pattern is 10 or 11 &&
+                            tiles.TryGetValue(TileForEdge(edge, a, 3), out var c3) && c3.Floor!.Pattern == 9)
+                        {
+                            clAt2Count++;
                         }
                     }
-                    FlushRun();
-                }
-                else
-                {
-                    exits.Add((lo, hi));
+                    lwTotals.Sort();
+                    lwAsphalts.Sort();
+                    int uniformBand = lwTotals[lwTotals.Count / 2];
+                    int medianAsphalt = lwAsphalts[lwAsphalts.Count / 2];
+                    bool clOnBorder = medianAsphalt == 4 && centerlineCount * 4 >= lwSet.Count;
+                    bool oneLaneClipped = customRoadPattern is null && medianAsphalt == 6 && clAt2Count * 6 >= lwSet.Count;
+                    bool mirrorHalf = uniformBand > 0 && (medianAsphalt <= 3 || clOnBorder || oneLaneClipped);
+                    int swStep = 0;
+                    if (clOnBorder)
+                    {
+                        int swAt4 = 0;
+                        int swAt5 = 0;
+                        foreach (int a in lwSet)
+                        {
+                            if (tiles.TryGetValue(TileForEdge(edge, a, 4), out var s4) && !IsRoadSurface(s4.Floor!.Pattern))
+                                swAt4++;
+                            else if (tiles.TryGetValue(TileForEdge(edge, a, 5), out var s5) && !IsRoadSurface(s5.Floor!.Pattern))
+                                swAt5++;
+                        }
+                        if (swAt4 * 3 >= lwSet.Count)
+                            swStep = 4;
+                        else if (swAt5 * 3 >= lwSet.Count)
+                            swStep = 5;
+                    }
+                    else if (oneLaneClipped)
+                    {
+                        int swAt6 = 0;
+                        int swAt7 = 0;
+                        foreach (int a in lwSet)
+                        {
+                            if (tiles.TryGetValue(TileForEdge(edge, a, 6), out var s6) && !IsRoadSurface(s6.Floor!.Pattern))
+                                swAt6++;
+                            else if (tiles.TryGetValue(TileForEdge(edge, a, 7), out var s7) && !IsRoadSurface(s7.Floor!.Pattern))
+                                swAt7++;
+                        }
+                        if (swAt6 * 3 >= lwSet.Count)
+                            swStep = 2;
+                        else if (swAt7 * 3 >= lwSet.Count)
+                            swStep = 3;
+                    }
+
+                    edgeUniformBand[edge] = uniformBand;
+                    edgeMirrorHalf[edge] = mirrorHalf;
+                    edgeCenterlineOnBorder[edge] = clOnBorder;
+                    edgeOneLaneClipped[edge] = oneLaneClipped;
+                    edgeOuterSidewalkStep[edge] = swStep;
+                    edgeOuterBand[edge] = clOnBorder
+                        ? (swStep > 0 ? swStep : 3)
+                        : (oneLaneClipped ? (swStep > 0 ? swStep : 1) : (mirrorHalf ? uniformBand : 0));
                 }
             }
 
-            for (int i = 0; i < exits.Count; i++)
-            {
-                var (lo, hi) = exits[i];
-                if (hi - lo + 1 >= 8 && maxLotInward >= 20)
-                {
-                    bool TrimCorner(int cornerCol, int innerCol)
-                    {
-                        for (int d = 12; d <= 20; d++)
-                        {
-                            if (IsRoadAt(edge, cornerCol, d) || !IsRoadAt(edge, innerCol, d))
-                                return false;
-                        }
-                        return true;
-                    }
+            List<(int Edge, int Along, int Step, LotScene.Mesh Source, (int X, int Y) From, int? MirrorEdge, int ClearRadius)> deferredSidewalks = [];
 
-                    if (lo == 1 && TrimCorner(1, 2))
-                    {
-                        var tc = TileForEdge(edge, 1, 0);
-                        asphaltCoords.Remove(tc);
-                        surfMask[(tc.Y + clampedMargin) * surfMaskW + (tc.X + clampedMargin)] &= unchecked((byte)~0x40);
-                        lo = 2;
-                    }
-                    if (hi == maxAlong && TrimCorner(maxAlong, maxAlong - 1))
-                    {
-                        var tc = TileForEdge(edge, maxAlong, 0);
-                        asphaltCoords.Remove(tc);
-                        surfMask[(tc.Y + clampedMargin) * surfMaskW + (tc.X + clampedMargin)] &= unchecked((byte)~0x40);
-                        hi = maxAlong - 1;
-                    }
-                    exits[i] = (lo, hi);
-                }
-            }
-
-            if (lwSet.Count > 0)
+            for (int edge = 0; edge < 4; edge++)
             {
-                List<int> lwTotals = new(lwSet.Count);
-                List<int> lwAsphalts = new(lwSet.Count);
-                int centerlineCount = 0;
-                int clAt2Count = 0;
+                var lwSet = edgeLengthwiseAlongs[edge];
+                if (lwSet.Count == 0)
+                    continue;
+
+                int maxAlong = (edge < 2 ? height : width) - 2;
+                int uniformBand = edgeUniformBand[edge];
+                bool mirrorHalf = edgeMirrorHalf[edge];
+                bool clOnBorder = edgeCenterlineOnBorder[edge];
+                bool oneLaneClipped = edgeOneLaneClipped[edge];
+                int swStep = edgeOuterSidewalkStep[edge];
+                int outerBand = edgeOuterBand[edge];
+                int maxLotInward = (edge < 2 ? width : height) - 3;
+
+                LotScene.Mesh? edgePlain = null;
                 foreach (int a in lwSet)
                 {
-                    lwTotals.Add(TotalBandDepth(a));
-                    lwAsphalts.Add(AsphaltDepth(a));
-                    if (tiles.TryGetValue(TileForEdge(edge, a, 0), out var b0) && b0.Floor!.Pattern is 10 or 11 &&
-                        tiles.TryGetValue(TileForEdge(edge, a, 1), out var b1) && b1.Floor!.Pattern == 9)
+                    for (int d = 0; d <= Math.Min(maxLotInward, 5) && edgePlain is null; d++)
                     {
-                        centerlineCount++;
+                        if (tiles.TryGetValue(TileForEdge(edge, a, d), out var pm) && pm.Floor!.Pattern == 9)
+                            edgePlain = pm;
                     }
-                    if (customRoadPattern is null &&
-                        tiles.TryGetValue(TileForEdge(edge, a, 0), out var c0) && c0.Floor!.Pattern == 9 &&
-                        tiles.TryGetValue(TileForEdge(edge, a, 1), out var c1) && c1.Floor!.Pattern == 9 &&
-                        tiles.TryGetValue(TileForEdge(edge, a, 2), out var c2) && c2.Floor!.Pattern is 10 or 11 &&
-                        tiles.TryGetValue(TileForEdge(edge, a, 3), out var c3) && c3.Floor!.Pattern == 9)
+                    if (edgePlain is not null)
+                        break;
+                }
+
+                int InlineAsphaltDepth(int along)
+                {
+                    int d = 0;
+                    while (d <= maxLotInward && IsRoadAt(edge, along, d))
+                        d++;
+                    return d;
+                }
+
+                foreach (int along in lwSet.OrderBy(static x => x))
+                {
+                    float sElev = EdgeElev(edge, along);
+                    if (!mirrorHalf)
                     {
-                        clAt2Count++;
+                        streets.Add((edge, along, 0, sElev));
+                        continue;
                     }
-                }
-                lwTotals.Sort();
-                lwAsphalts.Sort();
-                int uniformBand = lwTotals[lwTotals.Count / 2];
-                int medianAsphalt = lwAsphalts[lwAsphalts.Count / 2];
-                bool clOnBorder = medianAsphalt == 4 && centerlineCount * 4 >= lwSet.Count;
-                bool oneLaneClipped = customRoadPattern is null && medianAsphalt == 6 && clAt2Count * 6 >= lwSet.Count;
-                bool mirrorHalf = uniformBand > 0 && (medianAsphalt <= 3 || clOnBorder || oneLaneClipped);
-                int swStep = 0;
-                if (clOnBorder)
-                {
-                    int swAt4 = 0;
-                    int swAt5 = 0;
-                    foreach (int a in lwSet)
+
+                    if (clOnBorder)
                     {
-                        if (tiles.TryGetValue(TileForEdge(edge, a, 4), out var s4) && !IsRoadSurface(s4.Floor!.Pattern))
-                            swAt4++;
-                        else if (tiles.TryGetValue(TileForEdge(edge, a, 5), out var s5) && !IsRoadSurface(s5.Floor!.Pattern))
-                            swAt5++;
-                    }
-                    if (swAt4 * 3 >= lwSet.Count)
-                        swStep = 4;
-                    else if (swAt5 * 3 >= lwSet.Count)
-                        swStep = 5;
-                }
-                else if (oneLaneClipped)
-                {
-                    int swAt6 = 0;
-                    int swAt7 = 0;
-                    foreach (int a in lwSet)
-                    {
-                        if (tiles.TryGetValue(TileForEdge(edge, a, 6), out var s6) && !IsRoadSurface(s6.Floor!.Pattern))
-                            swAt6++;
-                        else if (tiles.TryGetValue(TileForEdge(edge, a, 7), out var s7) && !IsRoadSurface(s7.Floor!.Pattern))
-                            swAt7++;
-                    }
-                    if (swAt6 * 3 >= lwSet.Count)
-                        swStep = 2;
-                    else if (swAt7 * 3 >= lwSet.Count)
-                        swStep = 3;
-                }
-
-                edgeUniformBand[edge] = uniformBand;
-                edgeMirrorHalf[edge] = mirrorHalf;
-                edgeCenterlineOnBorder[edge] = clOnBorder;
-                edgeOneLaneClipped[edge] = oneLaneClipped;
-                edgeOuterSidewalkStep[edge] = swStep;
-                edgeOuterBand[edge] = clOnBorder
-                    ? (swStep > 0 ? swStep : 3)
-                    : (oneLaneClipped ? (swStep > 0 ? swStep : 1) : (mirrorHalf ? uniformBand : 0));
-            }
-        }
-
-        List<(int Edge, int Along, int Step, LotScene.Mesh Source, (int X, int Y) From, int? MirrorEdge, int ClearRadius)> deferredSidewalks = [];
-
-        for (int edge = 0; edge < 4; edge++)
-        {
-            var lwSet = edgeLengthwiseAlongs[edge];
-            if (lwSet.Count == 0)
-                continue;
-
-            int maxAlong = (edge < 2 ? height : width) - 2;
-            int uniformBand = edgeUniformBand[edge];
-            bool mirrorHalf = edgeMirrorHalf[edge];
-            bool clOnBorder = edgeCenterlineOnBorder[edge];
-            bool oneLaneClipped = edgeOneLaneClipped[edge];
-            int swStep = edgeOuterSidewalkStep[edge];
-            int outerBand = edgeOuterBand[edge];
-            int maxLotInward = (edge < 2 ? width : height) - 3;
-
-            LotScene.Mesh? edgePlain = null;
-            foreach (int a in lwSet)
-            {
-                for (int d = 0; d <= Math.Min(maxLotInward, 5) && edgePlain is null; d++)
-                {
-                    if (tiles.TryGetValue(TileForEdge(edge, a, d), out var pm) && pm.Floor!.Pattern == 9)
-                        edgePlain = pm;
-                }
-                if (edgePlain is not null)
-                    break;
-            }
-
-            int InlineAsphaltDepth(int along)
-            {
-                int d = 0;
-                while (d <= maxLotInward && IsRoadAt(edge, along, d))
-                    d++;
-                return d;
-            }
-
-            foreach (int along in lwSet.OrderBy(static x => x))
-            {
-                float sElev = EdgeElev(edge, along);
-                if (!mirrorHalf)
-                {
-                    streets.Add((edge, along, 0, sElev));
-                    continue;
-                }
-
-                if (clOnBorder)
-                {
-                    streets.Add((edge, along, outerBand, sElev));
-                    bool inCornerBend = InlineAsphaltDepth(along) > 8;
-                    for (int step = 1; step <= 3; step++)
-                    {
-                        if (inCornerBend && edgePlain is not null)
+                        streets.Add((edge, along, outerBand, sElev));
+                        bool inCornerBend = InlineAsphaltDepth(along) > 8;
+                        for (int step = 1; step <= 3; step++)
                         {
-                            PlaceAt(edgePlain, (edgePlain.Floor!.X, edgePlain.Floor.Y), TileForEdge(edge, along, -step), mirrorEdge: null);
-                            continue;
-                        }
-                        (int X, int Y) from = TileForEdge(edge, along, step);
-                        if (tiles.TryGetValue(from, out LotScene.Mesh? m))
-                            PlaceAt(m, from, TileForEdge(edge, along, -step), mirrorEdge: edge);
-                    }
-                    if (swStep > 0 && swStep <= maxLotInward)
-                    {
-                        (int X, int Y) swFrom = TileForEdge(edge, along, swStep);
-                        LotScene.Mesh? swMesh = tiles.TryGetValue(swFrom, out LotScene.Mesh? swM) && !IsRoadSurface(swM.Floor!.Pattern)
-                            ? swM
-                            : anyStdSidewalk;
-                        if (swMesh is not null)
-                        {
-                            int clearR = swStep >= 5 ? 1 : 0;
-                            deferredSidewalks.Add((edge, along, swStep, swMesh, (swMesh.Floor!.X, swMesh.Floor.Y), swM == swMesh ? edge : null, clearR));
-                        }
-                    }
-                }
-                else if (oneLaneClipped)
-                {
-                    streets.Add((edge, along, outerBand, sElev));
-                    (int X, int Y) laneFrom = TileForEdge(edge, along, Math.Min(maxLotInward, 5));
-                    LotScene.Mesh? laneMesh = tiles.TryGetValue(laneFrom, out var lm) && IsRoadSurface(lm.Floor!.Pattern) ? lm : edgePlain;
-                    if (laneMesh is not null)
-                        PlaceAt(laneMesh, (laneMesh.Floor!.X, laneMesh.Floor.Y), TileForEdge(edge, along, -1), mirrorEdge: edge);
-                    if (swStep > 0)
-                    {
-                        int innerSwD = swStep == 2 ? 6 : 7;
-                        (int X, int Y) swFrom = TileForEdge(edge, along, Math.Min(maxLotInward, innerSwD));
-                        LotScene.Mesh? swMesh = tiles.TryGetValue(swFrom, out var sm) && !IsRoadSurface(sm.Floor!.Pattern) ? sm : anyStdSidewalk;
-                        if (swMesh is not null)
-                            deferredSidewalks.Add((edge, along, swStep, swMesh, (swMesh.Floor!.X, swMesh.Floor.Y), sm == swMesh ? edge : null, swStep >= 3 ? 1 : 0));
-                    }
-                }
-                else
-                {
-                    int across = 0;
-                    while (across < uniformBand && across <= maxLotInward && tiles.ContainsKey(TileForEdge(edge, along, across)))
-                        across++;
-                    streets.Add((edge, along, across, sElev));
-                    for (int step = 1; step <= across; step++)
-                    {
-                        (int X, int Y) from = TileForEdge(edge, along, step - 1);
-                        PlaceAt(tiles[from], from, TileForEdge(edge, along, -step), mirrorEdge: edge);
-                    }
-                }
-            }
-
-            if (clOnBorder && swStep >= 5 && anyStdSidewalk is not null)
-            {
-                if (lwSet.Contains(maxAlong - 1))
-                {
-                    deferredSidewalks.Add((edge, maxAlong, swStep, anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), null, 1));
-                    deferredSidewalks.Add((edge, maxAlong + 1, swStep, anyStdSidewalk, (anyStdSidewalk.Floor.X, anyStdSidewalk.Floor.Y), null, 1));
-                }
-                if (lwSet.Contains(2) && !lwSet.Contains(1))
-                {
-                    deferredSidewalks.Add((edge, 1, swStep, anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), null, 1));
-                    deferredSidewalks.Add((edge, 0, swStep, anyStdSidewalk, (anyStdSidewalk.Floor.X, anyStdSidewalk.Floor.Y), null, 1));
-                }
-            }
-        }
-
-        for (int edge = 0; edge < 4; edge++)
-        {
-            int maxAlong = (edge < 2 ? height : width) - 2;
-            int maxLotInward = (edge < 2 ? width : height) - 3;
-            var lwSet = edgeLengthwiseAlongs[edge];
-            bool mirrorHalf = edgeMirrorHalf[edge];
-            bool clOnBorder = edgeCenterlineOnBorder[edge];
-            bool oneLaneClipped = edgeOneLaneClipped[edge];
-            int uniformBand = edgeUniformBand[edge];
-            int outerBand = edgeOuterBand[edge];
-            var rawExits = edgeRawExits[edge];
-
-            for (int exIdx = 0; exIdx < rawExits.Count; exIdx++)
-            {
-                var (lo, hi) = rawExits[exIdx];
-                int? bestWindow = null;
-                int bestDashes = -1;
-                int minBand = Math.Max(edgeUniformBand[edge], edgeOuterBand[edge]);
-                int searchStart = minBand > 0 && minBand + 11 <= maxLotInward ? minBand + 1 : 0;
-
-                for (int pass = 0; pass < 2 && bestDashes < 2; pass++)
-                {
-                    int wsBegin = pass == 0 ? searchStart : 0;
-                    int wsEnd = pass == 0 ? maxLotInward - 5 : searchStart - 1;
-                    for (int ws = wsBegin; ws <= wsEnd; ws++)
-                    {
-                        bool clean = true;
-                        int windowDashes = 0;
-                        for (int d = ws; d < ws + 6; d++)
-                        {
-                            int sliceDashes = 0;
-                            for (int a = lo; a <= hi; a++)
+                            if (inCornerBend && edgePlain is not null)
                             {
-                                if (!IsRoadAt(edge, a, d))
+                                PlaceAt(edgePlain, (edgePlain.Floor!.X, edgePlain.Floor.Y), TileForEdge(edge, along, -step), mirrorEdge: null);
+                                continue;
+                            }
+                            (int X, int Y) from = TileForEdge(edge, along, step);
+                            if (tiles.TryGetValue(from, out LotScene.Mesh? m))
+                                PlaceAt(m, from, TileForEdge(edge, along, -step), mirrorEdge: edge);
+                        }
+                        if (swStep > 0 && swStep <= maxLotInward)
+                        {
+                            (int X, int Y) swFrom = TileForEdge(edge, along, swStep);
+                            LotScene.Mesh? swMesh = tiles.TryGetValue(swFrom, out LotScene.Mesh? swM) && !IsRoadSurface(swM.Floor!.Pattern)
+                                ? swM
+                                : anyStdSidewalk;
+                            if (swMesh is not null)
+                            {
+                                int clearR = swStep >= 5 ? 1 : 0;
+                                deferredSidewalks.Add((edge, along, swStep, swMesh, (swMesh.Floor!.X, swMesh.Floor.Y), swM == swMesh ? edge : null, clearR));
+                            }
+                        }
+                    }
+                    else if (oneLaneClipped)
+                    {
+                        streets.Add((edge, along, outerBand, sElev));
+                        (int X, int Y) laneFrom = TileForEdge(edge, along, Math.Min(maxLotInward, 5));
+                        LotScene.Mesh? laneMesh = tiles.TryGetValue(laneFrom, out var lm) && IsRoadSurface(lm.Floor!.Pattern) ? lm : edgePlain;
+                        if (laneMesh is not null)
+                            PlaceAt(laneMesh, (laneMesh.Floor!.X, laneMesh.Floor.Y), TileForEdge(edge, along, -1), mirrorEdge: edge);
+                        if (swStep > 0)
+                        {
+                            int innerSwD = swStep == 2 ? 6 : 7;
+                            (int X, int Y) swFrom = TileForEdge(edge, along, Math.Min(maxLotInward, innerSwD));
+                            LotScene.Mesh? swMesh = tiles.TryGetValue(swFrom, out var sm) && !IsRoadSurface(sm.Floor!.Pattern) ? sm : anyStdSidewalk;
+                            if (swMesh is not null)
+                                deferredSidewalks.Add((edge, along, swStep, swMesh, (swMesh.Floor!.X, swMesh.Floor.Y), sm == swMesh ? edge : null, swStep >= 3 ? 1 : 0));
+                        }
+                    }
+                    else
+                    {
+                        int across = 0;
+                        while (across < uniformBand && across <= maxLotInward && tiles.ContainsKey(TileForEdge(edge, along, across)))
+                            across++;
+                        streets.Add((edge, along, across, sElev));
+                        for (int step = 1; step <= across; step++)
+                        {
+                            (int X, int Y) from = TileForEdge(edge, along, step - 1);
+                            PlaceAt(tiles[from], from, TileForEdge(edge, along, -step), mirrorEdge: edge);
+                        }
+                    }
+                }
+
+                if (clOnBorder && swStep >= 5 && anyStdSidewalk is not null)
+                {
+                    if (lwSet.Contains(maxAlong - 1))
+                    {
+                        deferredSidewalks.Add((edge, maxAlong, swStep, anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), null, 1));
+                        deferredSidewalks.Add((edge, maxAlong + 1, swStep, anyStdSidewalk, (anyStdSidewalk.Floor.X, anyStdSidewalk.Floor.Y), null, 1));
+                    }
+                    if (lwSet.Contains(2) && !lwSet.Contains(1))
+                    {
+                        deferredSidewalks.Add((edge, 1, swStep, anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), null, 1));
+                        deferredSidewalks.Add((edge, 0, swStep, anyStdSidewalk, (anyStdSidewalk.Floor.X, anyStdSidewalk.Floor.Y), null, 1));
+                    }
+                }
+            }
+
+            for (int edge = 0; edge < 4; edge++)
+            {
+                int maxAlong = (edge < 2 ? height : width) - 2;
+                int maxLotInward = (edge < 2 ? width : height) - 3;
+                var lwSet = edgeLengthwiseAlongs[edge];
+                bool mirrorHalf = edgeMirrorHalf[edge];
+                bool clOnBorder = edgeCenterlineOnBorder[edge];
+                bool oneLaneClipped = edgeOneLaneClipped[edge];
+                int uniformBand = edgeUniformBand[edge];
+                int outerBand = edgeOuterBand[edge];
+                var rawExits = edgeRawExits[edge];
+
+                for (int exIdx = 0; exIdx < rawExits.Count; exIdx++)
+                {
+                    var (lo, hi) = rawExits[exIdx];
+                    int? bestWindow = null;
+                    int bestDashes = -1;
+                    int minBand = Math.Max(edgeUniformBand[edge], edgeOuterBand[edge]);
+                    int searchStart = minBand > 0 && minBand + 11 <= maxLotInward ? minBand + 1 : 0;
+
+                    for (int pass = 0; pass < 2 && bestDashes < 2; pass++)
+                    {
+                        int wsBegin = pass == 0 ? searchStart : 0;
+                        int wsEnd = pass == 0 ? maxLotInward - 5 : searchStart - 1;
+                        for (int ws = wsBegin; ws <= wsEnd; ws++)
+                        {
+                            bool clean = true;
+                            int windowDashes = 0;
+                            for (int d = ws; d < ws + 6; d++)
+                            {
+                                int sliceDashes = 0;
+                                for (int a = lo; a <= hi; a++)
+                                {
+                                    if (!IsRoadAt(edge, a, d))
+                                    {
+                                        clean = false;
+                                        break;
+                                    }
+                                    if (customRoadPattern is null && tiles[TileForEdge(edge, a, d)].Floor!.Pattern is 10 or 11)
+                                        sliceDashes++;
+                                }
+                                if (!clean)
+                                    break;
+                                if ((lo > 1 && IsRoadAt(edge, lo - 1, d)) || (hi < maxAlong && IsRoadAt(edge, hi + 1, d)))
                                 {
                                     clean = false;
                                     break;
                                 }
-                                if (customRoadPattern is null && tiles[TileForEdge(edge, a, d)].Floor!.Pattern is 10 or 11)
-                                    sliceDashes++;
-                            }
-                            if (!clean)
-                                break;
-                            if ((lo > 1 && IsRoadAt(edge, lo - 1, d)) || (hi < maxAlong && IsRoadAt(edge, hi + 1, d)))
-                            {
-                                clean = false;
-                                break;
-                            }
-                            if (customRoadPattern is null && (hi - lo + 1) >= 4 && sliceDashes >= 3)
-                            {
-                                clean = false;
-                                break;
-                            }
-                            windowDashes += sliceDashes;
-                        }
-
-                        if (clean && windowDashes > bestDashes)
-                        {
-                            bestDashes = windowDashes;
-                            bestWindow = ws;
-                            if (windowDashes >= 2)
-                                break;
-                        }
-                    }
-                }
-
-                LotScene.Mesh? plainRoad = null;
-                int probeD = bestWindow ?? 0;
-                for (int a = lo; a <= hi && plainRoad is null; a++)
-                {
-                    if (tiles.TryGetValue(TileForEdge(edge, a, probeD), out var m) &&
-                        (m.Floor!.Pattern == 9 || (customRoadPattern is ushort rp && m.Floor.Pattern == rp)))
-                    {
-                        plainRoad = m;
-                    }
-                }
-                if (plainRoad is null && tiles.TryGetValue(TileForEdge(edge, lo, 0), out var fallbackRoad))
-                    plainRoad = fallbackRoad;
-
-                bool isBoulevard = false;
-                if (bestWindow is null)
-                {
-                    if (exIdx + 1 < rawExits.Count && rawExits[exIdx + 1].Lo - hi - 1 is >= 1 and <= 3)
-                    {
-                        isBoulevard = true;
-                        for (int med = hi + 1; med < rawExits[exIdx + 1].Lo; med++)
-                        {
-                            boulevardMedians.Add((edge, med));
-                            streets.Add((edge, med, null, EdgeElev(edge, med)));
-                        }
-                    }
-                    if (exIdx > 0 && lo - rawExits[exIdx - 1].Hi - 1 is >= 1 and <= 3)
-                        isBoulevard = true;
-                }
-
-                List<int> exitSidewalks = [];
-                ReadOnlySpan<int> sides = [-1, 1];
-                foreach (int sideDir in sides)
-                {
-                    int anchor = sideDir < 0 ? lo : hi;
-                    int contiguousCustom = 0;
-                    for (int offset = 1; offset <= 4; offset++)
-                    {
-                        int cand = anchor + sideDir * offset;
-                        if (cand < 1 || cand > maxAlong)
-                            break;
-                        if (IsRoadAt(edge, cand, 0) && !lwSet.Contains(cand))
-                            break;
-                        if (bestWindow is int wsRoadChk && IsRoadAt(edge, cand, wsRoadChk))
-                            break;
-
-                        bool hasBorderStdSw = tiles.TryGetValue(TileForEdge(edge, cand, 0), out var bSw) && bSw.Floor!.Pattern == 12;
-
-                        if (bestWindow is int wsSw)
-                        {
-                            bool allSixStd = true;
-                            for (int d = wsSw; d < wsSw + 6; d++)
-                            {
-                                if (!tiles.TryGetValue(TileForEdge(edge, cand, d), out var dSw) || dSw.Floor!.Pattern != 12)
+                                if (customRoadPattern is null && (hi - lo + 1) >= 4 && sliceDashes >= 3)
                                 {
-                                    allSixStd = false;
+                                    clean = false;
                                     break;
                                 }
+                                windowDashes += sliceDashes;
                             }
-                            if (allSixStd)
-                            {
-                                exitSidewalks.Add(cand);
-                                continue;
-                            }
-                        }
-                        else if (hasBorderStdSw)
-                        {
-                            exitSidewalks.Add(cand);
-                            continue;
-                        }
 
-                        if (customRoadPattern is null && offset == contiguousCustom + 1)
-                        {
-                            int customStart = bestWindow ?? 0;
-                            int neededRun = Math.Min(12, Math.Max(4, maxLotInward - customStart + 1));
-                            int runLen = 0;
-                            bool seenCustom = false;
-                            while (customStart + runLen <= maxLotInward &&
-                                   SidewalkAt(TileForEdge(edge, cand, customStart + runLen)) is { } cSw)
+                            if (clean && windowDashes > bestDashes)
                             {
-                                if (cSw.Floor!.Pattern >= 256)
-                                    seenCustom = true;
-                                runLen++;
-                            }
-                            if (seenCustom && runLen >= neededRun && (SidewalkAt(TileForEdge(edge, cand, 0)) is not null || lwSet.Contains(cand)))
-                            {
-                                exitSidewalks.Add(cand);
-                                contiguousCustom++;
+                                bestDashes = windowDashes;
+                                bestWindow = ws;
+                                if (windowDashes >= 2)
+                                    break;
                             }
                         }
                     }
-                }
 
-                exitSidewalks.Sort();
-                edgeExitPlans[edge].Add((lo, hi, bestWindow, exitSidewalks, plainRoad, isBoulevard));
-
-                for (int along = lo; along <= hi; along++)
-                {
-                    streets.Add((edge, along, null, EdgeElev(edge, along)));
-                    for (int step = 1; step <= clampedMargin; step++)
+                    LotScene.Mesh? plainRoad = null;
+                    int probeD = bestWindow ?? 0;
+                    for (int a = lo; a <= hi && plainRoad is null; a++)
                     {
-                        if (mirrorHalf)
+                        if (tiles.TryGetValue(TileForEdge(edge, a, probeD), out var m) &&
+                            (m.Floor!.Pattern == 9 || (customRoadPattern is ushort rp && m.Floor.Pattern == rp)))
                         {
-                            if ((clOnBorder || oneLaneClipped) && step <= (clOnBorder ? 3 : 1) && plainRoad is not null)
+                            plainRoad = m;
+                        }
+                    }
+                    if (plainRoad is null && tiles.TryGetValue(TileForEdge(edge, lo, 0), out var fallbackRoad))
+                        plainRoad = fallbackRoad;
+
+                    bool isBoulevard = false;
+                    if (bestWindow is null)
+                    {
+                        if (exIdx + 1 < rawExits.Count && rawExits[exIdx + 1].Lo - hi - 1 is >= 1 and <= 3)
+                        {
+                            isBoulevard = true;
+                            for (int med = hi + 1; med < rawExits[exIdx + 1].Lo; med++)
                             {
-                                PlaceAt(plainRoad, (plainRoad.Floor!.X, plainRoad.Floor.Y), TileForEdge(edge, along, -step), mirrorEdge: null);
-                                continue;
+                                boulevardMedians.Add((edge, med));
+                                streets.Add((edge, med, null, EdgeElev(edge, med)));
                             }
-                            if (!clOnBorder && !oneLaneClipped && step <= uniformBand)
+                        }
+                        if (exIdx > 0 && lo - rawExits[exIdx - 1].Hi - 1 is >= 1 and <= 3)
+                            isBoulevard = true;
+                    }
+
+                    List<int> exitSidewalks = [];
+                    ReadOnlySpan<int> sides = [-1, 1];
+                    foreach (int sideDir in sides)
+                    {
+                        int anchor = sideDir < 0 ? lo : hi;
+                        int contiguousCustom = 0;
+                        for (int offset = 1; offset <= 4; offset++)
+                        {
+                            int cand = anchor + sideDir * offset;
+                            if (cand < 1 || cand > maxAlong)
+                                break;
+                            if (IsRoadAt(edge, cand, 0) && !lwSet.Contains(cand))
+                                break;
+                            if (bestWindow is int wsRoadChk && IsRoadAt(edge, cand, wsRoadChk))
+                                break;
+
+                            bool hasBorderStdSw = tiles.TryGetValue(TileForEdge(edge, cand, 0), out var bSw) && bSw.Floor!.Pattern == 12;
+
+                            if (bestWindow is int wsSw)
                             {
-                                (int X, int Y) bandFrom = TileForEdge(edge, along, step - 1);
-                                if (tiles.TryGetValue(bandFrom, out var bandMesh))
+                                bool allSixStd = true;
+                                for (int d = wsSw; d < wsSw + 6; d++)
                                 {
-                                    PlaceAt(bandMesh, bandFrom, TileForEdge(edge, along, -step), mirrorEdge: edge);
+                                    if (!tiles.TryGetValue(TileForEdge(edge, cand, d), out var dSw) || dSw.Floor!.Pattern != 12)
+                                    {
+                                        allSixStd = false;
+                                        break;
+                                    }
+                                }
+                                if (allSixStd)
+                                {
+                                    exitSidewalks.Add(cand);
                                     continue;
                                 }
                             }
-                        }
-                        else if (uniformBand > 0 && step == 1 && tiles.TryGetValue(TileForEdge(edge, along, uniformBand), out var prefixMesh))
-                        {
-                            PlaceAt(prefixMesh, TileForEdge(edge, along, uniformBand), TileForEdge(edge, along, -1), mirrorEdge: edge);
-                            continue;
-                        }
-
-                        if (bestWindow is int ws)
-                        {
-                            int r = ((-step - ws) % 6 + 6) % 6;
-                            (int X, int Y) from = TileForEdge(edge, along, ws + r);
-                            PlaceAt(tiles[from], from, TileForEdge(edge, along, -step), mirrorEdge: null);
-                        }
-                        else if (isBoulevard && plainRoad is not null)
-                        {
-                            PlaceAt(plainRoad, (plainRoad.Floor!.X, plainRoad.Floor.Y), TileForEdge(edge, along, -step), mirrorEdge: null);
-                        }
-                        else
-                        {
-                            LotScene.Mesh boundary = tiles[TileForEdge(edge, along, 0)];
-                            if (boundary.Floor!.Pattern is 10 or 11 && plainRoad is not null)
+                            else if (hasBorderStdSw)
                             {
-                                int phase = (step - 1) % 6;
-                                LotScene.Mesh chosen = phase is 0 or 1 or 5 ? boundary : plainRoad;
-                                PlaceAt(chosen, (chosen.Floor!.X, chosen.Floor.Y), TileForEdge(edge, along, -step), mirrorEdge: null);
+                                exitSidewalks.Add(cand);
+                                continue;
                             }
-                            else
+
+                            if (customRoadPattern is null && offset == contiguousCustom + 1)
                             {
-                                PlaceAt(boundary, TileForEdge(edge, along, 0), TileForEdge(edge, along, -step), mirrorEdge: null);
+                                int customStart = bestWindow ?? 0;
+                                int neededRun = Math.Min(12, Math.Max(4, maxLotInward - customStart + 1));
+                                int runLen = 0;
+                                bool seenCustom = false;
+                                while (customStart + runLen <= maxLotInward &&
+                                       SidewalkAt(TileForEdge(edge, cand, customStart + runLen)) is { } cSw)
+                                {
+                                    if (cSw.Floor!.Pattern >= 256)
+                                        seenCustom = true;
+                                    runLen++;
+                                }
+                                if (seenCustom && runLen >= neededRun && (SidewalkAt(TileForEdge(edge, cand, 0)) is not null || lwSet.Contains(cand)))
+                                {
+                                    exitSidewalks.Add(cand);
+                                    contiguousCustom++;
+                                }
                             }
                         }
                     }
-                }
-            }
-        }
 
-        for (int lwEdge = 0; lwEdge < 4; lwEdge++)
-        {
-            if (!edgeMirrorHalf[lwEdge])
-                continue;
+                    exitSidewalks.Sort();
+                    edgeExitPlans[edge].Add((lo, hi, bestWindow, exitSidewalks, plainRoad, isBoulevard));
 
-            bool clOnBorder = edgeCenterlineOnBorder[lwEdge];
-            bool oneLaneClipped = edgeOneLaneClipped[lwEdge];
-            int outerBand = edgeOuterBand[lwEdge];
-            int swStep = edgeOuterSidewalkStep[lwEdge];
-            ReadOnlySpan<int> perpEdges = lwEdge < 2 ? [2, 3] : [0, 1];
-
-            foreach (int exitEdge in perpEdges)
-            {
-                int maxAlong = (exitEdge < 2 ? height : width) - 2;
-                bool lowCorner = lwEdge is 0 or 2;
-                int cornerAlong = lowCorner ? 1 : maxAlong;
-
-                foreach (var (lo, hi, bestWindow, _, plainRoad, _) in edgeExitPlans[exitEdge])
-                {
-                    if (lowCorner ? lo != 1 : hi != maxAlong)
-                        continue;
-
-                    float cornerElev = EdgeElev(exitEdge, cornerAlong);
-                    for (int mStep = 1; mStep <= outerBand; mStep++)
+                    for (int along = lo; along <= hi; along++)
                     {
-                        if (clOnBorder && mStep == 4 && swStep == 5)
-                            continue;
-                        if (oneLaneClipped && mStep == 2 && swStep == 3)
-                            continue;
-
-                        int mirroredAlong = lowCorner ? 1 - mStep : maxAlong + mStep;
-                        bool isSidewalkCol = (clOnBorder && mStep > 3) || (oneLaneClipped && mStep > 1);
-                        int srcOffset = clOnBorder ? mStep : (oneLaneClipped ? (isSidewalkCol ? (swStep == 2 ? 6 : 7) : 5) : mStep - 1);
-                        int srcAlong = lowCorner ? 1 + srcOffset : maxAlong - srcOffset;
-
-                        streets.Add((exitEdge, mirroredAlong, null, cornerElev));
+                        streets.Add((edge, along, null, EdgeElev(edge, along)));
                         for (int step = 1; step <= clampedMargin; step++)
                         {
-                            int d = bestWindow is int ws ? ws + (((-step - ws) % 6 + 6) % 6) : 0;
-                            (int X, int Y) from = TileForEdge(exitEdge, srcAlong, d);
-                            if (isSidewalkCol)
+                            if (mirrorHalf)
                             {
-                                LotScene.Mesh? swSrc = SidewalkAt(from) ?? anyStdSidewalk;
-                                if (swSrc is not null)
-                                    deferredSidewalks.Add((exitEdge, mirroredAlong, step, swSrc, (swSrc.Floor!.X, swSrc.Floor.Y), lwEdge, swStep >= 5 || (oneLaneClipped && swStep >= 3) ? 1 : 0));
+                                if ((clOnBorder || oneLaneClipped) && step <= (clOnBorder ? 3 : 1) && plainRoad is not null)
+                                {
+                                    PlaceAt(plainRoad, (plainRoad.Floor!.X, plainRoad.Floor.Y), TileForEdge(edge, along, -step), mirrorEdge: null);
+                                    continue;
+                                }
+                                if (!clOnBorder && !oneLaneClipped && step <= uniformBand)
+                                {
+                                    (int X, int Y) bandFrom = TileForEdge(edge, along, step - 1);
+                                    if (tiles.TryGetValue(bandFrom, out var bandMesh))
+                                    {
+                                        PlaceAt(bandMesh, bandFrom, TileForEdge(edge, along, -step), mirrorEdge: edge);
+                                        continue;
+                                    }
+                                }
+                            }
+                            else if (uniformBand > 0 && step == 1 && tiles.TryGetValue(TileForEdge(edge, along, uniformBand), out var prefixMesh))
+                            {
+                                PlaceAt(prefixMesh, TileForEdge(edge, along, uniformBand), TileForEdge(edge, along, -1), mirrorEdge: edge);
+                                continue;
+                            }
+
+                            if (bestWindow is int ws)
+                            {
+                                int r = ((-step - ws) % 6 + 6) % 6;
+                                (int X, int Y) from = TileForEdge(edge, along, ws + r);
+                                PlaceAt(tiles[from], from, TileForEdge(edge, along, -step), mirrorEdge: null);
+                            }
+                            else if (isBoulevard && plainRoad is not null)
+                            {
+                                PlaceAt(plainRoad, (plainRoad.Floor!.X, plainRoad.Floor.Y), TileForEdge(edge, along, -step), mirrorEdge: null);
                             }
                             else
                             {
-                                LotScene.Mesh? srcMesh = tiles.TryGetValue(from, out var rm) ? rm : (plainRoad ?? SidewalkAt(from));
-                                if (srcMesh is not null)
-                                    PlaceAt(srcMesh, (srcMesh.Floor!.X, srcMesh.Floor.Y), TileForEdge(exitEdge, mirroredAlong, -step), mirrorEdge: lwEdge);
+                                LotScene.Mesh boundary = tiles[TileForEdge(edge, along, 0)];
+                                if (boundary.Floor!.Pattern is 10 or 11 && plainRoad is not null)
+                                {
+                                    int phase = (step - 1) % 6;
+                                    LotScene.Mesh chosen = phase is 0 or 1 or 5 ? boundary : plainRoad;
+                                    PlaceAt(chosen, (chosen.Floor!.X, chosen.Floor.Y), TileForEdge(edge, along, -step), mirrorEdge: null);
+                                }
+                                else
+                                {
+                                    PlaceAt(boundary, TileForEdge(edge, along, 0), TileForEdge(edge, along, -step), mirrorEdge: null);
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        for (int edge = 0; edge < 4; edge++)
-        {
-            int maxAlong = (edge < 2 ? height : width) - 2;
-            int maxLotInward = (edge < 2 ? width : height) - 3;
-            var lwSet = edgeLengthwiseAlongs[edge];
-            bool mirrorHalf = edgeMirrorHalf[edge];
-            int outerBand = edgeOuterBand[edge];
-            int oppEdge = edge ^ 1;
-
-            foreach (var (lo, hi, bestWindow, exitSidewalks, _, _) in edgeExitPlans[edge])
+            for (int lwEdge = 0; lwEdge < 4; lwEdge++)
             {
-                bool hasVergeStdSw = exitSidewalks.Contains(lo - 2) || exitSidewalks.Contains(hi + 2);
-                foreach (int swAlong in exitSidewalks)
+                if (!edgeMirrorHalf[lwEdge])
+                    continue;
+
+                bool clOnBorder = edgeCenterlineOnBorder[lwEdge];
+                bool oneLaneClipped = edgeOneLaneClipped[lwEdge];
+                int outerBand = edgeOuterBand[lwEdge];
+                int swStep = edgeOuterSidewalkStep[lwEdge];
+                ReadOnlySpan<int> perpEdges = lwEdge < 2 ? [2, 3] : [0, 1];
+
+                foreach (int exitEdge in perpEdges)
                 {
-                    streets.Add((edge, swAlong, null, EdgeElev(edge, swAlong)));
-                    int startStep = mirrorHalf && lwSet.Contains(swAlong) ? outerBand + 1 : 1;
-                    int clearR = (swAlong == lo - 2 || swAlong == hi + 2) ? 1 : 0;
-                    for (int step = startStep; step <= clampedMargin; step++)
+                    int maxAlong = (exitEdge < 2 ? height : width) - 2;
+                    bool lowCorner = lwEdge is 0 or 2;
+                    int cornerAlong = lowCorner ? 1 : maxAlong;
+
+                    foreach (var (lo, hi, bestWindow, _, plainRoad, _) in edgeExitPlans[exitEdge])
                     {
-                        (int X, int Y) target = TileForEdge(edge, swAlong, -step);
-                        if (asphaltCoords.Contains(target))
+                        if (lowCorner ? lo != 1 : hi != maxAlong)
                             continue;
-                        if (clearR > 0 && HasAsphaltWithinChebyshev(target, clearR))
-                            continue;
-                        if (bestWindow is int ws)
+
+                        float cornerElev = EdgeElev(exitEdge, cornerAlong);
+                        for (int mStep = 1; mStep <= outerBand; mStep++)
                         {
-                            int r = ((-step - ws) % 6 + 6) % 6;
-                            (int X, int Y) from = TileForEdge(edge, swAlong, ws + r);
-                            if (SidewalkAt(from) is { } srcSw)
-                                PlaceAt(srcSw, from, target, mirrorEdge: null);
+                            if (clOnBorder && mStep == 4 && swStep == 5)
+                                continue;
+                            if (oneLaneClipped && mStep == 2 && swStep == 3)
+                                continue;
+
+                            int mirroredAlong = lowCorner ? 1 - mStep : maxAlong + mStep;
+                            bool isSidewalkCol = (clOnBorder && mStep > 3) || (oneLaneClipped && mStep > 1);
+                            int srcOffset = clOnBorder ? mStep : (oneLaneClipped ? (isSidewalkCol ? (swStep == 2 ? 6 : 7) : 5) : mStep - 1);
+                            int srcAlong = lowCorner ? 1 + srcOffset : maxAlong - srcOffset;
+
+                            streets.Add((exitEdge, mirroredAlong, null, cornerElev));
+                            for (int step = 1; step <= clampedMargin; step++)
+                            {
+                                int d = bestWindow is int ws ? ws + (((-step - ws) % 6 + 6) % 6) : 0;
+                                (int X, int Y) from = TileForEdge(exitEdge, srcAlong, d);
+                                if (isSidewalkCol)
+                                {
+                                    LotScene.Mesh? swSrc = SidewalkAt(from) ?? anyStdSidewalk;
+                                    if (swSrc is not null)
+                                        deferredSidewalks.Add((exitEdge, mirroredAlong, step, swSrc, (swSrc.Floor!.X, swSrc.Floor.Y), lwEdge, swStep >= 5 || (oneLaneClipped && swStep >= 3) ? 1 : 0));
+                                }
+                                else
+                                {
+                                    LotScene.Mesh? srcMesh = tiles.TryGetValue(from, out var rm) ? rm : (plainRoad ?? SidewalkAt(from));
+                                    if (srcMesh is not null)
+                                        PlaceAt(srcMesh, (srcMesh.Floor!.X, srcMesh.Floor.Y), TileForEdge(exitEdge, mirroredAlong, -step), mirrorEdge: lwEdge);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (int edge = 0; edge < 4; edge++)
+            {
+                int maxAlong = (edge < 2 ? height : width) - 2;
+                int maxLotInward = (edge < 2 ? width : height) - 3;
+                var lwSet = edgeLengthwiseAlongs[edge];
+                bool mirrorHalf = edgeMirrorHalf[edge];
+                int outerBand = edgeOuterBand[edge];
+                int oppEdge = edge ^ 1;
+
+                foreach (var (lo, hi, bestWindow, exitSidewalks, _, _) in edgeExitPlans[edge])
+                {
+                    bool hasVergeStdSw = exitSidewalks.Contains(lo - 2) || exitSidewalks.Contains(hi + 2);
+                    foreach (int swAlong in exitSidewalks)
+                    {
+                        streets.Add((edge, swAlong, null, EdgeElev(edge, swAlong)));
+                        int startStep = mirrorHalf && lwSet.Contains(swAlong) ? outerBand + 1 : 1;
+                        int clearR = (swAlong == lo - 2 || swAlong == hi + 2) ? 1 : 0;
+                        for (int step = startStep; step <= clampedMargin; step++)
+                        {
+                            (int X, int Y) target = TileForEdge(edge, swAlong, -step);
+                            if (asphaltCoords.Contains(target))
+                                continue;
+                            if (clearR > 0 && HasAsphaltWithinChebyshev(target, clearR))
+                                continue;
+                            if (bestWindow is int ws)
+                            {
+                                int r = ((-step - ws) % 6 + 6) % 6;
+                                (int X, int Y) from = TileForEdge(edge, swAlong, ws + r);
+                                if (SidewalkAt(from) is { } srcSw)
+                                    PlaceAt(srcSw, from, target, mirrorEdge: null);
+                                else if (SidewalkAt(TileForEdge(edge, swAlong, 0)) is { } borderSw)
+                                    PlaceAt(borderSw, TileForEdge(edge, swAlong, 0), target, mirrorEdge: null);
+                                else if (anyStdSidewalk is not null)
+                                    PlaceAt(anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), target, mirrorEdge: null);
+                            }
                             else if (SidewalkAt(TileForEdge(edge, swAlong, 0)) is { } borderSw)
+                            {
                                 PlaceAt(borderSw, TileForEdge(edge, swAlong, 0), target, mirrorEdge: null);
+                            }
                             else if (anyStdSidewalk is not null)
+                            {
                                 PlaceAt(anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), target, mirrorEdge: null);
-                        }
-                        else if (SidewalkAt(TileForEdge(edge, swAlong, 0)) is { } borderSw)
-                        {
-                            PlaceAt(borderSw, TileForEdge(edge, swAlong, 0), target, mirrorEdge: null);
-                        }
-                        else if (anyStdSidewalk is not null)
-                        {
-                            PlaceAt(anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), target, mirrorEdge: null);
+                            }
                         }
                     }
-                }
 
-                int midRoad = (lo + hi) / 2;
-                int lastRoadInward = 0;
-                while (lastRoadInward + 1 <= maxLotInward && IsRoadAt(edge, midRoad, lastRoadInward + 1))
-                    lastRoadInward++;
-                int endInward = lastRoadInward >= maxLotInward
-                    ? maxLotInward + edgeOuterBand[oppEdge]
-                    : Math.Min(maxLotInward + 1, lastRoadInward + 2);
+                    int midRoad = (lo + hi) / 2;
+                    int lastRoadInward = 0;
+                    while (lastRoadInward + 1 <= maxLotInward && IsRoadAt(edge, midRoad, lastRoadInward + 1))
+                        lastRoadInward++;
+                    int endInward = lastRoadInward >= maxLotInward
+                        ? maxLotInward + edgeOuterBand[oppEdge]
+                        : Math.Min(maxLotInward + 1, lastRoadInward + 2);
 
-                if (customRoadPattern is null && (hi - lo + 1) == 7 && hasVergeStdSw && anyStdSidewalk is not null)
-                {
-                    ReadOnlySpan<int> outerCands = [lo - 2, hi + 2];
-                    foreach (int outerAlong in outerCands)
+                    if (customRoadPattern is null && (hi - lo + 1) == 7 && hasVergeStdSw && anyStdSidewalk is not null)
                     {
-                        if (outerAlong >= 1 && outerAlong <= maxAlong)
-                            continue;
-                        streets.Add((edge, outerAlong, null, EdgeElev(edge, Math.Clamp(outerAlong, 1, maxAlong))));
-                        for (int step = 1; step <= clampedMargin; step++)
+                        ReadOnlySpan<int> outerCands = [lo - 2, hi + 2];
+                        foreach (int outerAlong in outerCands)
                         {
-                            (int X, int Y) target = TileForEdge(edge, outerAlong, -step);
-                            if (!HasAsphaltWithinChebyshev(target, 1))
-                                PlaceAt(anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), target, mirrorEdge: null);
-                        }
-                        for (int d = 0; d <= endInward; d++)
-                        {
-                            (int X, int Y) target = TileForEdge(edge, outerAlong, d);
-                            if (!HasAsphaltWithinChebyshev(target, 1))
-                                PlaceAt(anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), target, mirrorEdge: null);
-                        }
-                    }
-                }
-                else if (customRoadPattern is null && (hi - lo + 1) == 6)
-                {
-                    if (lo == 1 && exitSidewalks.Contains(hi + 1) && exitSidewalks.Contains(hi + 2))
-                    {
-                        int k = 0;
-                        while (k < 4 && exitSidewalks.Contains(hi + 1 + k) &&
-                               SidewalkAt(TileForEdge(edge, hi + 1 + k, bestWindow ?? 0)) is { } cSw &&
-                               cSw.Floor!.Pattern >= 256)
-                        {
-                            k++;
-                        }
-                        for (int off = 1; off <= k; off++)
-                        {
-                            int outerAlong = 1 - off;
-                            if (SidewalkAt(TileForEdge(edge, hi + off, bestWindow ?? 0)) is not { } srcCustom)
+                            if (outerAlong >= 1 && outerAlong <= maxAlong)
                                 continue;
-                            streets.Add((edge, outerAlong, null, EdgeElev(edge, 1)));
+                            streets.Add((edge, outerAlong, null, EdgeElev(edge, Math.Clamp(outerAlong, 1, maxAlong))));
                             for (int step = 1; step <= clampedMargin; step++)
                             {
                                 (int X, int Y) target = TileForEdge(edge, outerAlong, -step);
-                                if (!asphaltCoords.Contains(target))
-                                    PlaceAt(srcCustom, (srcCustom.Floor!.X, srcCustom.Floor.Y), target, mirrorEdge: null);
+                                if (!HasAsphaltWithinChebyshev(target, 1))
+                                    PlaceAt(anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), target, mirrorEdge: null);
                             }
                             for (int d = 0; d <= endInward; d++)
                             {
                                 (int X, int Y) target = TileForEdge(edge, outerAlong, d);
-                                if (!asphaltCoords.Contains(target))
-                                    PlaceAt(srcCustom, (srcCustom.Floor!.X, srcCustom.Floor.Y), target, mirrorEdge: null);
+                                if (!HasAsphaltWithinChebyshev(target, 1))
+                                    PlaceAt(anyStdSidewalk, (anyStdSidewalk.Floor!.X, anyStdSidewalk.Floor.Y), target, mirrorEdge: null);
                             }
                         }
                     }
-                    else if (hi == maxAlong && exitSidewalks.Contains(lo - 1) && exitSidewalks.Contains(lo - 2))
+                    else if (customRoadPattern is null && (hi - lo + 1) == 6)
                     {
-                        int k = 0;
-                        while (k < 4 && exitSidewalks.Contains(lo - 1 - k) &&
-                               SidewalkAt(TileForEdge(edge, lo - 1 - k, bestWindow ?? 0)) is { } cSw &&
-                               cSw.Floor!.Pattern >= 256)
+                        if (lo == 1 && exitSidewalks.Contains(hi + 1) && exitSidewalks.Contains(hi + 2))
                         {
-                            k++;
-                        }
-                        for (int off = 1; off <= k; off++)
-                        {
-                            int outerAlong = maxAlong + off;
-                            if (SidewalkAt(TileForEdge(edge, lo - off, bestWindow ?? 0)) is not { } srcCustom)
-                                continue;
-                            streets.Add((edge, outerAlong, null, EdgeElev(edge, maxAlong)));
-                            for (int step = 1; step <= clampedMargin; step++)
+                            int k = 0;
+                            while (k < 4 && exitSidewalks.Contains(hi + 1 + k) &&
+                                   SidewalkAt(TileForEdge(edge, hi + 1 + k, bestWindow ?? 0)) is { } cSw &&
+                                   cSw.Floor!.Pattern >= 256)
                             {
-                                (int X, int Y) target = TileForEdge(edge, outerAlong, -step);
-                                if (!asphaltCoords.Contains(target))
-                                    PlaceAt(srcCustom, (srcCustom.Floor!.X, srcCustom.Floor.Y), target, mirrorEdge: null);
+                                k++;
                             }
-                            for (int d = 0; d <= endInward; d++)
+                            for (int off = 1; off <= k; off++)
                             {
-                                (int X, int Y) target = TileForEdge(edge, outerAlong, d);
-                                if (!asphaltCoords.Contains(target))
-                                    PlaceAt(srcCustom, (srcCustom.Floor!.X, srcCustom.Floor.Y), target, mirrorEdge: null);
+                                int outerAlong = 1 - off;
+                                if (SidewalkAt(TileForEdge(edge, hi + off, bestWindow ?? 0)) is not { } srcCustom)
+                                    continue;
+                                streets.Add((edge, outerAlong, null, EdgeElev(edge, 1)));
+                                for (int step = 1; step <= clampedMargin; step++)
+                                {
+                                    (int X, int Y) target = TileForEdge(edge, outerAlong, -step);
+                                    if (!asphaltCoords.Contains(target))
+                                        PlaceAt(srcCustom, (srcCustom.Floor!.X, srcCustom.Floor.Y), target, mirrorEdge: null);
+                                }
+                                for (int d = 0; d <= endInward; d++)
+                                {
+                                    (int X, int Y) target = TileForEdge(edge, outerAlong, d);
+                                    if (!asphaltCoords.Contains(target))
+                                        PlaceAt(srcCustom, (srcCustom.Floor!.X, srcCustom.Floor.Y), target, mirrorEdge: null);
+                                }
+                            }
+                        }
+                        else if (hi == maxAlong && exitSidewalks.Contains(lo - 1) && exitSidewalks.Contains(lo - 2))
+                        {
+                            int k = 0;
+                            while (k < 4 && exitSidewalks.Contains(lo - 1 - k) &&
+                                   SidewalkAt(TileForEdge(edge, lo - 1 - k, bestWindow ?? 0)) is { } cSw &&
+                                   cSw.Floor!.Pattern >= 256)
+                            {
+                                k++;
+                            }
+                            for (int off = 1; off <= k; off++)
+                            {
+                                int outerAlong = maxAlong + off;
+                                if (SidewalkAt(TileForEdge(edge, lo - off, bestWindow ?? 0)) is not { } srcCustom)
+                                    continue;
+                                streets.Add((edge, outerAlong, null, EdgeElev(edge, maxAlong)));
+                                for (int step = 1; step <= clampedMargin; step++)
+                                {
+                                    (int X, int Y) target = TileForEdge(edge, outerAlong, -step);
+                                    if (!asphaltCoords.Contains(target))
+                                        PlaceAt(srcCustom, (srcCustom.Floor!.X, srcCustom.Floor.Y), target, mirrorEdge: null);
+                                }
+                                for (int d = 0; d <= endInward; d++)
+                                {
+                                    (int X, int Y) target = TileForEdge(edge, outerAlong, d);
+                                    if (!asphaltCoords.Contains(target))
+                                        PlaceAt(srcCustom, (srcCustom.Floor!.X, srcCustom.Floor.Y), target, mirrorEdge: null);
+                                }
                             }
                         }
                     }
                 }
             }
+
+            for (int i = 0; i < deferredSidewalks.Count; i++)
+            {
+                var dsw = deferredSidewalks[i];
+                (int X, int Y) target = TileForEdge(dsw.Edge, dsw.Along, -dsw.Step);
+                if (dsw.ClearRadius > 0 && HasAsphaltWithinChebyshev(target, dsw.ClearRadius))
+                    continue;
+                PlaceAt(dsw.Source, dsw.From, target, dsw.MirrorEdge);
+            }
         }
 
-        for (int i = 0; i < deferredSidewalks.Count; i++)
-        {
-            var dsw = deferredSidewalks[i];
-            (int X, int Y) target = TileForEdge(dsw.Edge, dsw.Along, -dsw.Step);
-            if (dsw.ClearRadius > 0 && HasAsphaltWithinChebyshev(target, dsw.ClearRadius))
-                continue;
-            PlaceAt(dsw.Source, dsw.From, target, dsw.MirrorEdge);
-        }
-
-        if (oceanTiles.Count >= 8)
+        // A lot's water is carried on past its edges only where the town is not known (beach lots of the other
+        // maps). In a town from the neighborhood map the lakes stay inside the lot that holds them.
+        if (oceanTiles.Count >= 8 && layout is null)
         {
             LotScene.Mesh? openWaterSource = null;
             foreach (LotScene.Mesh m in oceanTiles)
@@ -1357,6 +1389,28 @@ public sealed class LotSurroundings
             }
         }
 
+        float layoutStreetElev = medianPerimeterElev;
+        if (layout is not null)
+        {
+            List<float> borderElevs = [];
+            foreach (var (ax, ay, ap) in layoutFloors)
+            {
+                if (ap is < 9 or > 11)
+                    continue;
+                if (ax == 1) borderElevs.Add(EdgeElev(0, ay));
+                else if (ax == width - 2) borderElevs.Add(EdgeElev(1, ay));
+                else if (ay == 1) borderElevs.Add(EdgeElev(2, ax));
+                else if (ay == height - 2) borderElevs.Add(EdgeElev(3, ax));
+            }
+            if (borderElevs.Count > 0)
+            {
+                borderElevs.Sort();
+                layoutStreetElev = borderElevs[borderElevs.Count / 2];
+            }
+        }
+        if (layout is not null)
+            PaveFromLayout(layout);
+
         Roads = batches
             .OrderBy(static kv => kv.Key.Medium)
             .Select(static kv => new LotScene.Mesh(
@@ -1368,6 +1422,188 @@ public sealed class LotSurroundings
                 nearTexture: kv.Key.Near,
                 farTexture: kv.Key.Far))
             .ToList();
+
+        // Paves the map's streets outside the lot: seven tiles of asphalt with a sidewalk on each side, copied from
+        // the lot's own plain street and sidewalk tiles.
+        void PaveFromLayout(NeighborhoodLayout map)
+        {
+            // Six tiles of the lot's own street (one run of lane dashes and one gap), across its whole width, are
+            // copied out along the map's streets in step with the lot, so the dashes carry on as on the lot. A
+            // street running the other way uses the lot's street of that direction or, when the lot has none, the
+            // same tiles turned a quarter (their two axes swapped).
+            LotScene.Mesh?[,]? Sample(bool alongX, out int sampleStart)
+            {
+                sampleStart = 0;
+                // The layout's street bands are in the lot's own tiles; on an Open World grid the lot starts at
+                // map.Origin in the scene.
+                var bandList = (alongX ? map.LotRows : map.LotColumns).Select(b => b + map.Origin).ToList();
+                var crossBands = (alongX ? map.LotColumns : map.LotRows).Select(b => b + map.Origin).ToList();
+                int span = alongX ? width : height;
+                foreach (int band0 in bandList)
+                {
+                    bool Clean(int tt)
+                    {
+                        foreach (int cc in crossBands)
+                            if (tt >= cc - 6 && tt <= cc + NeighborhoodLayout.StreetWidth + 5)
+                                return false;
+                        for (int kk = 0; kk < NeighborhoodLayout.StreetWidth; kk++)
+                        {
+                            if (!tiles.TryGetValue(alongX ? (tt, band0 + kk) : (band0 + kk, tt), out var pm) || pm.Floor is not { } pf || pf.Pattern is < 9 or > 11)
+                                return false;
+                            if (pf.Pattern != 9)
+                            {
+                                if (kk != NeighborhoodLayout.StreetWidth / 2)
+                                    return false;
+                            }
+                        }
+                        return true;
+                    }
+
+                    for (int run0 = 1; run0 + 5 <= span - 2; run0++)
+                    {
+                        bool clean = true;
+                        for (int pp = 0; pp < 6 && clean; pp++)
+                            clean = Clean(run0 + pp);
+                        if (!clean)
+                            continue;
+                        // The six tiles must hold the lot's lane dash: a run of plain asphalt (a crossing or corner
+                        // the street fix cleared of dashes) would leave every street of the town without them.
+                        bool dashed = false;
+                        for (int pp = 0; pp < 6 && !dashed; pp++)
+                            dashed = tiles.TryGetValue(alongX ? (run0 + pp, band0 + NeighborhoodLayout.StreetWidth / 2) : (band0 + NeighborhoodLayout.StreetWidth / 2, run0 + pp), out var dm)
+                                && dm.Floor is { Pattern: not NeighborhoodLayout.Asphalt };
+                        if (!dashed)
+                            continue;
+                        var pick = new LotScene.Mesh?[NeighborhoodLayout.StreetWidth, 6];
+                        for (int kk = 0; kk < NeighborhoodLayout.StreetWidth; kk++)
+                        for (int pp = 0; pp < 6; pp++)
+                            pick[kk, pp] = tiles[alongX ? (run0 + pp, band0 + kk) : (band0 + kk, run0 + pp)];
+                        sampleStart = run0;
+                        return pick;
+                    }
+                }
+                return null;
+            }
+
+            var sampleX = Sample(alongX: true, out int startX);
+            var sampleY = Sample(alongX: false, out int startY);
+            LotScene.Mesh? plainTile = null;
+            foreach (var (_, mesh) in tiles)
+            {
+                if (mesh.Floor is { Pattern: NeighborhoodLayout.Asphalt })
+                {
+                    plainTile = mesh;
+                    break;
+                }
+            }
+            if (plainTile is null)
+                return;
+            LotScene.Mesh? walkTile = anyStdSidewalk;
+
+            // The tile with the lane dash, for crosswalk stripes: a dash of the other direction's street.
+            LotScene.Mesh? Dash(LotScene.Mesh?[,]? pick)
+            {
+                if (pick is null)
+                    return null;
+                for (int pp = 0; pp < 6; pp++)
+                    if (pick[NeighborhoodLayout.StreetWidth / 2, pp] is { Floor.Pattern: not NeighborhoodLayout.Asphalt } dd)
+                        return dd;
+                return null;
+            }
+            LotScene.Mesh? dashX = Dash(sampleX);
+            LotScene.Mesh? dashY = Dash(sampleY);
+
+            // Floors on the lot's border row, where the map's streets may run up to the lot's own.
+            var lotFloors = new HashSet<(int, int)>();
+            var lotStreetFloors = new HashSet<(int, int)>();
+            if (scene.Meshes is { } sceneMeshList)
+                foreach (var pm in sceneMeshList)
+                    if ((pm.Level ?? 1) == 1 && pm.ObjectID == 0 && pm.Floor is { } pf && pf.Pattern != 0)
+                    {
+                        lotFloors.Add((pf.X, pf.Y));
+                        if (pf.Pattern is >= NeighborhoodLayout.Asphalt and <= NeighborhoodLayout.Sidewalk)
+                            lotStreetFloors.Add((pf.X, pf.Y));
+                    }
+            // Fix Lot Streets: the lot's own street and sidewalk tiles where the town's streets run (or on the lot's
+            // street bands) are hidden, and the town's street is drawn there instead, the whole border alike.
+            var hidden = new HashSet<(int X, int Y)>();
+            if (NeighborhoodLayout.FixLotStreets)
+                foreach (var (hx, hy) in lotStreetFloors)
+                    if (map.OnLotStreet(hx, hy) || map.TileAt(hx, hy).Kind != NeighborhoodLayout.Kind.None)
+                        hidden.Add((hx, hy));
+            HiddenLotFloors = hidden;
+
+            int firstTile = 1 - clampedMargin;
+            for (int px = firstTile; px <= width - 2 + clampedMargin; px++)
+            for (int py = firstTile; py <= height - 2 + clampedMargin; py++)
+            {
+                // The lot's own tiles stay as they are, except the empty ones on its border row and those past the
+                // part of the lot really in use (see NeighborhoodLayout.LotWidth), where the town's streets run on.
+                bool inScene = px >= 1 && px <= width - 2 && py >= 1 && py <= height - 2;
+                // On an Open World grid the lot is the middle of the scene; the town ring round it is paved here.
+                int lx = px - map.Origin, ly = py - map.Origin;
+                bool inLot = lx >= 1 && lx <= map.LotWidth - 2 && ly >= 1 && ly <= map.LotHeight - 2;
+                bool onRing = inLot && (lx == 1 || ly == 1 || lx == map.LotWidth - 2 || ly == map.LotHeight - 2);
+                // The lot's own street tiles hidden above, and its bare ground on its street bands, take the town's
+                // street too.
+                bool drawOverLot = hidden.Contains((px, py)) ||
+                    (NeighborhoodLayout.FixLotStreets && inLot && !lotFloors.Contains((px, py)) && map.OnLotStreet(px, py));
+                if (inScene && ((inLot && !onRing) || lotFloors.Contains((px, py))) && !drawOverLot)
+                    continue;
+                var cell = map.TileAt(px, py);
+                if (cell.Kind == NeighborhoodLayout.Kind.None)
+                    continue;
+                if (NearOrInOcean(px + 0.5f, py + 0.5f, 0.5f, out _))
+                    continue;
+
+                LotScene.Mesh? src = plainTile;
+                bool turned = false;
+                switch (cell.Kind)
+                {
+                    case NeighborhoodLayout.Kind.Sidewalk:
+                        src = walkTile;
+                        break;
+                    case NeighborhoodLayout.Kind.Road:
+                    {
+                        var ownSample = cell.AlongX ? sampleX : sampleY;
+                        var otherSample = cell.AlongX ? sampleY : sampleX;
+                        int sampleStart = ownSample is not null ? (cell.AlongX ? startX : startY) : (cell.AlongX ? startY : startX);
+                        var pick = ownSample ?? otherSample;
+                        turned = ownSample is null && otherSample is not null;
+                        if (pick is not null)
+                        {
+                            int kk = Math.Clamp(cell.Across, 0, NeighborhoodLayout.StreetWidth - 1);
+                            int pp = ((cell.Along - sampleStart) % 6 + 6) % 6;
+                            src = pick[kk, pp] ?? plainTile;
+                            if (cell.Dashless && src.Floor?.Pattern != NeighborhoodLayout.Asphalt)
+                            {
+                                src = plainTile;
+                                turned = false;
+                            }
+                        }
+                        break;
+                    }
+                    case NeighborhoodLayout.Kind.Crosswalk:
+                    {
+                        // A stripe across the street: the dash of a street running the other way.
+                        var crossDash = cell.AlongX ? dashY : dashX;
+                        var sameDash = cell.AlongX ? dashX : dashY;
+                        if (crossDash is not null)
+                            src = crossDash;
+                        else if (sameDash is not null)
+                        {
+                            src = sameDash;
+                            turned = true;
+                        }
+                        break;
+                    }
+                }
+
+                if (src is null)
+                    continue;
+                PlaceAt(src, (src.Floor!.X, src.Floor.Y), (px, py), mirrorEdge: null, transpose: turned, lotRing: inScene);
+            }
+        }
 
         bool NearOrInOcean(float x, float y, float pad, out float oceanElev)
         {
@@ -1415,6 +1651,8 @@ public sealed class LotSurroundings
 
         (float Dist, float Elev) NearestStreetInfo(float x, float y)
         {
+            if (layout is not null)
+                return (layout.StreetDistance(x, y), layoutStreetElev);
             if (streets.Count == 0)
                 return (999f, medianPerimeterElev);
 
@@ -1934,6 +2172,8 @@ public sealed class LotSurroundings
         List<(IReadOnlyList<LotScene.Sprite> Sprites, uint Guid, string Name, int Order)> overstoryProtos = [];
         List<(IReadOnlyList<LotScene.Sprite> Sprites, uint Guid, string Name, int Order)> subCanopyProtos = [];
         List<(IReadOnlyList<LotScene.Sprite> Sprites, uint Guid, string Name)> shrubProtos = [];
+        // The boulevard's hedge: the base game's low boxwood hedge, kept out of the wild flora.
+        (IReadOnlyList<LotScene.Sprite> Sprites, uint Guid, string Name)? boulevardHedge = null;
 
         static bool ClassifyAsShrub(uint guid, string name, float spanY)
         {
@@ -2003,6 +2243,11 @@ public sealed class LotSurroundings
                 continue;
             uint protoGuid = prototypeTypes is not null && i < prototypeTypes.Count ? prototypeTypes[i].Guid : 0u;
             string protoName = prototypeTypes is not null && i < prototypeTypes.Count ? prototypeTypes[i].Name : string.Empty;
+            if (protoGuid == BoulevardHedgeGuid)
+            {
+                boulevardHedge = (group, protoGuid, protoName);
+                continue;
+            }
             float minY = float.MaxValue;
             float maxY = float.MinValue;
             for (int s = 0; s < group.Count; s++)
@@ -2149,13 +2394,14 @@ public sealed class LotSurroundings
             return false;
         }
 
-        void PlacePrototype((IReadOnlyList<LotScene.Sprite> Sprites, uint Guid, string Name) proto, float x, float y)
+        void PlacePrototype((IReadOnlyList<LotScene.Sprite> Sprites, uint Guid, string Name) proto, float x, float y,
+            (float X, float Y)? groundAt = null)
         {
             var group = proto.Sprites;
             placedPositions.Add((x, y));
             if (proto.Guid != 0u || proto.Name.Length > 0)
                 sceneryInstances.Add(new SimsNative.Plugins.PluginSceneryInstance(proto.Guid, proto.Name, x, y));
-            var (groundX, groundY) = SampleGroundPosition(x, y);
+            var (groundX, groundY) = groundAt ?? SampleGroundPosition(x, y);
             Vector2 cam = scene.Camera.CameraPoint(new Vector2(x, y), size);
             Vector2 flat = scene.Camera.ProjectedPoint(new Vector2(x, y), size);
             float altitude = (flat.Y - originY - groundY) / 40f;
@@ -2288,7 +2534,7 @@ public sealed class LotSurroundings
 
             float lotDist = LotBoundaryDist(px, py);
             float streetDist = NearestStreetInfo(px, py).Dist;
-            if (lotDist < 4.2f || streetDist < 4.8f || NearOrInOcean(px, py, 2.8f, out _))
+            if (lotDist < 4.2f || streetDist < 4.8f || NearOrInOcean(px, py, 2.8f, out _) || (layout?.OnOtherLot(px, py) ?? false))
             {
                 var blocked = (false, px, py, 0f, px, py, 5f, 0u, h);
                 candidateCache[(cx, cy)] = blocked;
@@ -2404,12 +2650,56 @@ public sealed class LotSurroundings
                         continue;
                     if (sx >= -0.25f && sx <= width + 0.25f && sy >= -0.25f && sy <= height + 0.25f)
                         continue;
-                    if (LotBoundaryDist(sx, sy) < 3.5f || NearestStreetInfo(sx, sy).Dist < 3.8f || NearOrInOcean(sx, sy, 2.5f, out _))
+                    if (LotBoundaryDist(sx, sy) < 3.5f || NearestStreetInfo(sx, sy).Dist < 3.8f || NearOrInOcean(sx, sy, 2.5f, out _) || (layout?.OnOtherLot(sx, sy) ?? false))
                         continue;
                     if (NearExistingFlora(sx, sy, 6.25f))
                         continue;
 
                     PlacePrototype(baseShrub, sx, sy);
+                }
+            }
+        }
+
+        // The planted strip down the middle of a boulevard: a row of the base game's low boxwood hedge, with an
+        // opening where the crosswalk runs through. Never the lot's own flora, which can be custom content.
+        if (layout is not null)
+        {
+            var hedge = boulevardHedge;
+            int hedgeStep = 1;
+            // The shrubs stand on the street's level, as the paved strip does (street tiles are laid at the lot's
+            // own street height, not on the terrain), so they line up with it wherever the terrain lies.
+            (int X, int Y)? streetRef = null;
+            foreach (var (coord, mesh) in tiles)
+            {
+                if (mesh.Floor is { Pattern: NeighborhoodLayout.Asphalt })
+                {
+                    streetRef = coord;
+                    break;
+                }
+            }
+            if (hedge is { } hedgeProto)
+            {
+                int hedgeCount = 0;
+                foreach (var hp in layout.HedgePoints())
+                {
+                    if (hedgeCount++ % hedgeStep != 0)
+                        continue;
+                    int hlx = (int)MathF.Floor(hp.X) - layout.Origin, hly = (int)MathF.Floor(hp.Y) - layout.Origin;
+                    if (hlx >= 2 && hlx <= layout.LotWidth - 3 && hly >= 2 && hly <= layout.LotHeight - 3)
+                        continue;
+                    if (hp.X < outerLo + 1f || hp.X > outerHiX - 1f || hp.Y < outerLo + 1f || hp.Y > outerHiY - 1f)
+                        continue;
+                    if (NearOrInOcean(hp.X, hp.Y, 0.5f, out _))
+                        continue;
+                    (float X, float Y)? hedgeGround = null;
+                    if (streetRef is { } sr)
+                    {
+                        var refGround = SampleGroundPosition(sr.X + 0.5f, sr.Y + 0.5f);
+                        Vector2 hedgeShift = scene.Camera.ProjectedPoint(new Vector2(hp.X, hp.Y), size)
+                            - scene.Camera.ProjectedPoint(new Vector2(sr.X + 0.5f, sr.Y + 0.5f), size);
+                        hedgeGround = (refGround.X + hedgeShift.X, refGround.Y + hedgeShift.Y);
+                    }
+                    PlacePrototype(hedgeProto, hp.X, hp.Y, hedgeGround);
                 }
             }
         }

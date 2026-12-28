@@ -5,7 +5,7 @@ namespace SimsSDL;
 // rendered one per frame, so the game does not stall. Set SIMS_NEIGHBOR_LOTS=0 to turn them off.
 internal sealed partial class LiveController
 {
-    private readonly record struct NeighborLotsKey(int House, int Orientation, int Neighborhood, int Quality, bool LiveShadows);
+    private readonly record struct NeighborLotsKey(int House, int Orientation, int Neighborhood, int Quality, bool LiveShadows, int ViewDistance, int LotOrigin = 0);
 
     private sealed class NeighborLotsBuild(NeighborLotsKey key, IReadOnlyList<LotThumbnailGenerator.NeighborLotJob> jobs)
     {
@@ -15,6 +15,7 @@ internal sealed partial class LiveController
         public int Next { get; set; }
         public Task<LotThumbnailGenerator.NeighborLotImage?>? Picture { get; set; }
         public IEnumerator<bool>? Windows { get; set; }
+        public List<(LotThumbnailGenerator.NeighborLotJob Job, LotThumbnailGenerator.NeighborLotImage Image)> Rendered { get; } = [];
     }
 
     private NeighborLotsKey? _neighborLotsShown;
@@ -31,6 +32,9 @@ internal sealed partial class LiveController
 
     private void UpdateNeighborLots()
     {
+        InstallTownProvider();
+        if (!Ui.ShowsLot)
+            _streetFixesSent.Clear(); // a lot opened again comes from its file: its streets are fixed again
         if (NeighborLotsDisabled || !Ui.ShowsLot)
             return;
         Renderer.NeighborMinutes = TimePreviewMinutes[_timePreviewIndex] ?? Ui.ClockMinutes;
@@ -56,7 +60,9 @@ internal sealed partial class LiveController
         }
 
         int quality = Ui.OptionsPanel.PlayOptions.Detail(UI.OriginalOptionsPanelOverlay.DetailSetting.LotImpostors);
-        var key = new NeighborLotsKey(scene.House, (int)scene.Camera, _currentNeighborhood, quality, Renderer.NeighborLotsCastLiveShadows);
+        int viewDistance = Ui.OptionsPanel.PlayOptions.Detail(UI.OriginalOptionsPanelOverlay.DetailSetting.ViewDistance);
+        // The lot origin (Open World) moves the whole town round the lot: impostors placed for another are rebuilt.
+        var key = new NeighborLotsKey(scene.House, (int)scene.Camera, _currentNeighborhood, quality, Renderer.NeighborLotsCastLiveShadows, viewDistance, scene.LotOrigin);
 
         // One picture per frame while a build is rendering.
         if (_neighborLotsRendering is { } rendering)
@@ -72,7 +78,12 @@ internal sealed partial class LiveController
             _lotThumbnails?.ReleaseNeighborRenderer();
         }
 
-        if (_neighborLotsShown == key || _neighborLotsBuilding == key)
+        if (_neighborLotsShown == key)
+        {
+            UpdateNeighborDetail(key);
+            return;
+        }
+        if (_neighborLotsBuilding == key)
             return;
 
         // Rotating back to a view already built only needs the pictures uploaded again.
@@ -83,13 +94,14 @@ internal sealed partial class LiveController
             return;
         }
 
-        if (_neighborLotsCache.Keys.Any(k => k.House != key.House || k.Neighborhood != key.Neighborhood || k.Quality != key.Quality || k.LiveShadows != key.LiveShadows))
+        if (_neighborLotsCache.Keys.Any(k => k.House != key.House || k.Neighborhood != key.Neighborhood || k.Quality != key.Quality || k.LiveShadows != key.LiveShadows || k.ViewDistance != key.ViewDistance || k.LotOrigin != key.LotOrigin))
             _neighborLotsCache.Clear();
 
         if (EnsureLotThumbnailGenerator() is not { } generator)
             return;
 
-        if (_neighborLotsJobs is { } exported && exported.Key with { Quality = key.Quality, LiveShadows = key.LiveShadows } == key)
+        if (_neighborLotsJobs is { } exported && exported.Key with { Quality = key.Quality, LiveShadows = key.LiveShadows } == key &&
+            exported.Jobs.All(j => j.Cached is null))
         {
             _neighborLotsRendering = new NeighborLotsBuild(key, exported.Jobs);
             RenderNextNeighborLot(_neighborLotsRendering);
@@ -118,6 +130,9 @@ internal sealed partial class LiveController
                     key.Orientation,
                     lotWidth,
                     lotHeight,
+                    key.Quality,
+                    !key.LiveShadows,
+                    key.ViewDistance,
                     Cancelled).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -164,6 +179,14 @@ internal sealed partial class LiveController
         if (build.Next < build.Jobs.Count)
         {
             var job = build.Jobs[build.Next];
+            // A picture already kept on disk (see the cache key) is shown as it is.
+            if (job.Cached is { } cachedImage)
+            {
+                build.Images.Add(cachedImage);
+                build.Next++;
+                return;
+            }
+
             try
             {
                 build.Picture ??= generator.RenderNeighborLotAsync(job, build.Key.Quality, !build.Key.LiveShadows);
@@ -171,6 +194,7 @@ internal sealed partial class LiveController
                 if (build.Picture.GetAwaiter().GetResult() is { } image)
                 {
                     build.Images.Add(image);
+                    build.Rendered.Add((job, image));
                     build.Windows = generator.RenderNeighborWindows(job, image);
                 }
             }
@@ -186,8 +210,36 @@ internal sealed partial class LiveController
 
         _neighborLotsRendering = null;
         generator.ReleaseNeighborRenderer();
+        // Keep the new pictures (window lights included) on disk for the next visit.
+        var keep = build.Rendered.Where(r => r.Job.CacheFile is not null).ToList();
+        if (keep.Count > 0)
+            _ = Task.Run(() =>
+            {
+                foreach (var (job, image) in keep)
+                    LotThumbnailGenerator.SaveCachedNeighbor(job.CacheFile!, image);
+            });
         _neighborLotsCache[build.Key] = build.Images;
         ShowNeighborLots(build.Key, build.Images);
+    }
+
+    // On an Open World grid the scene measures heights from the town ring's corner (ground level 0), while a
+    // neighbor's picture is placed from the lot's own corner, as on a plain lot: when the lot stands higher than
+    // the ring, the lot and its streets are drawn that much higher, so the pictures are moved up with them.
+    private static IReadOnlyList<LotThumbnailGenerator.NeighborLotImage> LiftForOpenWorld(LotScene scene,
+        IReadOnlyList<LotThumbnailGenerator.NeighborLotImage> images)
+    {
+        int o = scene.LotOrigin;
+        if (o <= 0 || scene.TerrainVertices is not { } vertices || scene.LotWidth is not int w || scene.LotHeight is not int h ||
+            scene.OriginY is not float originY)
+            return images;
+        int at = (o * w + o) * 6;
+        if (at < 0 || at >= vertices.Count)
+            return images;
+        var flat = scene.Camera.ProjectedPoint(new System.Numerics.Vector2(o, o), new System.Numerics.Vector2(w, h));
+        float lift = vertices[at].Y - (flat.Y - originY);
+        if (MathF.Abs(lift) < 0.5f)
+            return images;
+        return images.Select(i => i with { ProjectedY = i.ProjectedY + lift }).ToList();
     }
 
     private void ShowNeighborLots(NeighborLotsKey key, IReadOnlyList<LotThumbnailGenerator.NeighborLotImage> images)
@@ -198,8 +250,9 @@ internal sealed partial class LiveController
 
         try
         {
-            Renderer.SetNeighborLots(key.House, key.Orientation, images);
+            Renderer.SetNeighborLots(key.House, key.Orientation, LiftForOpenWorld(scene, images));
             _neighborLotsShown = key;
+            SendOffLotBlocks(scene, images);
         }
         catch (Exception ex)
         {
@@ -207,5 +260,49 @@ internal sealed partial class LiveController
             Renderer.ClearNeighborLots();
             _neighborLotsShown = null;
         }
+    }
+
+    // Open World: Sims walk round the neighbor lots drawn on the town ring instead of through them.
+    private void SendOffLotBlocks(LotScene scene, IReadOnlyList<LotThumbnailGenerator.NeighborLotImage> images)
+    {
+        if (scene.LotOrigin <= 0 || Bridge is null)
+            return;
+        var rects = images
+            .Select(i => i.Footprint)
+            .OfType<System.Numerics.Vector4>()
+            .Select(f => new[] { (int)MathF.Floor(f.X), (int)MathF.Floor(f.Y), (int)MathF.Ceiling(f.Z), (int)MathF.Ceiling(f.W) })
+            .ToArray();
+        try
+        {
+            _ = Send("offLotBlocks", new Dictionary<string, object?>(StringComparer.Ordinal) { ["rects"] = rects });
+            AppLog.Info($"Open World: {rects.Length} neighbor lots marked as ground Sims walk round.");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"Open World: could not send the neighbor lots' ground: {ex.Message}");
+        }
+    }
+
+    private bool _townProviderInstalled;
+
+    // Lets the scenery read the town map of the lot being loaded (see NeighborhoodLayout): the streets are laid
+    // out from it, and the lot impostors are placed by it.
+    private void InstallTownProvider()
+    {
+        if (_townProviderInstalled)
+            return;
+        _townProviderInstalled = true;
+        var weakSelf = new WeakReference<LiveController>(this);
+        SimsSDL.Core.NeighborhoodLayout.TownProvider = house =>
+        {
+            if (!weakSelf.TryGetTarget(out var self))
+                return null;
+            int neighborhood = self._currentNeighborhood;
+            string userPath = LotThumbnailGenerator.ResolveUserPath(self.Options.DataRoot ?? self.Workspace, self.Options.Profile, neighborhood);
+            if (SimsSimulation.NearbyLots.Town(userPath, self.Content.Root, house) is not { } town || town.CustomArt)
+                return null;
+            return (town.Table, new System.Numerics.Vector2(town.SelfX, town.SelfY),
+                town.Lots.Select(l => new System.Numerics.Vector2(l.X, l.Y)).ToList(), neighborhood);
+        };
     }
 }

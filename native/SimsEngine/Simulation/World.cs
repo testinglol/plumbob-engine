@@ -17,6 +17,48 @@ public sealed partial class SimulationWorld
 
     public int ActiveLotNumber { get; set; }
 
+    // Where the lot's saved 64 x 64 tiles start in this world's grid (0 unless it runs on an Open World grid).
+    public int GridOrigin { get; init; }
+
+    // Open World: ground-floor tiles off the lot that a neighbor lot covers (drawn as an impostor). Sims route
+    // round them; the room each had is kept to give it back.
+    private readonly Dictionary<(int X, int Y), ushort> _offLotBlocks = [];
+
+    public int OffLotBlockedTiles => _offLotBlocks.Count;
+
+    /// <summary>Replaces the off-lot tiles Sims cannot walk on (only tiles off the lot itself are taken).</summary>
+    public void SetOffLotBlocks(IEnumerable<(int X, int Y)> tiles)
+    {
+        ArgumentNullException.ThrowIfNull(tiles);
+        var wanted = GridOrigin == 0 ? new HashSet<(int X, int Y)>() : tiles.Where(IsOffLotTile).ToHashSet();
+        if (LotRoomMaps.TryGetValue(1, out var ground))
+        {
+            foreach (var ((x, y), room) in _offLotBlocks)
+                if (x < ground.Width && y < ground.Height) ground.Unblock(x, y, room);
+        }
+        _offLotBlocks.Clear();
+        foreach (var tile in wanted) _offLotBlocks[tile] = SimsEngine.World.RoomMap.NoRoom;
+        ApplyOffLotBlocks();
+    }
+
+    private bool IsOffLotTile((int X, int Y) tile)
+    {
+        int last = SimsEngine.World.LotGrid.Size - 1, file = SimsEngine.World.LotGrid.FileSize;
+        if (tile.X < 1 || tile.Y < 1 || tile.X >= last || tile.Y >= last) return false;
+        return tile.X < GridOrigin || tile.Y < GridOrigin || tile.X >= GridOrigin + file || tile.Y >= GridOrigin + file;
+    }
+
+    private void ApplyOffLotBlocks()
+    {
+        if (_offLotBlocks.Count == 0 || !LotRoomMaps.TryGetValue(1, out var ground)) return;
+        foreach (var tile in _offLotBlocks.Keys.ToList())
+        {
+            if (tile.X >= ground.Width || tile.Y >= ground.Height) continue;
+            var room = ground.Block(tile.X, tile.Y);
+            if (room != SimsEngine.World.RoomMap.NoRoom) _offLotBlocks[tile] = room;
+        }
+    }
+
     public HeadlessSpecialEffectService HeadlessSpecialEffects { get; } = new();
 
     public List<SimulationUiMessage> UiMessages { get; } = [];
@@ -205,12 +247,16 @@ public sealed partial class SimulationWorld
             if (live is null) continue;
             var values = state.Values0x108.ToArray();
             var bounds = live.FootprintBounds;
-            values[0] = bounds.MinY;
-            values[1] = bounds.MinX;
-            values[2] = bounds.MaxY;
-            values[3] = bounds.MaxX;
-            values[4] = live.Position.X;
-            values[5] = live.Position.Y;
+            // An Open World grid is saved as the lot alone: positions go back to the lot's own grid.
+            var placed = GridOrigin != 0 && live.Position.X >= 0 && live.Position.Y >= 0;
+            int unshift = placed ? GridOrigin * 16 : 0;
+            int Unshift(int value) => placed && value >= unshift ? value - unshift : value;
+            values[0] = Unshift(bounds.MinY);
+            values[1] = Unshift(bounds.MinX);
+            values[2] = Unshift(bounds.MaxY);
+            values[3] = Unshift(bounds.MaxX);
+            values[4] = Unshift(live.Position.X);
+            values[5] = Unshift(live.Position.Y);
             var flags = state.ManagerFlags is null || live.ClockManagerIndex < 1 ||
                         live.ClockManagerIndex > ClockManager.Entries.Count
                 ? state.ManagerFlags
@@ -297,6 +343,16 @@ public sealed partial class SimulationWorld
         return data.Length == chunk.Data.Length
             ? lot.WithChunkData(chunk.Type, chunk.Id, data)
             : lot.WithChunkDataResized(chunk.Type, chunk.Id, data);
+    }
+
+    /// <summary>
+    /// The lot file as it is written to disk: on an Open World grid the lot's own 64 x 64 arrays are taken back
+    /// out of the larger grid (object positions are already written in the lot's tiles).
+    /// </summary>
+    public IffFile ToSavedLot(IffFile lot)
+    {
+        ArgumentNullException.ThrowIfNull(lot);
+        return GridOrigin != 0 ? global::SimsEngine.World.LotGridAdapter.Crop(lot) : lot;
     }
 
     public byte[] WriteSavedTypeAttributesChunk(int version = 0x49, bool coded = true, bool swap = false) =>
@@ -539,6 +595,9 @@ public sealed partial class SimulationWorld
 
         MaxIndexedLevel = maxLevel;
         RoomManagerRecordsLoaded = true;
+        // Fresh maps from the lot: the neighbor lots' ground is taken again.
+        foreach (var tile in _offLotBlocks.Keys.ToList()) _offLotBlocks[tile] = SimsEngine.World.RoomMap.NoRoom;
+        ApplyOffLotBlocks();
         ReconcileObjectTileIndexAfterMapLoad();
         ReconcileObjectRoomsAfterMapLoad();
         RefreshDirtyRoomRecords();
@@ -790,11 +849,11 @@ public sealed partial class SimulationWorld
     public List<XObject> InteractionRefreshPendingObjects { get; } = [];
     public List<XObject> InteractionRefreshDeferredObjects { get; } = [];
     public int LotTransformParameter { get; private set; }
-    public LotCoordinateBounds LotBounds { get; private set; } = LotGeometry.TransformLotBounds(64, 0);
+    public LotCoordinateBounds LotBounds { get; private set; } = LotGeometry.TransformLotBounds(global::SimsEngine.World.LotGrid.Size, 0);
     public void SetLotOrientation(int orientation)
     {
         LotTransformParameter = LotGeometry.NormalizeOrientation(orientation);
-        LotBounds = LotGeometry.TransformLotBounds(64, LotTransformParameter);
+        LotBounds = LotGeometry.TransformLotBounds(global::SimsEngine.World.LotGrid.Size, LotTransformParameter);
     }
     public Dictionary<short, NeighborState> Neighbors { get; } = [];
     internal Neighbors? SavedNeighbors { get; set; }

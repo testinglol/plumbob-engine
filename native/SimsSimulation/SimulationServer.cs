@@ -76,6 +76,9 @@ internal sealed partial class SimulationServer
     private FameTuning? fameTuning;
     private IReadOnlyList<string>? fameTitles;
     private IffFile? lot;
+    // The lot's own street tiles were corrected to meet the town's streets (see the "streetFloors" command): the
+    // first save that writes the lot keeps a copy of the file as it was.
+    private bool streetFloorsFixed;
     private ObjectRegistry? registry;
     private SuspendedHomeLot? suspendedHomeLot;
     private (ushort FamilyChunkId, int VacationHouse)? committedVacationState;
@@ -321,7 +324,7 @@ internal sealed partial class SimulationServer
         var ty = position.Y >> 4;
         var level = position.Height;
         ushort floorPattern = 0;
-        if (lot is { } currentLot && tx is >= 0 and < LotFloors.Size && ty is >= 0 and < LotFloors.Size)
+        if (lot is { } currentLot && (tx >= 0 && tx < LotFloors.Size) && (ty >= 0 && ty < LotFloors.Size))
         {
             try { floorPattern = LotFloors.Read(currentLot, level)[tx, ty]; }
             catch (InvalidDataException) { }
@@ -1225,6 +1228,8 @@ internal sealed partial class SimulationServer
     private object SaveLotToSlot(string slot, bool isCanonical, bool saveLot)
     {
         if (world is null || lot is null) throw new InvalidOperationException("There is no native lot to save.");
+        // Neighbor lots loaded onto the town ring (Open World) never go into this lot's file.
+        UnloadAllNeighborLots();
         RefreshPendingPersonPortraits();
         UpdatePreSaveState(world, lot);
         if (world.SavedSimulationState is { } savedSimi)
@@ -1233,7 +1238,9 @@ internal sealed partial class SimulationServer
             world.ReplaceSavedValuation(furnishingsValue, architectureValue);
         }
         var (withObjects, _) = world.WriteSavedLotObjectsTo(lot);
-        var saved = world.WriteSavedSimulationStateTo(withObjects);
+        // The live lot keeps the world grid (Open World); only the bytes written to disk are the lot alone.
+        var liveLot = world.WriteSavedSimulationStateTo(withObjects);
+        var saved = world.ToSavedLot(liveLot);
         var saveSpeed = speed > 0 ? speed : lastRunningSpeed;
         var savedSuspendedHome = suspendedHomeLot is { } suspendedHome
             ? new SavedSuspendedHomeLot(suspendedHome.HomeHouse, suspendedHome.HomeFamilyChunkId,
@@ -1264,6 +1271,19 @@ internal sealed partial class SimulationServer
 
         if (lotWritten)
         {
+            if (streetFloorsFixed)
+            {
+                var originalCopy = housePath + ".antes-ruas";
+                try
+                {
+                    if (File.Exists(housePath) && !File.Exists(originalCopy))
+                        File.Copy(housePath, originalCopy);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"SimsSimulation: could not keep a copy of {housePath} before its street fix: {ex.Message}");
+                }
+            }
             stagedWrites.Add(new AtomicSaveCommitter.StagedWrite(housePath, saved.Bytes));
             stagedWrites.Add(new AtomicSaveCommitter.StagedWrite(CanonicalRuntimePath(housePath), runtimeJson));
             StageUnhousedCharacterDeletes(neighborhoodUserData, stagedDeletes, out removedUnhousedGuids);
@@ -1314,7 +1334,7 @@ internal sealed partial class SimulationServer
 
         AtomicSaveCommitter.Commit(profile, stagedWrites, stagedDeletes);
 
-        lot = saved;
+        lot = liveLot;
         neighborhood = updatedNeighborhood;
         if (pendingCommittedVacFamily is { } cFamId)
             committedVacationState = (cFamId, pendingCommittedVacHouse);
@@ -1351,6 +1371,7 @@ internal sealed partial class SimulationServer
         world = null;
         notifiedPluginWorld = null;
         lot = null;
+        global::SimsEngine.World.LotGrid.Reset();
         house = 0;
         activeFamilyChunkId = null;
         neighborhood = null;
@@ -1600,6 +1621,7 @@ internal sealed partial class SimulationServer
             familyMembershipChangedDuringTick = false;
             var control = new SimulationClockControl(1, 1, 1);
             world.AdvanceSimulationTick(control, 0, world.Clock.Ticks);
+            TickNeighborWorlds();
             if (world.PendingLotSwitch is { } pendingLotSwitch)
             {
                 world.PendingLotSwitch = null;

@@ -177,6 +177,8 @@ public sealed partial class LotRenderer : IDisposable
     private IReadOnlyList<SimsNative.Plugins.PluginSceneryInstance> _surroundingsScenery = [];
     private int _surroundingsMargin;
     private (int Margin, SimsSDL.Core.LotSurroundings Value)? _preparedSurroundings;
+    private static readonly IReadOnlySet<(int X, int Y)> s_noHiddenFloors = new HashSet<(int X, int Y)>();
+    private IReadOnlySet<(int X, int Y)> _hiddenLotFloors = s_noHiddenFloors;
     private Vector2? _lastAmbientCanvas;
     private long _surroundingsGeneration;
     private List<MeshSlice?> _meshSlices = [];
@@ -407,6 +409,18 @@ public sealed partial class LotRenderer : IDisposable
                 : value;
         }
     }
+
+    // Options > Graphics > Free Camera: the camera may go round the whole town.
+    public bool FreeCamera
+    {
+        get => SimsSDL.Core.SceneViewport.FreeCamera;
+        set => SimsSDL.Core.SceneViewport.FreeCamera = value;
+    }
+
+    // Options > Graphics > View Distance: how much of the town is built round the lot. 0 (low): only what the
+    // screen shows next to the lot, the rest stays grey as in the original game; 1 (medium): half the town;
+    // 2 (high): the whole town.
+    public int ViewDistance { get; set; } = 1;
 
     public bool LightingEnabled { get; set; } = true;
     public bool AntiAliasedSprites { get; set; } = true;
@@ -1074,9 +1088,30 @@ public sealed partial class LotRenderer : IDisposable
 
     private static readonly SemaphoreSlim s_bgLoadGate = new(4, 4);
 
-    public void LoadScene(string path, long revision = 0)
+    // Open World: adds the live scenes of the neighbor lots open beside this one to every scene of the open lot
+    // (see LiveController.MergeNeighborScenes). Called on the loading thread.
+    internal static Func<LotScene, string, LotScene>? SceneMerger { get; set; }
+
+    private static (LotScene Scene, string PixelRoot) LoadMergedScene(string path)
     {
         var loaded = LotScene.LoadMetadataWithRoot(path);
+        if (SceneMerger is { } merger && !loaded.Scene.LotThumbnail)
+        {
+            try
+            {
+                loaded = (merger(loaded.Scene, loaded.PixelRoot), loaded.PixelRoot);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn($"Open World: neighbor scenes not added: {ex.Message}");
+            }
+        }
+        return loaded;
+    }
+
+    public void LoadScene(string path, long revision = 0)
+    {
+        var loaded = LoadMergedScene(path);
         PreparedScene prepared = PrepareScene(loaded, path, SnapshotCachedTextureSpecs(), deferMasks: false, gpu: GPU);
         GPU.BatchingUploads(() => Install(prepared, path, revision));
     }
@@ -1362,9 +1397,9 @@ public sealed partial class LotRenderer : IDisposable
             {
                 if (epoch == _sceneLoadEpoch && revision >= _newestRequestedRevision)
                 {
-                    var decoded = LotScene.LoadMetadataWithRoot(path);
+                    var decoded = LoadMergedScene(path);
                     Task<SimsSDL.Core.LotSurroundings>? surroundings =
-                        surroundingsMargin > 0 && (previousScene is null || !CanReuseSurroundings(previousScene, decoded.Scene))
+                        surroundingsMargin > 0 && (previousScene is null || !CanReuseSurroundings(previousScene, decoded.Scene) || MissingStreets(decoded.Scene))
                             ? Task.Run(() => new SimsSDL.Core.LotSurroundings(decoded.Scene, surroundingsMargin))
                             : null;
                     prepared = PrepareScene(decoded, path, cachedSpecs, deferMasks, gpu);
@@ -1463,8 +1498,30 @@ public sealed partial class LotRenderer : IDisposable
         return false;
     }
 
+    // The first scene of a lot can come before its street tiles do: the scenery built from it has no streets
+    // round the lot. Once a scene with street tiles arrives, the scenery is built again.
+    private bool MissingStreets(LotScene next) =>
+        _surroundingsMargin > 0 && _surroundingsRoads.Count == 0 && StreetFloorCount(next) > _builtStreetTiles;
+    private int _builtStreetTiles;
+    // The scene as it arrived. Scene itself is rebuilt by each animation frame from the drawn meshes, which leave
+    // out the lot's street tiles the town's streets are drawn over: scenery built from it would have no streets.
+    private LotScene? _installedScene;
+
+    internal static int StreetFloorCount(LotScene scene)
+    {
+        int count = 0;
+        if (scene.Meshes is { } meshes)
+            foreach (var mesh in meshes)
+                if ((mesh.Level ?? 1) == 1 && mesh.Floor is { Half: 0, Pattern: >= 9 and <= 12 })
+                    count++;
+        return count;
+    }
+
     private static bool CanReuseSurroundings(LotScene previous, LotScene next)
     {
+        // The town's streets were not known (or changed) when the scenery was last built.
+        if (SimsSDL.Core.LotSurroundings.LastBuiltGeneration != SimsSDL.Core.NeighborhoodLayout.Generation)
+            return false;
         if (previous.House != next.House ||
             previous.TerrainFrost != next.TerrainFrost ||
             previous.LotWidth != next.LotWidth ||
@@ -1771,6 +1828,7 @@ public sealed partial class LotRenderer : IDisposable
 
         LotScene? previousScene = Scene;
         Scene = loaded.Scene;
+        _installedScene = loaded.Scene;
         _pooledVertexFrames.Clear();
         if (previousScene is not null &&
                  previousScene.House == loaded.Scene.House &&
@@ -1813,6 +1871,7 @@ public sealed partial class LotRenderer : IDisposable
             && _terrainBuffer is not null
             && previousScene is not null
             && CanReuseSurroundings(previousScene, loaded.Scene)
+            && !MissingStreets(loaded.Scene)
             && TryRemapSurroundingsTextures(previousScene, fileMap, out var remappedRoads, out var remappedDecorations))
         {
             if (!ReadOnlyListSequenceEqual(previousScene.TerrainVertices, loaded.Scene.TerrainVertices))
@@ -1862,9 +1921,21 @@ public sealed partial class LotRenderer : IDisposable
         List<int> staticAllIndices = new(allMeshes.Count);
         List<LotScene.Mesh> dynamicMeshesInitial = [];
         List<int> dynamicAllIndices = [];
+        // Fix Lot Streets: the lot's own street tiles the town's street is drawn over (see LotSurroundings).
+        if (loaded.Surroundings is { } freshSurroundings)
+            _hiddenLotFloors = freshSurroundings.Value.HiddenLotFloors;
+        else if (previousScene is null || previousScene.House != loaded.Scene.House || _surroundingsMargin <= 0)
+            _hiddenLotFloors = s_noHiddenFloors;
+        int hiddenFloorCount = 0;
         for (int allIdx = 0; allIdx < allMeshes.Count; allIdx++)
         {
             LotScene.Mesh mesh = allMeshes[allIdx];
+            if (mesh.ObjectID == 0 && mesh.Floor is { } hiddenFloor && (mesh.Level ?? 1) == 1 &&
+                _hiddenLotFloors.Contains((hiddenFloor.X, hiddenFloor.Y)))
+            {
+                hiddenFloorCount++;
+                continue;
+            }
             if (mesh.ObjectID == 0)
             {
                 keptMeshes.Add(mesh);
@@ -1881,7 +1952,7 @@ public sealed partial class LotRenderer : IDisposable
         _staticMeshes = keptMeshes;
         _staticSpriteCount = keptSprites.Count;
         _staticMeshCount = keptMeshes.Count;
-        _staticMeshBounds = loaded.StaticMeshBounds;
+        _staticMeshBounds = hiddenFloorCount > 0 ? ScenePicker.ComputeMeshBounds(keptMeshes) : loaded.StaticMeshBounds;
 
         HasElevatedOrBuildingContent = HasElevatedOrBuilding(allMeshes, loaded.Scene.Sprites);
         bool hasStaticRenderableMesh = false;

@@ -28,7 +28,20 @@ internal sealed partial class LotThumbnailGenerator
         float DepthShift,
         float Elevation,
         bool Occupied,
-        LotSurroundings.NeighborGround? Ground = null);
+        LotSurroundings.NeighborGround? Ground = null)
+    {
+        // A picture read back from the disk cache: nothing to render.
+        public NeighborLotImage? Cached { get; init; }
+
+        // Where the rendered picture is kept for the next visit.
+        public string? CacheFile { get; init; }
+
+        // The lot's ground in the active scene's tiles (min x, min y, max x, max y): Sims walk round it (Open World).
+        public Vector4? Footprint { get; init; }
+
+        // Where the neighbor's own tile (0, 0) lies in the active scene's tiles (Open World: loading it for real).
+        public Vector2 Offset { get; init; }
+    }
 
     internal sealed record NeighborLotImage(
         int House,
@@ -44,6 +57,15 @@ internal sealed partial class LotThumbnailGenerator
         LotSurroundings.NeighborGround? Ground = null)
     {
         public IReadOnlyList<NeighborWindow> Windows { get; set; } = [];
+
+        // See NeighborLotJob.Footprint.
+        public Vector4? Footprint { get; set; }
+
+        // See NeighborLotJob.Offset; Turns is how far the lot is turned to face its street, Elevation how far its
+        // street stands above the open lot's (picture units).
+        public Vector2 Offset { get; set; }
+        public int Turns { get; set; }
+        public float Elevation { get; set; }
     }
 
     private const int NeighborRenderMargin = 4;
@@ -70,7 +92,11 @@ internal sealed partial class LotThumbnailGenerator
         int cameraOrientation,
         int lotWidth,
         int lotHeight,
-        Func<bool>? isCancelled)
+        int quality,
+        bool bakedShadows,
+        int viewDistance,
+        Func<bool>? isCancelled,
+        IReadOnlySet<int>? onlyHouses = null)
     {
         if (_disposed)
             return [];
@@ -93,10 +119,47 @@ internal sealed partial class LotThumbnailGenerator
         byte language = (byte)content.Language.Code;
         return await Task.Run<IReadOnlyList<NeighborLotJob>>(() =>
         {
-            IReadOnlyList<SimsSimulation.NearbyLots.Lot> nearby;
+            // Neighbor lots are read as saved, whatever grid the open lot runs on (Open World).
+            using var fileGrid = global::SimsEngine.World.LotGrid.UseFileGrid();
+            // On a town whose streets are known (NeighborhoodLayout) every lot of the map is drawn where the map
+            // has it, facing its street; otherwise the eight lots around this one are placed beside it.
+            var layout = NeighborhoodLayout.For(house, lotWidth, lotHeight);
+            List<Candidate> nearby = [];
             try
             {
-                nearby = SimsSimulation.NearbyLots.Find(userPath, content.Root, house);
+                SimsSimulation.NearbyLots.TownMap? town = layout is null ? null : SimsSimulation.NearbyLots.Town(userPath, content.Root, house);
+                if (layout is not null && town is not null && town.Table == layout.Table)
+                {
+                    NeighborhoodLayout map = layout;
+                    Vector2 middle = new(map.LotWidth * 0.5f, map.LotHeight * 0.5f);
+                    // View Distance: low draws the closest few lots, medium those within half the town, high all.
+                    float reach = viewDistance switch
+                    {
+                        <= 0 => 70f,
+                        1 => map.MapReach * 0.5f + map.LotWidth * 0.5f,
+                        _ => float.MaxValue,
+                    };
+                    int count = viewDistance switch { <= 0 => 8, 1 => 40, _ => TownLots };
+                    nearby = town.Lots
+                        .Select(l => (Lot: l, Distance: Vector2.Distance(map.MapToWorld(new Vector2(l.X, l.Y)), middle)))
+                        .Where(l => l.Distance <= reach)
+                        .OrderBy(l => l.Distance)
+                        .Take(count)
+                        .Select(l =>
+                        {
+                            Vector2 at = map.MapToWorld(new Vector2(l.Lot.X, l.Lot.Y)) - middle;
+                            return new Candidate(l.Lot.House, Math.Sign((int)MathF.Round(at.X / 30f)), Math.Sign((int)MathF.Round(at.Y / 30f)),
+                                l.Lot.HousePath, l.Lot.Community, new Vector2(l.Lot.X, l.Lot.Y));
+                        })
+                        .ToList();
+                }
+                else
+                {
+                    layout = null;
+                    nearby = SimsSimulation.NearbyLots.Find(userPath, content.Root, house)
+                        .Select(l => new Candidate(l.House, l.CellX, l.CellY, l.HousePath, l.Community, null))
+                        .ToList();
+                }
             }
             catch (Exception ex)
             {
@@ -107,11 +170,18 @@ internal sealed partial class LotThumbnailGenerator
             if (nearby.Count == 0 || _disposed || isCancelled?.Invoke() == true)
                 return [];
 
+            string? activeStamp = FileStamp(SimsSimulation.NeighborhoodExport.ResolveUserFile(userPath, content.Root, Path.Combine("Houses", $"House{house:D2}.iff")));
+            string cacheDir = Path.Combine(storageRoot, "Cache", "NeighborLots");
+
             var streets = ActiveLotStreets(userPath, content.Root, house, lotWidth, lotHeight);
             StreetBand? activeStreet = streets.Bands.Count > 0 ? streets.Bands[0] : null;
             string charactersPath = Path.Combine(userPath, "Characters");
             (ObjectRegistry registry, GlobalLibrary library) = GetOrLoadRegistryAndLibrary(contentRoot, charactersPath);
             HashSet<int> homes = OccupiedHouses(userPath, content.Root);
+            // High-detail lots (see LiveController.NeighborDetail): only those lots, exported again whatever the
+            // disk cache holds, so they can be drawn at any zoom.
+            if (onlyHouses is not null)
+                nearby = nearby.Where(n => onlyHouses.Contains(n.House)).ToList();
             var jobs = new NeighborLotJob?[nearby.Count];
             // Two at a time: each one loads a whole lot.
             Parallel.For(0, nearby.Count, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i =>
@@ -119,6 +189,22 @@ internal sealed partial class LotThumbnailGenerator
                 if (_disposed || isCancelled?.Invoke() == true)
                     return;
                 var neighbor = nearby[i];
+                bool occupied = neighbor.Community || homes.Contains(neighbor.House);
+                string? cacheFile = null;
+                // Vacation lots (40-48) also give the ground they blend into (0.9.26), which the disk cache does not keep.
+                if (onlyHouses is null && layout is not null && activeStamp is not null && neighbor.House is not (>= 40 and <= 48) &&
+                    FileStamp(neighbor.HousePath) is { } neighborStamp)
+                {
+                    string cacheKey = $"{NeighborCacheVersion}|{layout.Table}|{layout.MapStamp}|{house}|{activeStamp}|{lotWidth}x{lotHeight}|{neighbor.House}|{neighborStamp}|{cameraOrientation}|{quality}|{bakedShadows}|{occupied}|{neighbor.MapPosition}";
+                    cacheFile = Path.Combine(cacheDir, $"h{house:D2}-n{neighbor.House:D2}-{HashKey(cacheKey)}.bin");
+                    if (LoadCachedNeighbor(cacheFile) is { } cachedImage)
+                    {
+                        jobs[i] = new NeighborLotJob(neighbor.House, neighbor.CellX, neighbor.CellY, 0, new object(), string.Empty,
+                            0f, 0f, Vector2.Zero, 0f, 0f, occupied) { Cached = cachedImage };
+                        return;
+                    }
+                }
+
                 string memDir = Path.Combine(Path.GetTempPath(), "plumbob-neighbor-lot", Guid.NewGuid().ToString("N"));
                 SimsSimulation.InMemorySessionAssets.EnableRoot(memDir);
                 try
@@ -128,22 +214,48 @@ internal sealed partial class LotThumbnailGenerator
                     world.Clock.Restore(12, 0, 0);
 
                     // SIMI global 23 holds the lot size; saved arrays keep a 64-cell stride.
-                    int neighborSize = world.Globals.Length > 23 && world.Globals[23] is > 0 and <= LotFloors.Size
+                    int neighborSize = world.Globals.Length > 23 && world.Globals[23] is > 0 and <= global::SimsEngine.World.LotGrid.FileSize
                         ? world.Globals[23]
                         : LotFloors.Size;
                     var neighborBounds = BuildableBounds(lot, neighborSize, neighborSize);
                     StreetBand? neighborStreet = null;
+                    IReadOnlyList<StreetBand>? neighborAllBands = null;
                     try
                     {
                         var neighborBands = StreetBands(lot, neighborSize, neighborSize, out _, out _);
+                        neighborAllBands = neighborBands;
                         neighborStreet = neighborBands.Count > 0 ? neighborBands[0] : null;
+                        // A corner lot has two streets: its front is the one facing the town street nearest to it
+                        // (the other one would turn the lot sideways).
+                        if (neighborBands.Count > 1 && layout is not null && neighbor.MapPosition is { } frontPosition &&
+                            layout.NearestStreet(layout.MapToWorld(frontPosition)) is { } frontStreet)
+                        {
+                            foreach (var band in neighborBands)
+                            {
+                                if (Vector2.Distance(band.Outward, frontStreet.Facing) < 0.01f)
+                                {
+                                    neighborStreet = band;
+                                    break;
+                                }
+                            }
+                        }
                     }
                     catch
                     {
                     }
 
-                    var placement = PlaceNeighbor(neighbor.CellX, neighbor.CellY, lotWidth, lotHeight, activeStreet,
-                        streets.Rows, streets.Columns, neighborSize, neighborSize, neighborStreet, neighborBounds);
+                    (int Turns, Vector2 Offset, float ElevationOffset) placement;
+                    if (layout is not null && neighbor.MapPosition is { } mapPosition)
+                    {
+                        if (PlaceOnMap(layout, mapPosition, layout.LotWidth, layout.LotHeight, activeStreet, neighborSize, neighborSize, neighborStreet, neighborBounds, neighborAllBands, neighbor.House) is not { } onMap)
+                            return;
+                        placement = onMap;
+                    }
+                    else
+                    {
+                        placement = PlaceNeighbor(neighbor.CellX, neighbor.CellY, lotWidth, lotHeight, activeStreet,
+                            streets.Rows, streets.Columns, neighborSize, neighborSize, neighborStreet, neighborBounds);
+                    }
                     int neighborOrientation = (cameraOrientation + placement.Turns) % 4;
 
                     int stories = Math.Clamp(SimsSimulation.SceneExporter.Stories(lot, world), 1, LotScene.MaxSupportedStories);
@@ -183,6 +295,16 @@ internal sealed partial class LotThumbnailGenerator
                     float depthShift = (delta.X + delta.Y - placement.ElevationOffset * 0.02f) * 0.003f;
                     projectedDelta.Y += placement.ElevationOffset;
 
+                    Vector4? footprint = null;
+                    if (neighborBounds is { } lotBounds)
+                    {
+                        var a = Turn(new Vector2(lotBounds.MinX, lotBounds.MinY), placement.Turns) + placement.Offset;
+                        var b = Turn(new Vector2(lotBounds.MaxX + 1, lotBounds.MaxY + 1), placement.Turns) + placement.Offset;
+                        var min = Vector2.Min(a, b);
+                        var max = Vector2.Max(a, b);
+                        footprint = new Vector4(min.X, min.Y, max.X, max.Y);
+                    }
+
                     LotSurroundings.NeighborGround? ground = null;
                     if (neighbor.House is >= 40 and <= 48 && neighborBounds is { } bounds)
                     {
@@ -203,7 +325,7 @@ internal sealed partial class LotThumbnailGenerator
                         new Vector2(originX, originY) + projectedDelta,
                         depthShift,
                         placement.ElevationOffset,
-                        neighbor.Community || homes.Contains(neighbor.House), ground);
+                        occupied, ground) { CacheFile = cacheFile, Footprint = footprint, Offset = placement.Offset };
                 }
                 catch (Exception ex)
                 {
@@ -426,6 +548,146 @@ internal sealed partial class LotThumbnailGenerator
         return (turns, offset, own.Elevation - street.Elevation);
     }
 
+    private sealed record Candidate(int House, int CellX, int CellY, string HousePath, bool Community, Vector2? MapPosition);
+
+    // The most lots of the town drawn round the active lot (View Distance high draws them all).
+    private const int TownLots = 100;
+
+    // Places a lot where the neighborhood map has it: turned so its street faces the nearest street of the map,
+    // and moved across that street so the two lie on one line. Null when it would cover the active lot.
+    internal static (int Turns, Vector2 Offset, float ElevationOffset)? PlaceOnMap(NeighborhoodLayout layout, Vector2 mapPosition,
+        int lotWidth, int lotHeight, StreetBand? activeStreet, int neighborWidth, int neighborHeight, StreetBand? neighborStreet,
+        (int MinX, int MinY, int MaxX, int MaxY)? bounds, IReadOnlyList<StreetBand>? allBands = null, int logHouse = -1)
+    {
+        Vector2 center = layout.MapToWorld(mapPosition);
+        var near = layout.NearestStreet(center);
+        // A lot with one street of its own can still sit on a corner of the town: of the town streets round it,
+        // its front is the one lying as far from its middle as its own street does (the nearest one can be the
+        // street along its side).
+        if ((allBands is null || allBands.Count <= 1) && neighborStreet is { } single)
+        {
+            float expected = MathF.Abs(single.Center - (single.Outward.X != 0f ? neighborWidth : neighborHeight) * 0.5f);
+            float bestError = float.MaxValue;
+            foreach (var dir in new[] { new Vector2(1, 0), new Vector2(-1, 0), new Vector2(0, 1), new Vector2(0, -1) })
+            {
+                bool dirIsX = dir.X != 0f;
+                float sign = dirIsX ? dir.X : dir.Y;
+                float at = Along(center, dirIsX) + sign * expected;
+                if (layout.StreetLineNear(dirIsX ? new Vector2(at, center.Y) : new Vector2(center.X, at), dirIsX, 14f) is not float found)
+                    continue;
+                float distance = (found - Along(center, dirIsX)) * sign;
+                if (distance <= 0f)
+                    continue;
+                float error = MathF.Abs(distance - expected);
+                // A lot's own file is laid out the way the town is, so when two streets fit about as well (a corner
+                // with both streets as far away), the one on the side its own street is on wins.
+                if (Vector2.Distance(dir, single.Outward) < 0.01f)
+                    error -= 4f;
+                if (error < bestError)
+                {
+                    bestError = error;
+                    near = (dir, found);
+                }
+            }
+        }
+        // A corner lot can face the nearest street with either of its streets, but only one way also puts its
+        // other street on the town street round the corner: that one is its front (the other turns it sideways).
+        if (allBands is { Count: > 1 } && near is { } corner)
+        {
+            int bestScore = -1;
+            StreetBand? best = neighborStreet;
+            foreach (var candidate in allBands)
+            {
+                int t = 0;
+                while (t < 4 && Vector2.Distance(Turn(candidate.Outward, t), corner.Facing) > 0.01f)
+                    t++;
+                if (t == 4)
+                    continue;
+                int score = 0;
+                foreach (var other in allBands)
+                {
+                    if (other == candidate)
+                        continue;
+                    Vector2 side = Turn(other.Outward, t);
+                    bool sideIsX = side.X != 0f;
+                    // The town street must lie about as far from the lot's middle as that street of the lot does,
+                    // not past a whole other lot on that side.
+                    float expected = MathF.Abs(other.Center - (other.Outward.X != 0f ? neighborWidth : neighborHeight) * 0.5f);
+                    float sideCenter = Along(center, sideIsX) + (sideIsX ? side.X : side.Y) * expected;
+                    if (layout.StreetLineNear(sideIsX ? new Vector2(sideCenter, center.Y) : new Vector2(center.X, sideCenter), sideIsX, 14f) is float sideLine &&
+                        (sideLine - Along(center, sideIsX)) * (sideIsX ? side.X : side.Y) > 0f)
+                        score++;
+                }
+                if (score > bestScore || (score == bestScore && neighborStreet is { } given && given == candidate))
+                {
+                    bestScore = score;
+                    best = candidate;
+                }
+            }
+            neighborStreet = best;
+        }
+        int turns = 0;
+        if (neighborStreet is { } own && near is { } street)
+        {
+            while (turns < 4 && Vector2.Distance(Turn(own.Outward, turns), street.Facing) > 0.01f)
+                turns++;
+            turns %= 4;
+        }
+
+        (Vector2 Min, Vector2 Max) TurnedRect(float x0, float y0, float x1, float y1)
+        {
+            var corners = new[] { new Vector2(x0, y0), new Vector2(x1, y0), new Vector2(x0, y1), new Vector2(x1, y1) }
+                .Select(c => Turn(c, turns)).ToArray();
+            return (new Vector2(corners.Min(c => c.X), corners.Min(c => c.Y)), new Vector2(corners.Max(c => c.X), corners.Max(c => c.Y)));
+        }
+
+        var lotRect = TurnedRect(0, 0, neighborWidth, neighborHeight);
+        Vector2 offset = center - (lotRect.Min + lotRect.Max) * 0.5f;
+        float elevation = 0f;
+        if (neighborStreet is { } ownStreet && near is { } line)
+        {
+            bool normalIsX = line.Facing.X != 0f;
+            Vector2 ownStreetPoint = ownStreet.Outward.X != 0f ? new Vector2(ownStreet.Center, 0f) : new Vector2(0f, ownStreet.Center);
+            float snapped = line.Line - Along(Turn(ownStreetPoint, turns), normalIsX);
+            // Only a short move: a lot far from any street keeps the map's position.
+            if (MathF.Abs(snapped - Along(offset, normalIsX)) <= 20f)
+                offset = normalIsX ? new Vector2(snapped, offset.Y) : new Vector2(offset.X, snapped);
+            if (activeStreet is { } active)
+                elevation = ownStreet.Elevation - active.Elevation;
+        }
+
+        // Each of the lot's other streets (a lot between two streets, on a corner) also sits on the town street
+        // running its way, so the lot meets both sidewalks.
+        if (allBands is { Count: > 1 })
+        {
+            foreach (var band in allBands)
+            {
+                if (neighborStreet is { } main && main == band)
+                    continue;
+                Vector2 turnedOut = Turn(band.Outward, turns);
+                bool bandNormalIsX = turnedOut.X != 0f;
+                Vector2 bandPoint = band.Outward.X != 0f ? new Vector2(band.Center, 0f) : new Vector2(0f, band.Center);
+                float bandLine = Along(Turn(bandPoint, turns), bandNormalIsX) + Along(offset, bandNormalIsX);
+                Vector2 probe = bandNormalIsX ? new Vector2(bandLine, center.Y) : new Vector2(center.X, bandLine);
+                if (layout.StreetLineNear(probe, bandNormalIsX, 12f) is float streetLine)
+                    offset = bandNormalIsX ? new Vector2(offset.X + streetLine - bandLine, offset.Y) : new Vector2(offset.X, offset.Y + streetLine - bandLine);
+            }
+        }
+
+        var buildRect = bounds is { } b ? TurnedRect(b.MinX, b.MinY, b.MaxX + 1, b.MaxY + 1) : lotRect;
+        Vector2 min = buildRect.Min + offset;
+        Vector2 max = buildRect.Max + offset;
+        // The active lot starts at the layout's origin (past the town ring on an Open World grid).
+        int o = layout.Origin;
+        // Lots next to each other on the map can share a strip of their unused edge (two lots of 50 tiles 41 tiles
+        // apart): only a neighbor that reaches well into the open lot is left out.
+        float overlapX = MathF.Min(max.X, o + lotWidth - 1) - MathF.Max(min.X, o + 1);
+        float overlapY = MathF.Min(max.Y, o + lotHeight - 1) - MathF.Max(min.Y, o + 1);
+        if (overlapX > 0f && overlapY > 0f && MathF.Min(overlapX, overlapY) > 12f)
+            return null;
+        return (turns, offset, elevation);
+    }
+
     // The part of a neighbor's lot that is drawn: its buildable tiles, without its own street.
     private static (int MinX, int MinY, int MaxX, int MaxY)? BuildableBounds(IffFile lot, int width, int height)
     {
@@ -492,7 +754,34 @@ internal sealed partial class LotThumbnailGenerator
     }
 
     // Main thread only: renders one prepared neighbor and builds its color and depth images.
-    internal Task<NeighborLotImage?> RenderNeighborLotAsync(NeighborLotJob job, int quality, bool bakedShadows)
+    // Open World: a neighbor lot open beside the active one sends pictures of its live world (see the server's
+    // "neighborScene"); each is placed exactly as that lot's still picture was.
+    internal static NeighborLotJob? LiveNeighborJob(NeighborLotImage still, string scenePath, int cameraOrientation, int lotWidth, int lotHeight)
+    {
+        (object prepared, LotScene scene) = LotRenderer.PrepareSceneForThumbnail(scenePath);
+        if (scene.OriginX is not float originX || scene.OriginY is not float originY)
+            return null;
+        int neighborWidth = scene.LotWidth ?? LotFloors.Size;
+        int neighborHeight = scene.LotHeight ?? LotFloors.Size;
+        int neighborOrientation = (cameraOrientation + still.Turns) % 4;
+        var camera = Enum.IsDefined(typeof(LotCamera), cameraOrientation) ? (LotCamera)cameraOrientation : LotCamera.TopLeft;
+        var neighborCamera = (LotCamera)neighborOrientation;
+        Vector2 activeCorner = camera.CameraPoint(still.Offset, new Vector2(lotWidth, lotHeight));
+        Vector2 neighborCorner = neighborCamera.CameraPoint(Vector2.Zero, new Vector2(neighborWidth, neighborHeight));
+        Vector2 delta = activeCorner - neighborCorner;
+        var projectedDelta = new Vector2((delta.X - delta.Y) * 32f, (delta.X + delta.Y) * 16f);
+        float depthShift = (delta.X + delta.Y - still.Elevation * 0.02f) * 0.003f;
+        projectedDelta.Y += still.Elevation;
+        return new NeighborLotJob(still.House, 0, 0, still.Turns, prepared, scenePath, scene.Width, scene.Height,
+            new Vector2(originX, originY) + projectedDelta, depthShift, still.Elevation, true, still.Ground)
+        {
+            Footprint = still.Footprint,
+            Offset = still.Offset,
+        };
+    }
+
+    internal Task<NeighborLotImage?> RenderNeighborLotAsync(NeighborLotJob job, int quality, bool bakedShadows,
+        (float Scale, LotZoom Zoom)? settings = null)
     {
         if (_disposed)
             return Task.FromResult<NeighborLotImage?>(null);
@@ -513,7 +802,7 @@ internal sealed partial class LotThumbnailGenerator
         }
 
         _renderer.ShadowsEnabled = bakedShadows;
-        (float scale, LotZoom zoom) = NeighborRenderSettings(quality);
+        (float scale, LotZoom zoom) = settings ?? NeighborRenderSettings(quality);
         _renderer.InstallPreparedThumbnailScene(job.PreparedScene, job.ScenePath);
         int wantW = Math.Clamp((int)MathF.Ceiling(job.SceneWidth * scale) + NeighborRenderMargin * 2, 16, 4096);
         int wantH = Math.Clamp((int)MathF.Ceiling(job.SceneHeight * scale) + NeighborRenderMargin * 2, 16, 4096);
@@ -569,11 +858,17 @@ internal sealed partial class LotThumbnailGenerator
         for (int i = 0; i < depths.Length; i++)
             depths[i] = depths[i] == 0f ? 1f : (depths[i] - near) / (far - near) * (254f / 255f);
 
-        AppLog.Info($"Neighbor lots: house {job.House} picture {width}x{height} at scale {scale:0.##}, " +
+        AppLog.Info($"Neighbor lots: house {job.House} picture {width}x{height} at scale {scale:0.##}, elevation {job.Elevation:0.#} depth shift {job.DepthShift:0.####}, " +
             $"{translucent * 100.0 / Math.Max(1, width * height):0.#}% half-transparent pixels");
-        if (Environment.GetEnvironmentVariable("SIMS_DUMP_NEIGHBOR_LOTS") == "1")
+        if (Environment.GetEnvironmentVariable("SIMS_DUMP_NEIGHBOR_LOTS") == "1" || DumpNeighborPictures)
             DumpNeighborPicture(job.House, quality, cropped, width, height);
-        return new NeighborLotImage(job.House, width, height, scale, cropped, depthBytes, projectedX, projectedY, near, far, job.Ground);
+        return new NeighborLotImage(job.House, width, height, scale, cropped, depthBytes, projectedX, projectedY, near, far, job.Ground)
+        {
+            Footprint = job.Footprint,
+            Offset = job.Offset,
+            Turns = job.Turns,
+            Elevation = job.Elevation,
+        };
     }
 
     private static float NearestSolidDepth(ReadOnlySpan<float> depth, int width, int height, int x, int y)
@@ -598,6 +893,9 @@ internal sealed partial class LotThumbnailGenerator
     }
 
     // Saves the last picture of each neighbor next to the game's logs, to check what was drawn.
+    // Diagnostics: every lot picture is also written to logs/neighbor-lots (house, elevation, depth shift logged).
+    internal static bool DumpNeighborPictures = false;
+
     private static void DumpNeighborPicture(int house, int quality, byte[] premultiplied, int width, int height)
     {
         byte[] copy = (byte[])premultiplied.Clone();

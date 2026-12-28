@@ -18,7 +18,7 @@ namespace SimsSimulation;
 
 internal static partial class SceneExporter
 {
-    internal const int Size = 64;
+    internal static int Size => global::SimsEngine.World.LotGrid.Size;
 
     private static readonly ConcurrentDictionary<string, bool> speechBuffersCache = new(StringComparer.Ordinal);
 
@@ -500,7 +500,7 @@ internal static partial class SceneExporter
             var roofs = new LotRoofCoverage?[maxRoofLevel + 1];
             var rooms = new RoomMap?[maxRoofLevel + 1];
             var roofableRooms = new HashSet<ushort>?[maxRoofLevel + 1];
-            var terrain = ReadArray(lot, 0) is { Rows: Size, Width: Size, ElementSize: 4 }
+            var terrain = ReadArray(lot, 0) is { ElementSize: 4 } terrainArray && terrainArray.Rows == Size && terrainArray.Width == Size
                 ? LotTerrain.Read(lot)
                 : null;
             if (terrain is not null)
@@ -739,7 +739,8 @@ internal static partial class SceneExporter
         int[]? FloorRooms = null,
         float[]? FloorLifts = null,
         CutawaySceneDelta? Delta = null,
-        float TerrainFrost = 0f);
+        float TerrainFrost = 0f,
+        int LotOrigin = 0);
 
     internal sealed record CutawaySceneDelta(
         long BaseRevision,
@@ -837,6 +838,10 @@ internal static partial class SceneExporter
 
     internal static bool FrameHasPixels(int width, int height) => width > 0 && height > 0;
 
+    // A neighbor's live layer is laid over the open lot by depth, so its ground floors need a real one (the open
+    // lot draws them flat, under everything, with no depth of their own).
+    [ThreadStatic] internal static bool GroundFloorDepth;
+
     internal static bool HasFloorArtwork(ushort pattern) =>
         pattern is not (0 or 0xff);
 
@@ -883,12 +888,12 @@ internal static partial class SceneExporter
         byte styleSide0,
         byte styleSide1,
         byte? diagonalStyle = null,
-        int stride = Size,
+        int stride = -1, // -1: the world grid size
         bool[]? cutawayMask = null)
     {
         if (segments == 0) return;
         var diagStyle = diagonalStyle ?? styleSide1;
-        var s = stride > 0 ? stride : (junctions.Length >= lotSize * lotSize ? lotSize : Size);
+        var s = stride > 0 ? stride : stride == -1 ? Size : (junctions.Length >= lotSize * lotSize ? lotSize : Size);
 
         bool CutawayEdge(int otherX, int otherY) =>
             cutawayMask is not null &&

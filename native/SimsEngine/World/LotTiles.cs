@@ -30,7 +30,7 @@ public sealed class LotTiles
     internal short? PaddedLotSize()
     {
         if (grids[0] is not { } ground) return null;
-        const int stride = LotWalls.Size;
+        int stride = LotWalls.Size;
         bool Active(int x, int y) => (ground.Element(x, y)[0] & ~0x20) != 0;
 
         int size = 0;
@@ -91,7 +91,7 @@ public sealed class LotTiles
     }
 
     public bool Dug(int x, int y) =>
-        x is >= 0 and < LotWalls.Size && y is >= 0 and < LotWalls.Size &&
+        (x >= 0 && x < LotWalls.Size) && (y >= 0 && y < LotWalls.Size) &&
         grids[LotGeometry.BasementLevel - 1] is { } grid && (grid.Element(x, y)[0] & DugFlag) != 0;
 
     public static int BuiltStories(IffFile lot, IEnumerable<XObject>? objects = null)
@@ -144,7 +144,7 @@ public sealed class LotTiles
             templateShape = LotArray.CreateEmpty(LotWalls.Size, LotWalls.Size, 1);
 
         var existingFlag1 = lot.Find(arryType, 8) is { } chunk8 &&
-                            LotArray.Read(lot, chunk8) is { Rows: LotWalls.Size, Width: LotWalls.Size, ElementSize: 1 } arr8
+                            LotArray.Read(lot, chunk8) is { ElementSize: 1 } arr8 && arr8.Rows == LotWalls.Size && arr8.Width == LotWalls.Size
             ? arr8
             : null;
 
@@ -327,7 +327,7 @@ public sealed class LotTiles
         var flagsId = FlagsChunkId(LotGeometry.BasementLevel);
         var data = new byte[LotWalls.Size * LotWalls.Size];
         if (lot.Find(arryType, flagsId) is { } chunk &&
-            LotArray.Read(lot, chunk) is { Rows: LotWalls.Size, Width: LotWalls.Size, ElementSize: 1 } existing)
+            LotArray.Read(lot, chunk) is { ElementSize: 1 } existing && existing.Rows == LotWalls.Size && existing.Width == LotWalls.Size)
         {
             for (var x = 0; x < LotWalls.Size; x++)
             for (var y = 0; y < LotWalls.Size; y++)
@@ -335,7 +335,7 @@ public sealed class LotTiles
         }
         foreach (var (x, y) in tiles)
         {
-            if (x is < 0 or >= LotWalls.Size || y is < 0 or >= LotWalls.Size) continue;
+            if ((x < 0 || x >= LotWalls.Size) || (y < 0 || y >= LotWalls.Size)) continue;
             data[x * LotWalls.Size + y] = dug ? (byte)(data[x * LotWalls.Size + y] | DugFlag | 1) : (byte)0;
         }
         var body = LotArray.CreateEmpty(LotWalls.Size, LotWalls.Size, 1).ToChunkData(data, 1);
