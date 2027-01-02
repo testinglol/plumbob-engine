@@ -1,3 +1,5 @@
+#include "simDepth.glsl"
+
 uvec2 lampsAt(vec2 pixel) {
     ivec2 tile = clamp(ivec2(pixel * (32.0 / ambient.extent.xy)), ivec2(0), ivec2(31));
     return ambient.lampAxes[tile.x].xy & ambient.lampAxes[tile.y].zw;
@@ -18,10 +20,7 @@ float dynamicSimOccInterval(vec2 wp, vec2 wSize, float kMin, float kMax, float p
     vec4 wFront = textureGather(worldDepthMap, uv);
     if (min(min(wFront.x, wFront.y), min(wFront.z, wFront.w)) >= 0.9999) return 0.0;
     vec4 wBack = textureGather(worldBackDepthMap, uv);
-    vec4 valid = step(wFront, vec4(0.9999)) * step(vec4(0.0001), wBack);
-    vec4 fKey = (0.62 - wFront) / 0.003;
-    vec4 bKey = (0.62 - wBack) / 0.003;
-    vec4 inSim = valid * smoothstep(-pad, 0.05, fKey - kMin) * smoothstep(-pad, 0.05, kMax - bKey);
+    vec4 inSim = simSpanOcc(wFront, wBack, kMin, kMax, pad, 0.05);
     vec2 f = fract(wp - 0.5);
     return mix(mix(inSim.w, inSim.z, f.x), mix(inSim.x, inSim.y, f.x), f.y);
 }

@@ -86,7 +86,7 @@ public static class NeighborhoodExport
         var profile = Path.Combine(storageRoot, "runtime", "profiles", profileId);
         if (key is not null &&
             TryGetCached(key, out var hit) &&
-            hit.Fingerprint.SequenceEqual(Fingerprint(profile)) &&
+            hit.Fingerprint.SequenceEqual(Fingerprint(profile, content.Root)) &&
             File.Exists(hit.Manifest))
         {
             return (hit.Session, hit.Manifest);
@@ -138,7 +138,8 @@ public static class NeighborhoodExport
                         storageRoot,
                         mount,
                         includeRenderScenes: includeWebScenes,
-                        packOverlay: packOverlay);
+                        packOverlay: packOverlay,
+                        familyImportGameRoot: content.Root);
                 }
                 finally
                 {
@@ -177,7 +178,7 @@ public static class NeighborhoodExport
         // Fingerprint after export so files written by export do not bust the cache.
         if (key is not null)
         {
-            Store(key, new Cached(session, manifest, Fingerprint(profile)));
+            Store(key, new Cached(session, manifest, Fingerprint(profile, content.Root)));
         }
 
         return (session, manifest);
@@ -199,7 +200,7 @@ public static class NeighborhoodExport
         var key = CacheKey(content, workspace, storageRoot, mode, profileId, neighborhood, includeWebScenes);
         var profile = Path.Combine(storageRoot, "runtime", "profiles", profileId);
         if (!TryGetCached(key, out var hit) ||
-            !hit.Fingerprint.SequenceEqual(Fingerprint(profile)) ||
+            !hit.Fingerprint.SequenceEqual(Fingerprint(profile, content.Root)) ||
             !File.Exists(hit.Manifest))
         {
             return null;
@@ -227,7 +228,7 @@ public static class NeighborhoodExport
         var storageRoot = dataRoot ?? workspace;
         var key = CacheKey(content, workspace, storageRoot, mode, profileId, neighborhood, includeWebScenes);
         var profile = Path.Combine(storageRoot, "runtime", "profiles", profileId);
-        Store(key, new Cached(session, manifest, Fingerprint(profile)));
+        Store(key, new Cached(session, manifest, Fingerprint(profile, content.Root)));
     }
 
     public static void InvalidateCache()
@@ -293,7 +294,7 @@ public static class NeighborhoodExport
         return string.Join('\n', parts);
     }
 
-    private static string[] Fingerprint(string profile)
+    private static string[] Fingerprint(string profile, string gameRoot)
     {
         if (!Directory.Exists(profile))
         {
@@ -306,7 +307,12 @@ public static class NeighborhoodExport
         var entries = new List<string>();
         try
         {
-            foreach (var file in Directory.EnumerateFiles(profile, "*", SearchOption.AllDirectories))
+            var installationImport = SimsSimulation.NeighborhoodEdits.InstallationImportDirectory(gameRoot);
+            var files = Directory.EnumerateFiles(profile, "*", SearchOption.AllDirectories);
+            if (Directory.Exists(installationImport))
+                files = files.Concat(Directory.EnumerateFiles(installationImport, "*",
+                    new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 }));
+            foreach (var file in files)
             {
                 var fullPath = Path.GetFullPath(file);
                 if (fullPath.StartsWith(webPagesPrefix, pathComparison))

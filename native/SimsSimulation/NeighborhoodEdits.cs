@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using SimsEngine.Content;
 using SimsEngine.Formats;
@@ -721,7 +722,8 @@ internal static class NeighborhoodEdits
         return new { deleted = familyId };
     }
 
-    internal sealed record ImportCandidateEntry(string File, string FullPath, string FamilyName, int House, string[] Members);
+    internal sealed record ImportCandidateEntry(string File, string FullPath, string FamilyName, int House, string[] Members,
+        bool FromInstallation);
 
     private sealed record ParsedMember(short OldId, string Name, string Bio, IffChunk BodyChunk, StringTable BodyTable,
         IffChunk? CtssChunk, Neighbor? Record, bool IsPet, bool IsDog, bool IsChild, bool IsFemale, string Skin);
@@ -733,18 +735,21 @@ internal static class NeighborhoodEdits
     private const uint TemplatePersonGuid = 0x7FD96B54, TemplateCatGuid = 0x7BEA0977, TemplateDogGuid = 0x4A70DF92;
     internal const ushort StrayFamilyId = 4000;
 
+    internal static string InstallationImportDirectory(string gameRoot) => Path.Combine(gameRoot, "UserData", "Import");
+
+    private static string ImportReceipt(string profile, IffFile iff) =>
+        Path.Combine(profile, ".family-imports", Convert.ToHexString(SHA256.HashData(iff.Bytes.Span)));
+
     internal static (ImportCandidateEntry[] Candidates, bool Enabled) EnumerateImportCandidates(
         string userPath, string? profile = null, string? gameRoot = null, byte language = 1)
     {
         var candidateFolders = new List<string> { Path.Combine(userPath, "Import") };
+        var profileRoot = profile ?? Path.GetDirectoryName(Path.GetFullPath(userPath))!;
         if (!string.IsNullOrEmpty(profile))
-            candidateFolders.Add(Path.Combine(profile, "UserData", "Import"));
-        if (!Directory.Exists(userPath) &&
-            (string.IsNullOrEmpty(profile) || !Directory.Exists(Path.Combine(profile, "UserData"))) &&
-            !string.IsNullOrEmpty(gameRoot))
-        {
-            candidateFolders.Add(Path.Combine(gameRoot, "UserData", "Import"));
-        }
+            candidateFolders.Add(Path.Combine(profileRoot, "UserData", "Import"));
+        var installationFolder = string.IsNullOrEmpty(gameRoot) ? null : Path.GetFullPath(InstallationImportDirectory(gameRoot));
+        if (installationFolder is not null)
+            candidateFolders.Add(installationFolder);
 
         var folders = candidateFolders
             .Where(Directory.Exists)
@@ -758,26 +763,31 @@ internal static class NeighborhoodEdits
         var list = new List<ImportCandidateEntry>();
         foreach (var folder in folders)
         {
-            foreach (var file in Directory.EnumerateFiles(folder, "*.*", SearchOption.TopDirectoryOnly)
+            bool fromInstallation = string.Equals(folder, installationFolder, StringComparison.OrdinalIgnoreCase);
+            foreach (var file in Directory.EnumerateFiles(folder, "*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 })
                          .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
             {
                 var ext = Path.GetExtension(file).ToLowerInvariant();
-                if (ext is ".fam" or ".rdt" or ".cmt" or ".pub")
+                if (!fromInstallation && ext is (".fam" or ".rdt" or ".cmt" or ".pub"))
                     enabled = true;
                 if (ext is not (".fam" or ".rdt" or ".cmt")) continue;
                 var fileName = Path.GetFileName(file);
-                if (!seen.Add(fileName)) continue;
+                if (seen.Contains(fileName)) continue;
                 try
                 {
                     var parsed = ParseFam(file, language);
+                    if (fromInstallation && File.Exists(ImportReceipt(profileRoot, parsed.Iff))) continue;
+                    seen.Add(fileName);
+                    enabled = true;
                     list.Add(new ImportCandidateEntry(
                         fileName,
                         file,
                         parsed.FamilyName,
                         parsed.Family.HouseNumber,
-                        parsed.Members.Select(m => m.Name).ToArray()));
+                        parsed.Members.Select(m => m.Name).ToArray(),
+                        fromInstallation));
                 }
-                catch (Exception error) when (error is InvalidDataException or ResourceFormatException or IOException or EndOfStreamException or ArgumentException)
+                catch (Exception error) when (error is InvalidDataException or ResourceFormatException or IOException or EndOfStreamException or ArgumentException or UnauthorizedAccessException)
                 {
                 }
             }
@@ -790,7 +800,10 @@ internal static class NeighborhoodEdits
         var (candidates, _) = EnumerateImportCandidates(userPath, profile, game, language);
         if (index < 0 || index >= candidates.Length)
             throw new ArgumentException("There is no family to import at that position");
-        return ImportFile(candidates[index].FullPath, userPath, game, language);
+        var candidate = candidates[index];
+        ObjectRegistry? sharedRegistry = null;
+        return ImportFile(candidate.FullPath, userPath, game, ref sharedRegistry, language,
+            recordImport: true, fromInstallation: candidate.FromInstallation);
     }
 
     internal static object? ImportTutorialIfPresent(string userPath, string game, byte language = 1)
@@ -990,9 +1003,14 @@ internal static class NeighborhoodEdits
         return ImportFile(path, userPath, game, ref sharedRegistry, language, keepChunkId);
     }
 
-    internal static object ImportFile(string path, string userPath, string game, ref ObjectRegistry? sharedRegistry, byte language = 1, ushort? keepChunkId = null)
+    internal static object ImportFile(string path, string userPath, string game, ref ObjectRegistry? sharedRegistry, byte language = 1,
+        ushort? keepChunkId = null, bool recordImport = false, bool fromInstallation = false)
     {
         var parsed = ParseFam(path, language);
+        var profile = Path.GetDirectoryName(Path.GetFullPath(userPath))!;
+        var receipt = recordImport ? ImportReceipt(profile, parsed.Iff) : null;
+        if (fromInstallation && File.Exists(receipt))
+            throw new InvalidOperationException("This family has already been imported into this save profile.");
         var unleashed = Directory.Exists(Path.Combine(game, "ExpansionPack5"));
         var people = parsed.Members.Where(m => unleashed || !m.IsPet).ToArray();
         if (people.Length == 0)
@@ -1242,9 +1260,10 @@ internal static class NeighborhoodEdits
             ngh = ngh.WithChunkDataResized(ngbhChunk.Type, ngbhChunk.Id, updatedNgbhBytes);
         }
 
-        var profile = Directory.GetParent(userPath)!.FullName;
         writes.Add(new(Path.Combine(userPath, "Neighborhood.iff"), ngh.Bytes));
-        if (Path.GetFullPath(path).StartsWith(profile + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        if (receipt is not null)
+            writes.Add(new(receipt, ReadOnlyMemory<byte>.Empty));
+        if (!fromInstallation && Path.GetFullPath(path).StartsWith(profile + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             deletes.Add(path);
         AtomicSaveCommitter.Commit(profile, writes, deletes);
         foreach (var character in characters) registry.RegisterFile(character.File, character.Path);

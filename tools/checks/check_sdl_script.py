@@ -7105,6 +7105,20 @@ flows = {
         shot {shots}/import-family-1-done.png
         quit
     """,
+    "import-installed-family": """
+        autodismiss
+        waitfor neighborhood
+        waitfor quiet
+        autodismiss off
+        control Import Family
+        waitfor dialog 300
+        shot {shots}/import-installed-family-1-confirm.png
+        control Yes
+        waitfor neighborhood 1200
+        waitfor quiet
+        shot {shots}/import-installed-family-2-done.png
+        quit
+    """,
     "pets": """
         autodismiss
         waitfor neighborhood
@@ -8756,7 +8770,7 @@ def run(name, work):
             (plugin_state / "local.seasons.json").write_text(
                 json.dumps({"packVersion": "1.15.0", "stateVersion": 2, "values": {"day": "15", "seed": "42"}})
             )
-    if name in ("import-family", "pets", "select-family-credits"):
+    if name in ("import-family", "import-installed-family", "pets", "select-family-credits"):
         # User profiles are seeded from the base installation on first launch before imported families can
         # be placed.
         boot = work / "boot.script"
@@ -8773,6 +8787,21 @@ def run(name, work):
             for existing in imports.glob("*.FAM"):
                 existing.unlink()
             shutil.copyfile(game / "UserData/Tutorial.FAM", imports / "Imported.FAM")
+        if name == "import-installed-family":
+            for existing in imports.glob("*.FAM"):
+                existing.unlink()
+            installation = work / "installation"
+            installation_user = installation / "UserData"
+            (installation_user / "Import").mkdir(parents=True)
+            for source, target, exclude in ((game, installation, "UserData"),
+                                            (game / "UserData", installation_user, "Import")):
+                for entry in source.iterdir():
+                    if entry.name != exclude:
+                        (target / entry.name).symlink_to(entry.resolve(), target_is_directory=entry.is_dir())
+            source_family = game / "TemplateFamilyUnleashed/Kat_6.FAM"
+            installed_family = installation_user / "Import/Imported.FAM"
+            shutil.copyfile(source_family, installed_family)
+            arguments[1] = str(installation)
     if name == "phone-invite":
         boot = work / "boot.script"
         boot.write_text("autodismiss\nwaitfor neighborhood\nquit\n")
@@ -8841,7 +8870,7 @@ quit
     expected = [Path(line.split(maxsplit=1)[1]) for line in script.read_text().splitlines() if line.startswith("shot ")]
     before = {path: path.stat().st_mtime_ns for path in expected if path.exists()}
     started = time.time()
-    start = ["--neighborhood", "1"] if name in ("generations-create-toddler", "generations-create-elder", "pet-refill", "studio-music", "create-family", "neighborhood-cursors", "neighborhood-picker", "neighborhood-picker-bitmap", "import-family", "pets", "old-town-save", "rollover", "map-switch", "select-family-credits") else ["--house", "99" if name == "wave7-cloud-lot" else ("7" if name in ("fence-faces", "tutorial-flash", "tutorial-escape", "tutorial-escape-waiting", "tutorial-escape-welcome", "depth", "ground-walk", "walk-frames", "winter-clothing", "contact-shadows", "snowman-build", "snow-angel", "seasons-rink-buy") else "5")]
+    start = ["--neighborhood", "1"] if name in ("generations-create-toddler", "generations-create-elder", "pet-refill", "studio-music", "create-family", "neighborhood-cursors", "neighborhood-picker", "neighborhood-picker-bitmap", "import-family", "import-installed-family", "pets", "old-town-save", "rollover", "map-switch", "select-family-credits") else ["--house", "99" if name == "wave7-cloud-lot" else ("7" if name in ("fence-faces", "tutorial-flash", "tutorial-escape", "tutorial-escape-waiting", "tutorial-escape-welcome", "depth", "ground-walk", "walk-frames", "winter-clothing", "contact-shadows", "snowman-build", "snow-angel", "seasons-rink-buy") else "5")]
     if name in ("family-bin-move-in", "generations-create-teen", "cas-hair", "wardrobe", "wardrobe-bitmap"):
         start = ["--neighborhood", "1"]
     if name in ("upper-grid", "seasons-wallpaper"):
@@ -9177,6 +9206,15 @@ quit
             return f"repeat switches did not reuse exports: modes {modes}"
     if name == "import-family" and (imports / "Imported.FAM").exists():
         return "the family file is still in Import"
+    if name == "import-installed-family":
+        if not installed_family.exists() or installed_family.read_bytes() != source_family.read_bytes():
+            return "the original family file was changed"
+        exports = sorted((data / "runtime/sessions").glob("neighborhood-*/neighborhood.json"),
+                         key=lambda manifest: manifest.stat().st_mtime_ns)
+        if not exports or json.loads(exports[-1].read_text())["importEnabled"]:
+            return "the imported family is still offered"
+        if not any((data / "runtime/profiles/player/.family-imports").glob("*")):
+            return "the import was not recorded in the profile"
     if name == "pets" and list(imports.glob("*.FAM")):
         return f"Unleashed families left in Import: {sorted(path.name for path in imports.glob('*.FAM'))}"
     if name == "reset-tutorial":

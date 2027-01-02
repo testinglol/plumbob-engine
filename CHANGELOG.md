@@ -2,6 +2,15 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
+## [0.13.7] - 2027-01-02
+
+- **Import Family** finds households in the game installation’s `UserData/Import` folder even with an existing save profile. The original file stays in place and the same export is offered once per profile.
+- Sims who overlap on screen cast separate shadows. The space between them stays lit in sunlight and around lamps.
+- Packs can change career pay and promotion requirements. When two packs change the same value, the later-loaded pack takes priority.
+- The plugin API supports sessions and pack-managed neighborhoods. Pack-managed profile updates now wait for game saves to finish before writing.
+
+To update, replace only the app or the unzipped game folder. Keep the data folder listed under **Where your saves are**.
+
 ## [0.13.6] - 2027-01-02
 
 - Walk-by Sims can stop to finish a greeting before leaving.

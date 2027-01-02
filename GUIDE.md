@@ -166,11 +166,11 @@ To bring in a later save, drag its complete `UserData` or `UserData2` folder int
 
 ## Bring in a family
 
-1. Put a **copy** of the exported `.FAM` file in `runtime/profiles/player/UserData/Import` inside the Plumbob Engine folder. Create the `Import` folder if needed.
+1. Put the exported `.FAM` file in your game installation’s `UserData/Import` folder, or put a **copy** in `runtime/profiles/player/UserData/Import` inside the Plumbob Engine folder. Create the `Import` folder if needed.
 2. Open the neighborhood you want them in.
 3. Choose **Import Family**.
 
-This brings in one household and its house. For a house saved only as `HouseXX.iff`, bring in the whole neighborhood so the game can find its Sims.
+This brings in one household and its house. Plumbob Engine keeps the original file in the game installation and remembers the import in your save profile. For a house saved only as `HouseXX.iff`, bring in the whole neighborhood so the game can find its Sims.
 
 ## If something goes wrong
 
