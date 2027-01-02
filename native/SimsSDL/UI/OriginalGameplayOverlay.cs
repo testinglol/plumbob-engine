@@ -455,7 +455,7 @@ public sealed partial class OriginalGameplayOverlay
             _tabs[i].Place(layout, "tab." + TabAssets[i].ToLowerInvariant(), TabAssets[i], "UIGraphics/cpanel/Buttons/" + TabAssets[i] + ".bmp");
         for (int i = 0; i < OriginalGameplayLayout.MaxHouseholdPortraits; i++)
             layout.Place(PlumbobUI.FramedPortrait("sim" + i, "sim" + i), OriginalGameplayLayout.Portrait(i).OffsetBy(0, 33));
-        var title = OriginalGameplayLayout.NeedsHeaderOrigin(layout.Size.Width, _asianInventoryLayout);
+        var title = OriginalGameplayLayout.NeedsHeaderOrigin(layout.Size.Width);
         layout.Place(PlumbobUI.Label("heading", _strings.NeedsTitle) with { LabelStyle = new(10, Vertical: "top") { Tone = "bright" } }, new(title.X, title.Y + 33, 180, 16));
         for (int i = 0; i < OriginalGameplayLayout.Motives.Count; i++)
         {
@@ -1077,7 +1077,7 @@ public sealed partial class OriginalGameplayOverlay
                     _needsTitleImage = title;
                 }
 
-                var titlePoint = OriginalGameplayLayout.NeedsHeaderOrigin(_grid.Width, _asianInventoryLayout);
+                var titlePoint = OriginalGameplayLayout.NeedsHeaderOrigin(_grid.Width);
                 parts.Add(new Part(title, new CGRect(titlePoint.X, titlePoint.Y, title.Size.Width, title.Size.Height)));
                 var activeLabels = ((selected.Gender ?? 0) & 6) != 0 ? _petLabels : _labels;
                 for (int index = 0; index < activeLabels.Length; index++)
@@ -1272,9 +1272,9 @@ public sealed partial class OriginalGameplayOverlay
                     }
                 }
             }
-            else if (CurrentSubpanel == Subpanel.Interests && selected.Interests is { } interestValues && selected.Career is { } interestCareer)
+            else if (CurrentSubpanel == Subpanel.Interests && selected.Interests is { } interestValues)
             {
-                var indices = OriginalGameplayLayout.InterestIndices(interestCareer.Age);
+                var indices = selected.InterestIndices;
                 int capacity = StripInterestCapacity;
                 InterestPage = Math.Min(InterestPage, _grid.PageCount(indices.Count, capacity) - 1);
                 var title = Text(_strings.InterestsTitle(), _careerFont, Device);

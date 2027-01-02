@@ -253,12 +253,12 @@ public sealed partial class OriginalGameplayOverlay
 
     public void ChooseInterestPage(int page)
     {
-        if (CurrentSubpanel != Subpanel.Interests || State is not { } state || _resourceRoot is null || state.Selected?.Career is not { } career)
+        if (CurrentSubpanel != Subpanel.Interests || State is not { } state || _resourceRoot is null || state.Selected is not { HasHumanInterests: true } sim)
         {
             throw new ContentError("Invalid interest page");
         }
 
-        int pageCount = _grid.PageCount(OriginalGameplayLayout.InterestIndices(career.Age).Count, StripInterestCapacity);
+        int pageCount = _grid.PageCount(sim.InterestIndices.Count, StripInterestCapacity);
         if (page < 0 || page >= pageCount)
         {
             throw new ContentError("Invalid interest page");
@@ -761,9 +761,9 @@ public sealed partial class OriginalGameplayOverlay
                 }
             }
         }
-        else if (CurrentSubpanel == Subpanel.Interests && State?.Selected?.Career is { } career)
+        else if (CurrentSubpanel == Subpanel.Interests && State?.Selected is { HasHumanInterests: true } sim)
         {
-            var indices = OriginalGameplayLayout.InterestIndices(career.Age);
+            var indices = sim.InterestIndices;
             int capacity = StripInterestCapacity;
             int slot = 0;
             foreach (int interestIndex in indices.Skip(InterestPage * capacity).Take(capacity))
@@ -839,7 +839,7 @@ public sealed partial class OriginalGameplayOverlay
     public bool PageInterests(CGPoint point, CGSize canvas)
     {
         Prepare(canvas);
-        if (CurrentSubpanel != Subpanel.Interests || State?.Selected?.Career is not { } career)
+        if (CurrentSubpanel != Subpanel.Interests || State?.Selected is not { HasHumanInterests: true } sim)
         {
             return false;
         }
@@ -851,7 +851,7 @@ public sealed partial class OriginalGameplayOverlay
             if (Contains(Offset(InterestArrowRect(isNext), 0, offset), point))
             {
                 int page = InterestPage + (isNext ? 1 : -1);
-                if (page >= 0 && page * StripInterestCapacity < OriginalGameplayLayout.InterestIndices(career.Age).Count)
+                if (page >= 0 && page * StripInterestCapacity < sim.InterestIndices.Count)
                 {
                     ChooseInterestPage(page);
                 }
@@ -883,7 +883,7 @@ public sealed partial class OriginalGameplayOverlay
 
         var relationships = OriginalGameplayLayout.Relationships(state.Selected?.Relationships ?? [], RelationshipFilter);
         RelationshipPage = next.ResizedPage(RelationshipPage, previous.RelationshipCapacity, next.RelationshipCapacity, relationships.Count);
-        int interests = state.Selected?.Career is { } career ? OriginalGameplayLayout.InterestIndices(career.Age).Count : 0;
+        int interests = state.Selected?.InterestIndices.Count ?? 0;
         InterestPage = next.ResizedPage(InterestPage, previous.InterestCapacity, next.InterestCapacity, interests);
 
         try

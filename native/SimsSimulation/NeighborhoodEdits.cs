@@ -112,6 +112,7 @@ internal static class NeighborhoodEdits
         var all = ngh.OfType(ResourceType.Parse("FAMI"))
             .Where(c => c.Id != 0)
             .Select(c => (c.Id, Family: Family.Read(ngh, c)))
+            .Where(f => f.Family.Members.Count > 0)
             .ToArray();
         var active = all.FirstOrDefault(f => f.Family.HouseNumber == house && (f.Family.Flags & 1) != 0);
         if (active.Family is not null) return active;

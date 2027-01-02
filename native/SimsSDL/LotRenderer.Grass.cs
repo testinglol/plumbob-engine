@@ -174,7 +174,7 @@ public sealed partial class LotRenderer
     [StructLayout(LayoutKind.Sequential)]
     private unsafe struct Lawn
     {
-        public Vector4 Rect, Canvas, Wind, Sun, Tint, Season, Phase, OuterGrid;
+        public Vector4 Rect, Canvas, Wind, Sun, Tint, Season, Phase, OuterGrid, Rooms;
         public fixed uint Patches[GrassBatchSize];
     }
 
@@ -202,8 +202,10 @@ public sealed partial class LotRenderer
             SDL_BindGPUGraphicsPipeline(pass, GPU.Pipeline(GPUContext.Program.Grass, GPUContext.DepthMode.MeshEdge));
             nint terrain = buffer.Handle;
             SDL_BindGPUVertexStorageBuffers(pass, 0, &terrain, 1);
-            var binding = new SDL_GPUTextureSamplerBinding { texture = light.Handle, sampler = GPU.Sampler };
-            SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+            SDL_GPUTextureSamplerBinding* bindings = stackalloc SDL_GPUTextureSamplerBinding[2];
+            bindings[0] = new SDL_GPUTextureSamplerBinding { texture = light.Handle, sampler = GPU.Sampler };
+            bindings[1] = new SDL_GPUTextureSamplerBinding { texture = (_indoorCells ?? EmptyTransparent()).Handle, sampler = GPU.PixelSampler };
+            SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
             DrawGrass(command, pass, scene, draw);
             EncodeBuildPreviews(pass, command, viewport, canvas, SDL_GPU_SAMPLECOUNT_1);
         }
@@ -258,6 +260,7 @@ public sealed partial class LotRenderer
             Sun = new Vector4(sun, Math.Clamp(wetness, 0f, 1f), dense ? 2f : 1f),
             Tint = transform.Tint with { W = seasonal ? 1f : 0f },
             Season = new Vector4(turf, grid, stride),
+            Rooms = new Vector4(scene.LotWidth ?? 0, scene.LotHeight ?? 0, (int)scene.Camera, (int)_heightMargin),
         };
         clip = (clip - new Vector4(transform.Rect.X, transform.Rect.Y, transform.Rect.X, transform.Rect.Y)) / scale;
         _grassColorKey = (uint)HashCode.Combine(lawn.Wind, lawn.Sun, turf) | 1u;

@@ -1,9 +1,25 @@
 #version 450
 layout(set = 2, binding = 0) uniform sampler2D lightMap;
+layout(set = 2, binding = 1) uniform sampler2D indoorCells;
 layout(location = 0) in vec4 inColor;
 layout(location = 1) in vec4 inProfile;
 layout(location = 2) flat in vec2 inRoot;
+layout(location = 3) in vec2 inGround;
+layout(location = 4) flat in float inRoomRows;
 layout(location = 0) out vec4 color;
+
+bool coversIndoorGround() {
+    ivec2 at = ivec2(floor(inGround));
+    int columns = textureSize(indoorCells, 0).x;
+    if (columns <= 1 || at.x < 0 || at.x >= columns || at.y < 0 || at.y >= int(inRoomRows)) return false;
+    // Match PackIndoorCells and the camera-space floor halves used by lotSurface.glsl.
+    ivec3 cell = ivec3(texelFetch(indoorCells, at, 0).rgb * 255.0 + 0.5);
+    if (cell.r < 2) return false;
+    int halfTile = cell.b & 7;
+    vec2 uv = fract(inGround);
+    return halfTile == 0 || (halfTile == 1 && uv.x >= uv.y) || (halfTile == 2 && uv.x <= uv.y) ||
+        (halfTile == 3 && uv.x + uv.y <= 1.0) || (halfTile == 4 && uv.x + uv.y >= 1.0);
+}
 
 void main() {
     float t = inProfile.y;
@@ -15,7 +31,7 @@ void main() {
     width *= inColor.a;
     float coverage = 1.0 - smoothstep(width - aa, width + aa, x);
     coverage *= clamp((1.0 - t) * 32.0, 0.0, 1.0);
-    if (coverage <= 0.005) discard;
+    if (coverage <= 0.005 || coversIndoorGround()) discard;
     vec3 light = vec3(1.0);
     ivec2 size = textureSize(lightMap, 0);
     if (size.x > 1) {

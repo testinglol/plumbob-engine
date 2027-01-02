@@ -1502,7 +1502,7 @@ public sealed partial class LotRenderer : IDisposable
             return false;
         }
 
-        return Level1FloorsEqual(previous.Meshes, next.Meshes);
+        return Level1FloorsEqual(previous, next);
     }
 
     private static bool ReadOnlyListSequenceEqual<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b)
@@ -1518,8 +1518,10 @@ public sealed partial class LotRenderer : IDisposable
         return true;
     }
 
-    private static bool Level1FloorsEqual(IReadOnlyList<LotScene.Mesh>? a, IReadOnlyList<LotScene.Mesh>? b)
+    private static bool Level1FloorsEqual(LotScene previous, LotScene next)
     {
+        var a = previous.Meshes;
+        var b = next.Meshes;
         int ac = a?.Count ?? 0;
         int bc = b?.Count ?? 0;
         int ai = 0;
@@ -1530,7 +1532,8 @@ public sealed partial class LotRenderer : IDisposable
             while (bi < bc && !(b![bi].Floor is not null && (b[bi].Level ?? 1) == 1)) bi++;
             if (ai >= ac || bi >= bc)
                 return ai >= ac && bi >= bc;
-            if (!Equals(a![ai].Floor, b![bi].Floor))
+            if (!Equals(a![ai].Floor, b![bi].Floor) ||
+                IsLawnBorderFloor(a[ai], previous.Lighting) != IsLawnBorderFloor(b[bi], next.Lighting))
                 return false;
             ai++;
             bi++;

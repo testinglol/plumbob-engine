@@ -581,6 +581,9 @@ public sealed record GameplayPanelState
         [JsonPropertyName("fame")]
         public GameplayPanelState.Fame? Fame { get; init; }
 
+        [JsonPropertyName("child")]
+        public bool? Child { get; init; }
+
         [JsonPropertyName("interests")]
         public IReadOnlyList<int>? Interests { get; init; }
 
@@ -648,8 +651,11 @@ public sealed record GameplayPanelState
             Interests is { Count: var count } &&
             count == OriginalGameplayLayout.Interests.Count &&
             PersonType is >= 0 and <= 1 &&
-            ((Gender ?? 0) & 6) == 0 &&
-            Career is not null;
+            ((Gender ?? 0) & 6) == 0;
+
+        [JsonIgnore]
+        public IReadOnlyList<int> InterestIndices =>
+            OriginalGameplayLayout.InterestIndices(Child ?? (Career?.Age is > 0 and < 18));
 
         [JsonIgnore]
         public bool HasHumanCareer =>
@@ -994,8 +1000,8 @@ public static partial class OriginalGameplayLayout
         "Toys", "Aliens", "Pets", "School", "Exercise", "Food", "Parties", "Style", "Charisma", "Health", "Romance",
     ];
 
-    public static IReadOnlyList<int> InterestIndices(int age) =>
-        age is > 0 and < 18
+    public static IReadOnlyList<int> InterestIndices(bool child) =>
+        child
             ? [8, 9, 10, 11, 4, 5, 6, 7]
             : [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18];
 

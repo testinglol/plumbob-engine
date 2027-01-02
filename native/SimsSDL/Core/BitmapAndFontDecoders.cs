@@ -1080,19 +1080,25 @@ public sealed class SimsBitmapFont
     {
         if (ch < 128 || Glyphs.ContainsKey(ch)) return null;
         if (ch <= 0x2122 && TryResolveGlyph(ch, out ushort mapped, out _) && mapped != '?') return null;
-        return ActiveTrueTypeFont is { } face && face.HasGlyph(ch) ? face : TrueTypeFont.Fallback(ch);
+        if (ActiveTrueTypeFont is { } face && face.HasGlyph(ch)) return face;
+        if (LegacyTrueTypeFont is { } legacy && legacy.HasGlyph(ch)) return legacy;
+        return TrueTypeFont.Fallback(ch);
     }
 
     private float FallbackScale(TrueTypeFont font) =>
         Math.Min(_capInkSpanPx / Math.Max(1f, font.CapInkSpanUnits), (float)LineHeight / font.UnitsPerEm);
 
-    private bool RenderMissingGlyph(char ch, int x, int margin, int scale, (byte R, byte G, byte B) color,
-        byte[] output, int width, int height)
+    private bool RenderMissingGlyph(string text, int index, int x, int margin, int scale,
+        (byte R, byte G, byte B) color, byte[] output, int width, int height)
     {
+        char ch = text[index];
         if (MissingGlyphFont(ch) is not { } font) return false;
         float size = FallbackScale(font) * scale;
-        font.RenderGlyph(ch, x, (margin + _capBottomPx) * scale + font.CapBottomUnits * size,
-            size, color, output, width, height, 0);
+        float baseline = (margin + _capBottomPx) * scale + font.CapBottomUnits * size;
+        var (dx, dy) = ThaiMarkPlacement.Offset(text, index, font);
+        if ((dx != 0 || dy != 0) && font.InkBounds(ch) is { } ink)
+            (dx, dy) = ThaiMarkPlacement.FitRaster(ink, dx, dy, x, baseline, size, width, height);
+        font.RenderGlyph(ch, x + dx * size, baseline - dy * size, size, color, output, width, height, 0);
         return true;
     }
 
@@ -1117,19 +1123,28 @@ public sealed class SimsBitmapFont
         if (character == 32)
             return SpaceAdvance;
         if (MissingGlyphFont(character) is { } face)
-            return (int)Math.Ceiling(face.AdvanceWidthUnits(character) * FallbackScale(face));
+        {
+            float advance = face.AdvanceWidthUnits(character) * FallbackScale(face);
+            return IsThai(character)
+                ? (int)Math.Round(advance, MidpointRounding.AwayFromZero)
+                : (int)Math.Ceiling(advance);
+        }
         return ResolveGlyph(character)?.Advance ?? SpaceAdvance;
     }
 
-    private TrueTypeFont? ActiveTrueTypeFont
-    {
-        get
-        {
-            bool useBold = _bold
-                || (_capInkSpanPx > 0f && _stemWidthPx / _capInkSpanPx >= 0.155f);
-            return useBold ? TrueTypeFont.DefaultBold : TrueTypeFont.DefaultRegular;
-        }
-    }
+    private static bool IsThai(ushort character) => character is >= 0x0E00 and <= 0x0E7F;
+
+    /// <summary>Replaces the system face, so tests can render with known glyph shapes.</summary>
+    internal TrueTypeFont? FaceOverride { get; init; }
+
+    private TrueTypeFont? ActiveTrueTypeFont =>
+        FaceOverride ?? (UseBoldFace ? TrueTypeFont.DefaultBold : TrueTypeFont.DefaultRegular);
+
+    private TrueTypeFont? LegacyTrueTypeFont =>
+        FaceOverride is null ? (UseBoldFace ? TrueTypeFont.SystemBold : TrueTypeFont.SystemRegular) : null;
+
+    private bool UseBoldFace =>
+        _bold || (_capInkSpanPx > 0f && _stemWidthPx / _capInkSpanPx >= 0.155f);
 
     private float TrueTypeErodePx(TrueTypeFont ttf)
     {
@@ -1143,10 +1158,30 @@ public sealed class SimsBitmapFont
 
     private const char SoftWordBreak = '\u200B';
 
-    private static string DisplayText(string text) =>
-        text.Contains('_') && text.Any(static ch => ch is >= 'ก' and <= '๛')
-            ? text.Replace('_', SoftWordBreak)
-            : text;
+    private static string DisplayText(string text)
+    {
+        if (!text.Contains('_') || !text.Any(static ch => ch is >= 'ก' and <= '๛'))
+            return text;
+
+        return string.Create(text.Length, text, static (span, source) =>
+        {
+            for (int i = 0; i < source.Length; i++)
+            {
+                if (source[i] != '_')
+                {
+                    span[i] = source[i];
+                    continue;
+                }
+
+                char previous = i > 0 ? source[i - 1] : '\0';
+                char next = i + 1 < source.Length ? source[i + 1] : '\0';
+                // Next to Latin or a digit a space separates the words; inside Thai it only allows a line break.
+                span[i] = (char.IsAsciiLetterOrDigit(previous) || char.IsAsciiLetterOrDigit(next)) && previous != ' ' && next != ' '
+                    ? ' '
+                    : SoftWordBreak;
+            }
+        });
+    }
 
     private int BitmapTextWidth(string text)
     {
@@ -1240,10 +1275,10 @@ public sealed class SimsBitmapFont
 
         byte[] output = new byte[width * height * 4];
         int cursor = margin;
-        foreach (char ch in text)
+        for (int index = 0; index < text.Length; index++)
         {
-            ushort character = ch;
-            if (character is not (32 or SoftWordBreak) && !RenderMissingGlyph(ch, cursor, margin, 1, color, output, width, height) &&
+            ushort character = text[index];
+            if (character is not (32 or SoftWordBreak) && !RenderMissingGlyph(text, index, cursor, margin, 1, color, output, width, height) &&
                 ResolveGlyph(character) is Glyph glyph)
             {
                 for (int y = 0; y < glyph.Height; y++)
@@ -1300,23 +1335,34 @@ public sealed class SimsBitmapFont
             throw new ContentError("Bitmap font label exceeds size limits");
 
         byte[] output = new byte[pixelW * pixelH * 4];
-        float scaleY = ttf is null ? 0 : _capInkSpanPx * HiDpiScale / Math.Max(1f, ttf.CapInkSpanUnits);
-        float baseline = (logicalMargin + _capBottomPx) * HiDpiScale + (ttf?.CapBottomUnits ?? 0) * scaleY;
-        float erode = ttf is null ? 0 : TrueTypeErodePx(ttf);
         int cursor = logicalMargin * HiDpiScale;
-        foreach (char ch in text)
+        for (int index = 0; index < text.Length; index++)
         {
-            if (ch is not (' ' or SoftWordBreak) && !RenderMissingGlyph(ch, cursor, logicalMargin, HiDpiScale, color, output, pixelW, pixelH) &&
+            char ch = text[index];
+            if (ch is not (' ' or SoftWordBreak) && !RenderMissingGlyph(text, index, cursor, logicalMargin, HiDpiScale, color, output, pixelW, pixelH) &&
                 TryResolveGlyph(ch, out ushort code, out Glyph glyph))
             {
-                uint mapped = ttf is null ? 0 : MapTrueTypeCode(ch, ttf);
-                if (ttf?.Metrics(mapped) is { HasInk: true } metrics && _glyphInk.TryGetValue(code, out var ink))
+                TrueTypeFont? face = ttf;
+                uint mapped = 0;
+                if (face is not null)
                 {
+                    mapped = MapTrueTypeCode(ch, face);
+                    if (!face.Metrics(mapped).HasInk)
+                    {
+                        face = LegacyTrueTypeFont;
+                        if (face is not null) mapped = MapTrueTypeCode(ch, face);
+                    }
+                }
+                if (face is not null && face.Metrics(mapped) is { HasInk: true } metrics && _glyphInk.TryGetValue(code, out var ink))
+                {
+                    float scaleY = _capInkSpanPx * HiDpiScale / Math.Max(1f, face.CapInkSpanUnits);
+                    float baseline = (logicalMargin + _capBottomPx) * HiDpiScale + face.CapBottomUnits * scaleY;
+                    float erode = TrueTypeErodePx(face);
                     float span = Math.Max(1, metrics.InkRightUnits - metrics.InkLeftUnits);
                     float scaleX = Math.Clamp((ink.Width * HiDpiScale + 2 * erode) / span, scaleY * 0.75f, scaleY * 1.25f);
                     float center = cursor + ink.Center * HiDpiScale;
                     float origin = center - (metrics.InkLeftUnits + metrics.InkRightUnits) * 0.5f * scaleX;
-                    ttf.RenderGlyph(mapped, origin, baseline, scaleY, color, output, pixelW, pixelH, erode, scaleX);
+                    face.RenderGlyph(mapped, origin, baseline, scaleY, color, output, pixelW, pixelH, erode, scaleX);
                 }
                 else
                 {

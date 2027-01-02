@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SimsEngine.Formats;
 using SimsEngine.Simulation;
 using SimsSDL;
@@ -61,6 +62,51 @@ public sealed class GameLanguageSettingsTests
         Assert.Equal(font.Rasterize("ภาษาไทย", 255, 255, 255).Rgba,
             font.Rasterize("ภาษา_ไทย", 255, 255, 255).Rgba);
         Assert.Equal("family_name", Assert.Single(font.WrappedLines("family_name", 500)));
+        Assert.Equal("เกม The Sims", Assert.Single(font.WrappedLines("เกม_The Sims", 500)));
+        Assert.Equal("ผสม 3 อย่าง", Assert.Single(font.WrappedLines("ผสม_3_อย่าง", 500)));
+        Assert.Equal(font.TextWidth("เกม The Sims"), font.TextWidth("เกม_The Sims"));
+    }
+
+    [InstalledFact]
+    public void ThaiInterfaceUsesBundledTranslationForUntranslatedText()
+    {
+        var game = TestGameLocator.Locate();
+        Assert.NotNull(game);
+        var content = new GameContent(game, languageCode: 19);
+        try
+        {
+            Assert.NotEqual("Summer", UiText.T("Summer"));
+            var strings = new OriginalUIStrings(content);
+            Assert.Equal(UiText.T("Cancel"), strings.Family(11, "Cancel"));
+            Assert.NotEqual("Cancel", strings.Family(11, "Cancel"));
+            var root = Assert.Single(OriginalPieNode.Build([new SimInteraction(0, 0, false, "Greet.../Hug")]));
+            Assert.Equal(UiText.T("Greet..."), root.Label);
+            Assert.NotEqual("Greet...", root.Label);
+            Assert.Equal(UiText.T("Hug"), Assert.Single(root.Children).Label);
+        }
+        finally
+        {
+            UiText.Activate(1);
+        }
+    }
+
+    [Fact]
+    public void ThaiTranslationCoversEveryEngineString()
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "lang");
+        using var portuguese = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "pt-BR.json")));
+        using var thai = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "th.json")));
+        var thaiStrings = thai.RootElement.GetProperty("strings");
+        foreach (var property in portuguese.RootElement.GetProperty("strings").EnumerateObject())
+        {
+            Assert.True(thaiStrings.TryGetProperty(property.Name, out var value), property.Name);
+            Assert.Contains(value.GetString()!, static ch => ch is >= 'ก' and <= '๛');
+        }
+        var englishPatterns = portuguese.RootElement.GetProperty("patterns").EnumerateArray()
+            .Select(static item => item.GetProperty("match").GetString()).ToArray();
+        var thaiPatterns = thai.RootElement.GetProperty("patterns").EnumerateArray()
+            .Select(static item => item.GetProperty("match").GetString()).ToArray();
+        Assert.Equal(englishPatterns, thaiPatterns);
     }
 
     [InstalledFact]
@@ -120,5 +166,20 @@ public sealed class GameLanguageSettingsTests
         {
             root.Delete(recursive: true);
         }
+    }
+
+    [InstalledFact]
+    public void PausedBannerKeepsThaiLowerVowel()
+    {
+        var game = TestGameLocator.Locate();
+        Assert.NotNull(game);
+        var content = new GameContent(game, languageCode: 19);
+        string paused = new OriginalUIStrings(content).PausedText();
+        Assert.Contains('\u0E38', paused);
+        var font = new SimsBitmapFont(content.Read("UIGraphics/Fonts/variablesans_48.ffn"));
+        static int Ink(byte[] rgba) => rgba.Where((_, i) => i % 4 == 3).Count(a => a > 0);
+        var banner = font.RasterizeHiDpi(paused, (255, 0, 0), logicalMargin: LiveUI.PauseTextMargin);
+        var full = font.RasterizeHiDpi(paused, (255, 0, 0), logicalMargin: 40);
+        Assert.Equal(Ink(full.Rgba), Ink(banner.Rgba));
     }
 }

@@ -849,12 +849,9 @@ public sealed class OriginalPieNode
                 }
             }
 
-            if (entry.Plugin is not null)
-            {
-                int count = entry.Plugin == "plumbob.visit" && labels.Length > 1 ? 1 : labels.Length;
-                for (int i = 0; i < count; i++)
-                    labels[i] = UiText.T(labels[i]);
-            }
+            int count = entry.Plugin == "plumbob.visit" && labels.Length > 1 ? 1 : labels.Length;
+            for (int i = 0; i < count; i++)
+                labels[i] = UiText.T(labels[i]);
             Insert(labels.AsSpan(), entry, roots);
         }
 

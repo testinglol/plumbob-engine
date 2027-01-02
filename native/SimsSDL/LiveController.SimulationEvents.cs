@@ -1344,6 +1344,7 @@ internal sealed partial class LiveController
     {
         ReadVenue(state);
         _fanWeather.Update(state);
+        AdoptFanSeasons(state);
         _lastHouseStateClass = state.JsonInt("houseStateClass");
         _lastLotTransitInfo = state.JsonInt("lotTransitInfo") ?? 0;
         if (state.JsonInt("homeHouse") is int hh && hh > 0)

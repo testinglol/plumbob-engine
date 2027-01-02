@@ -992,9 +992,9 @@ public sealed class OriginalUIStrings
             index < strings.Count &&
             !string.IsNullOrWhiteSpace(strings[index]))
         {
-            return strings[index];
+            return UiText.T(strings[index]);
         }
-        return fallback;
+        return UiText.T(fallback);
     }
 
     private static IReadOnlyList<string> GetTable(IReadOnlyDictionary<ushort, IReadOnlyList<string>> source, ushort key) =>

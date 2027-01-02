@@ -5,7 +5,7 @@
     <TargetFramework>net9.0</TargetFramework>
     <AssemblyName>SimsSDL</AssemblyName>
     <RootNamespace>SimsSDL</RootNamespace>
-    <Version>0.13.5</Version>
+    <Version>0.13.6</Version>
     <InformationalVersion>$(Version)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>..\..\dist\sims1-icon.ico</ApplicationIcon>
@@ -39,6 +39,8 @@
     <EmbeddedResource Include="VectorUI\**\*.svg" />
     <EmbeddedResource Include="VectorUI\**\*.json" />
     <EmbeddedResource Include="ExtendedMaps\**\*.jpg" />
+    <EmbeddedResource Include="Fonts\IBMPlexSansThai-Regular.ttf" />
+    <EmbeddedResource Include="Fonts\IBMPlexSansThai-Bold.ttf" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SimsEngine.Formats;
 using SimsEngine.Simulation;
 using SimsSDL.Core;
 using Xunit;
@@ -196,12 +197,27 @@ public sealed partial class GenerationsE2ETests
         wedding.CheckBond(WeddingStatus.Married, reloaded);
     }
 
-    [Fact]
-    public void WeddingCanBeHostedAtTheOtherHomeAfterSwitchingHouses()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WeddingCanBeHostedAtTheOtherHomeAfterSwitchingHouses(bool lastResidentMoves)
     {
         using var profile = E2EHarness.CreateIsolatedProfile(E2EHarness.RequireGameDir(5), 5, 7);
         using var server = E2EHarness.StartServer(profile, house: 5);
         var first = new Couple(server);
+        var sourceFamily = first.World.NeighborhoodFamilies!.ActiveFamilyNumber;
+        var actorGuid = first.Actor.TypeRecord!.Key;
+        if (lastResidentMoves)
+        {
+            foreach (var neighbor in first.World.Neighbors.Values.Where(n =>
+                         n.TypeRecordKey != actorGuid && first.World.NeighborhoodFamilies.HasMember(sourceFamily, n.TypeRecordKey)).ToArray())
+            {
+                Assert.True(GenericSimsCallPrimitive.RemoveFromFamily(first.World, neighbor));
+                var resident = first.World.WalkOrder.OfType<XPerson>().FirstOrDefault(p => p.TypeRecord?.Key == neighbor.TypeRecordKey);
+                if (resident is not null) first.World.Remove(resident.Id);
+            }
+            Assert.Equal(actorGuid, Assert.Single(first.World.NeighborhoodFamilies.MemberGuids(sourceFamily)));
+        }
         first.Romance();
         first.Choose(Engage);
         first.Run();
@@ -219,9 +235,42 @@ public sealed partial class GenerationsE2ETests
         second.CheckBond(WeddingStatus.Married);
         Assert.Equal(1, second.Partner[PersonData.FamilyNumber]);
         second.Request("save", new { canonical = true });
-        using var previousHome = E2EHarness.StartServer(profile, house: 5);
-        Assert.DoesNotContain(previousHome.World!.WalkOrder.OfType<XPerson>(),
-            member => member.TypeRecord?.Key == first.Actor.TypeRecord.Key && member[PersonData.FamilyNumber] == 5);
+        var neighborhoodPath = Path.Combine(profile.UserData, "Neighborhood.iff");
+        var neighborhood = IffFile.Open(neighborhoodPath);
+        var familyType = ResourceType.Parse("FAMI");
+        var sourceChunk = neighborhood.Find(familyType, unchecked((ushort)sourceFamily));
+        if (lastResidentMoves)
+        {
+            Assert.Null(sourceChunk);
+            Assert.Null(neighborhood.Find(ResourceType.Parse("FAMs"), unchecked((ushort)sourceFamily)));
+        }
+        else
+        {
+            Assert.NotNull(sourceChunk);
+            Assert.NotEmpty(Family.Read(neighborhood, sourceChunk).Members);
+        }
+
+        second.Request("closeLot", new { });
+        second.Request("neighborhood", new { mode = 1 });
+        using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(profile.Session, "neighborhood.json")));
+        var previousHome = Assert.Single(manifest.RootElement.GetProperty("entries").EnumerateArray(),
+            entry => entry.GetProperty("house").GetInt32() == 5);
+        Assert.Equal(!lastResidentMoves, previousHome.GetProperty("occupied").GetBoolean());
+        second.Request("openLot", new { house = 5 });
+        Assert.DoesNotContain(other.World!.WalkOrder.OfType<XPerson>(),
+            member => member.TypeRecord?.Key == actorGuid);
+        if (lastResidentMoves)
+        {
+            Assert.Equal(1, other.World[SimulationGlobal.SimlessBuildMode]);
+            second.Request("closeLot", new { });
+            const ushort incomingId = 2;
+            var incoming = Family.Read(neighborhood, neighborhood.Find(familyType, incomingId)!);
+            var funded = neighborhood.WithChunkDataResized(familyType, incomingId, incoming.WithBudget(100_000).Write(incomingId));
+            File.WriteAllBytes(neighborhoodPath, funded.Bytes.ToArray());
+            second.Request("openLot", new { house = 5, moveInFamily = incomingId });
+            Assert.Equal((short)incomingId, other.World!.NeighborhoodFamilies!.ActiveFamilyNumber);
+            Assert.DoesNotContain(other.World.WalkOrder.OfType<XPerson>(), member => member.TypeRecord?.Key == actorGuid);
+        }
     }
 
     [Fact]

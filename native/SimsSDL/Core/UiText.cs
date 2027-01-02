@@ -32,6 +32,7 @@ public static class UiText
         4 => "de.json",
         5 => "it.json",
         6 => "es.json",
+        19 => "th.json",
         _ => null,
     };
 

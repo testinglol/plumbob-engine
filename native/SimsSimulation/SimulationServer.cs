@@ -681,12 +681,11 @@ internal sealed partial class SimulationServer
             {
                 diskFamily = diskFamily.WithFields(field0x13C: committed.VacationHouse);
             }
-            updated = updated.WithAddedOrReplacedChunk(famiType, familyChunkId,
-                diskFamily.Write(familyChunkId));
+            updated = WriteNeighborhoodFamily(updated, famiType, familyChunkId, diskFamily);
         }
         if (world.NeighborhoodFamilies is NeighborhoodFamilies families)
             foreach (var (chunkId, changedFamily) in families.Changed)
-                updated = updated.WithAddedOrReplacedChunk(famiType, chunkId, changedFamily.Write(chunkId));
+                updated = WriteNeighborhoodFamily(updated, famiType, chunkId, changedFamily);
 
         if (world[SimulationGlobal.IsTutorialHouseNoYes] != 0)
             world.NeighborhoodData[0] = house;
@@ -744,6 +743,11 @@ internal sealed partial class SimulationServer
         return updated;
     }
 
+    private static IffFile WriteNeighborhoodFamily(IffFile neighborhood, ResourceType type, ushort id, Family family) =>
+        family.HouseNumber > 0 && family.Members.Count == 0
+            ? neighborhood.WithoutChunk(type, id).WithoutChunk(ResourceType.Parse("FAMs"), id)
+            : neighborhood.WithAddedOrReplacedChunk(type, id, family.Write(id));
+
     private IReadOnlyList<AtomicSaveCommitter.StagedWrite> StageDirtyCharacterWrites(
         string? userData,
         HashSet<uint>? excludedGuids = null)
@@ -782,6 +786,7 @@ internal sealed partial class SimulationServer
             {
                 if (chunk.Id == 0) continue;
                 var family = Family.Read(ngh, chunk);
+                if (family.Members.Count == 0) continue;
                 if ((requestedHouse is (> 0 and < 20) or (>= 90 and <= 92)) &&
                     !Neighborhoods.IsCommunityLot(userData, requestedHouse) &&
                     family.HouseNumber == requestedHouse &&
@@ -848,7 +853,7 @@ internal sealed partial class SimulationServer
             {
                 setup.World[SimulationGlobal.SimlessBuildMode] = 0;
             }
-            RestorePersonAnimationRuntime(setup.World, runtime.PersonAnimations);
+            RestorePersonAnimationRuntime(setup.World, runtime.PersonAnimations, setup.FormerResidentIds);
             RestoreDialogRecords(setup.World, runtime.Dialogs);
             if (runtime.ClockTicks is { } clockTicks)
                 setup.World.Clock.RestoreProgress(clockTicks, runtime.ClockDay ?? 0);
@@ -1495,7 +1500,7 @@ internal sealed partial class SimulationServer
         world[SimulationGlobal.Mode] = viewerMode;
         ClampAwayLotEditingState();
         AttachNoticeListener(world);
-        RestorePersonAnimationRuntime(world, runtime.PersonAnimations);
+        RestorePersonAnimationRuntime(world, runtime.PersonAnimations, setup.FormerResidentIds);
         RestoreDialogRecords(world, runtime.Dialogs);
         if (runtime.ClockTicks is { } openedClockTicks)
             world.Clock.RestoreProgress(openedClockTicks, runtime.ClockDay ?? 0);

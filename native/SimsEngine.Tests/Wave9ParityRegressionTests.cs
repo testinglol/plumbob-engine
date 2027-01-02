@@ -247,6 +247,15 @@ public sealed class Wave9ParityRegressionTests
         Assert.True(world.CanPlaceObjectFromEditor(chair, chairPos, out var chairRef, out var chairRefSlot));
         world.PlaceCreatedObjectFromEditor(chair, chairPos, chairRef, chairRefSlot);
 
+        var child = world.WalkOrder.OfType<XPerson>().First(PersonAgeCategory.IsChild);
+        var childPlay = FindMenuChoice(world, child, chessGroup, "Play");
+        Assert.NotNull(childPlay);
+        child.Youth = YouthStage.Toddler;
+        Assert.Null(FindMenuChoice(world, child, chessGroup, "Play"));
+        InteractionTestEvaluator.Evaluate(world, child, [childPlay!], autonomy: true);
+        Assert.Equal(0, childPlay!.Flags & InteractionTestEvaluator.Passed);
+        child.Youth = YouthStage.Child;
+
         bella[Motive.Fun] = -60;
         bella[Motive.Energy] = 85;
         bella[Motive.Comfort] = -20;
