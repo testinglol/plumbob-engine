@@ -1123,9 +1123,16 @@ public sealed class SimsBitmapFont
         if (character == 32)
             return SpaceAdvance;
         if (MissingGlyphFont(character) is { } face)
-            return (int)Math.Ceiling(face.AdvanceWidthUnits(character) * FallbackScale(face));
+        {
+            float advance = face.AdvanceWidthUnits(character) * FallbackScale(face);
+            return IsThai(character)
+                ? (int)Math.Round(advance, MidpointRounding.AwayFromZero)
+                : (int)Math.Ceiling(advance);
+        }
         return ResolveGlyph(character)?.Advance ?? SpaceAdvance;
     }
+
+    private static bool IsThai(ushort character) => character is >= 0x0E00 and <= 0x0E7F;
 
     /// <summary>Replaces the system face, so tests can render with known glyph shapes.</summary>
     internal TrueTypeFont? FaceOverride { get; init; }

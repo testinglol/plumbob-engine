@@ -13,6 +13,7 @@ public sealed class ThaiMarkPlacementTests
         ('ก', 600, 50, 0, 550, 500),
         ('ฎ', 600, 50, -250, 550, 500),
         ('ป', 600, 50, 0, 550, 700),
+        ('Ж', 600, 50, 0, 550, 700),
         ('ั', 0, -450, 560, -50, 700),
         ('ำ', 400, -100, 0, 300, 500),
         ('ุ', 0, -300, -230, 20, -60),
@@ -101,6 +102,17 @@ public sealed class ThaiMarkPlacementTests
         var font = new SimsBitmapFont(BuildFfn()) { FaceOverride = Face };
         int Ink(string text) => Alpha(font.RasterizeHiDpi(text, 0, 0, 0, logicalMargin: 0).Rgba).Count(a => a > 127);
         Assert.True(Ink("ฎุ") > Ink("ฎ"));
+    }
+
+    [Fact]
+    public void ThaiFallbackAdvanceRoundsToNearestPixelInsteadOfCeiling()
+    {
+        var font = new SimsBitmapFont(BuildFfn()) { FaceOverride = Face };
+        Assert.Equal(8, font.Advance('ก'));
+        Assert.Equal(0, font.Advance('ั'));
+        Assert.Equal(9, font.Advance('Ж'));
+        Assert.Equal(16, font.TextWidth("กก"));
+        Assert.Equal(16, font.RasterizeHiDpi("กก", 0, 0, 0, logicalMargin: 0).LogicalWidth);
     }
 
     private static byte[] Alpha(byte[] rgba) => rgba.Where((_, i) => i % 4 == 3).ToArray();
