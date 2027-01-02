@@ -749,13 +749,10 @@ public static partial class OriginalGameplayLayout
             20);
     }
 
-    public static CGPoint NeedsHeaderOrigin(double canvasWidth, bool asian = false)
+    public static CGPoint NeedsHeaderOrigin(double canvasWidth)
     {
-        var framed = CenteredBay(canvasWidth);
-        if (!framed.IsFramed)
-            return InventoryTitle(asian);
         var first = NeedRect(0, canvasWidth);
-        return new CGPoint(first.MinX + 5, asian ? 5 : 50);
+        return new CGPoint(first.MinX + 5, 50);
     }
 
     public static TraitGridLayout PersonalitySubpanelLayout(double canvasWidth, int labelWidth, bool asian = false)
