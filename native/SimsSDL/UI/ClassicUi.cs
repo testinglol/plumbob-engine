@@ -86,7 +86,7 @@ internal sealed class ClassicUi(UIDevice device, SimsBitmapFont font)
         if (editor is null)
         {
             var text = SearchText(field);
-            add(InputText(showClear ? text : text with { Width = field.Width - 30 }, value, placeholder, false));
+            add(InputText(showClear ? text : text with { Width = field.Width - 30 }, value, SimsSDL.Core.UiText.T(placeholder), false));
         }
         else editor.Draw(SearchText(field), add);
         if (!showClear) return;
