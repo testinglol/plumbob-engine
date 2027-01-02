@@ -53,7 +53,8 @@ public sealed class LiveUI
     private (UITexture Texture, CGSize Size)? _splashCopyright;
     private (UITexture Texture, CGSize Size, int TextWidth)? _pausedBanner;
     private readonly double _pausedBannerTimeoutSeconds;
-    private const int PauseTextMargin = 4;
+    // The 48 px pause font has only a few pixels below the baseline; Thai lower vowels need more room.
+    internal const int PauseTextMargin = 20;
     private const double PauseTextTopY = 20.0;
     private bool? _appliedSharpText;
     private readonly UITexture _black = new(1, 1, [0, 0, 0, 255]);

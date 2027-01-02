@@ -167,4 +167,19 @@ public sealed class GameLanguageSettingsTests
             root.Delete(recursive: true);
         }
     }
+
+    [InstalledFact]
+    public void PausedBannerKeepsThaiLowerVowel()
+    {
+        var game = TestGameLocator.Locate();
+        Assert.NotNull(game);
+        var content = new GameContent(game, languageCode: 19);
+        string paused = new OriginalUIStrings(content).PausedText();
+        Assert.Contains('\u0E38', paused);
+        var font = new SimsBitmapFont(content.Read("UIGraphics/Fonts/variablesans_48.ffn"));
+        static int Ink(byte[] rgba) => rgba.Where((_, i) => i % 4 == 3).Count(a => a > 0);
+        var banner = font.RasterizeHiDpi(paused, (255, 0, 0), logicalMargin: LiveUI.PauseTextMargin);
+        var full = font.RasterizeHiDpi(paused, (255, 0, 0), logicalMargin: 40);
+        Assert.Equal(Ink(full.Rgba), Ink(banner.Rgba));
+    }
 }

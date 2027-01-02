@@ -371,7 +371,7 @@ internal sealed class CatalogSearchOverlay(GameContent content, UIDevice device,
         {
             string text = Pending != null ? "Searching..." : _items == null ? "Catalog unavailable" : "No matches";
             var start = grid.Thumbnail(0);
-            parts.Add(_ui.Label(text, new(start.X, start.Y, grid.Columns * 45, 90), SimsVectorUiKit.TextNormal));
+            parts.Add(_ui.Label(SimsSDL.Core.UiText.T(text), new(start.X, start.Y, grid.Columns * 45, 90), SimsVectorUiKit.TextNormal));
             return;
         }
         int first = First(grid);
