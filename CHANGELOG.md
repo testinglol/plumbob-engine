@@ -2,6 +2,15 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
+## [0.13.8] - 2027-01-02
+
+- Restored the classic UI font. Thai letters and marks still use the bundled Thai font.
+- **Import Family** finds households in the installed game’s `UserData/Import` folder, preserves the original, and offers the same export once per profile.
+- Sims who overlap on screen cast separate shadows in sunlight and around lamps.
+- Career pack changes respect pack load order. The plugin API supports sessions and pack-managed neighborhoods, and managed profile writes now wait for game saves.
+
+To update, replace only the app or the unzipped game folder. Keep the data folder listed under **Where your saves are**.
+
 ## [0.13.7] - 2027-01-02
 
 - **Import Family** finds households in the game installation’s `UserData/Import` folder even with an existing save profile. The original file stays in place and the same export is offered once per profile.

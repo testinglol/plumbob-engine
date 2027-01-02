@@ -46,6 +46,15 @@ public sealed class ThaiMarkPlacementTests
     }
 
     [Fact]
+    public void ClassicLettersAndThaiGlyphsUseTheirOwnFaces()
+    {
+        var font = new SimsBitmapFont(BuildFfn());
+        Assert.Contains(font.FaceFor('A'), new[] { TrueTypeFont.DefaultRegular, TrueTypeFont.DefaultBold });
+        Assert.Contains(font.FaceFor('ก'), new[] { TrueTypeFont.ThaiRegular, TrueTypeFont.ThaiBold });
+        Assert.NotSame(font.FaceFor('A'), font.FaceFor('ก'));
+    }
+
+    [Fact]
     public void LowerVowelDropsBelowADescender()
     {
         var (_, y) = ThaiMarkPlacement.Offset("ฎุ", 1, Face);
