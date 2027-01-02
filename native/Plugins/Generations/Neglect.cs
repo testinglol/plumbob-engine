@@ -23,6 +23,7 @@ public sealed partial class GenerationsPlugin
         10 => new("SimCitys barnevern", "Skam deg! {name} har ikke fått mat på flere timer. Gi den lille noe å spise, ellers kommer det noen fra barnevernet.", "{name} har ikke fått mat på hele dagen. SimCitys barnevern finner en familie som passer bedre på.", "Barnevernet"),
         11 => new("SimCityn sosiaalitoimi", "Häpeä! {name} ei ole saanut ruokaa tuntikausiin. Anna taaperolle syötävää, tai joku tulee sosiaalitoimesta.", "{name} ei saanut ruokaa koko päivänä. SimCityn sosiaalitoimi etsii perheen, joka pitää parempaa huolta.", "Sosiaalitoimi"),
         14 => new("Serviço Social de SimCity", "Que vergonha! {name} não come há horas. Dê comida logo ou alguém do serviço social virá aqui.", "Ninguém alimentou {name} o dia inteiro. O Serviço Social de SimCity vai procurar uma família mais dedicada.", "Serviço Social"),
+        19 => new("บริการสังคมซิมซิตี้", "น่าอายจริง! {name} ไม่ได้กินข้าวมาหลายชั่วโมงแล้ว รีบให้อาหารเด็กน้อยโดยเร็ว ก่อนที่เจ้าหน้าที่บริการสังคมจะมาหา", "ไม่มีใครให้อาหาร {name} ทั้งวัน บริการสังคมซิมซิตี้จะหาครอบครัวที่เอาใจใส่มากกว่าคุณ", "บริการสังคม"),
         _ => new("SimCity Social Services", "Shame on you! {name} hasn't eaten in hours. Feed your toddler soon, or someone from social services will be paying you a visit.", "Nobody fed {name} all day long. SimCity Social Services will find a Sim family that is more devoted than you have been.", "Social Services")
     };
 

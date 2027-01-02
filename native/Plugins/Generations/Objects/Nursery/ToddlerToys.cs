@@ -44,6 +44,7 @@ public sealed partial class GenerationsPlugin
         10 => ("Sorter former", "Lek sammen", "Hjelp til å sortere", "Øv på å gå", "Dytt vognen", "Lek på matta", "Stable klosser", "Velt tårnet"),
         11 => ("Lajittele palikoita", "Leiki yhdessä", "Auta lajittelussa", "Harjoittele kävelyä", "Työnnä kärryä", "Leiki matolla", "Pinoa palikoita", "Kaada torni"),
         14 => ("Encaixar formas", "Brincar juntos", "Ajudar com as formas", "Treinar os passos", "Empurrar o carrinho", "Brincar no tapete", "Empilhar blocos", "Derrubar a torre"),
+        19 => ("เรียงรูปทรง", "เล่นด้วยกัน", "ช่วยเรียงรูปทรง", "ฝึกเดิน", "ผลักรถเข็น", "เล่นพรม", "ต่อบล็อก", "ล้มหอคอย"),
         _ => ("Sort Shapes", "Play Together", "Help Sort Shapes", "Practice Walking", "Push Wagon", "Bat Toys", "Stack Blocks", "Knock Down Tower")
     };
 

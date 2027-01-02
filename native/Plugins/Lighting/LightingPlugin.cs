@@ -95,7 +95,10 @@ public sealed class LightingPlugin : ISimsPlugin
             throw new ArgumentException("Usage: light_detail <1-6|auto>");
         LightDetail = detail;
         SyncState();
-        return detail == 0 ? "Light detail: auto" : $"Light detail: {detail}";
+        bool thai = _context.LanguageCode == 19;
+        return detail == 0
+            ? thai ? "รายละเอียดแสง: อัตโนมัติ" : "Light detail: auto"
+            : thai ? $"รายละเอียดแสง: {detail}" : $"Light detail: {detail}";
     }
 
     private void SyncState()

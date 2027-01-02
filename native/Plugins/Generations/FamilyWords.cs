@@ -25,6 +25,8 @@ internal sealed record FamilyWords(string Height, string Collar, string Day, str
             "Osta välipala taskurahalla", "Pyydä tarinaa", "Pyydä halausta", "Opeta minut jongleeraamaan"),
         14 => new("Olha como você cresceu", "Arrumar a gola", "Conte como foi seu dia", "Dar mesada",
             "Comprar um lanche com a mesada", "Pedir uma história", "Pedir um abraço", "Me ensine a fazer malabarismo"),
+        19 => new("วัดส่วนสูง", "จัดปกเสื้อ", "ถามเรื่องวันนี้", "ให้เงินใช้",
+            "ซื้อขนม (§5)", "ขอให้เล่านิทาน", "ขอให้กอด", "สอนโยนลูกบอล"),
         _ => new("Measure Height", "Fix Collar", "Ask About Day", "Give Allowance",
             "Buy Snack (§5)", "Ask for Story", "Ask for Hug", "Ask for Juggling Lesson")
     };

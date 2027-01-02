@@ -119,6 +119,8 @@ public sealed partial class GenerationsPlugin : ISimsPlugin
             ? caption
             : configuration.Captions.TryGetValue("1", out var english) ? english : configuration.Captions.Values.First();
 
+    private bool Thai => context.LanguageCode == 19;
+
     private Words Words =>
         configuration.Text.TryGetValue(context.LanguageCode.ToString(CultureInfo.InvariantCulture), out var words)
             ? words
@@ -672,7 +674,10 @@ public sealed partial class GenerationsPlugin : ISimsPlugin
     {
         var span = Span;
         context.SetPanelValue(SettingsPanel, AgingKey, Aging ? LifespanName : AgingOff);
-        context.SetPanelValue(SettingsPanel, "summary", !Aging ? "Sims stay the age they are."
-            : $"Children grow up after {span.ChildDays} days. Adults live {span.AdultDays} days more.");
+        context.SetPanelValue(SettingsPanel, "summary", !Aging
+            ? Thai ? "ชาวซิมจะคงอายุเท่าเดิม" : "Sims stay the age they are."
+            : Thai
+                ? $"เด็กจะโตเป็นผู้ใหญ่หลัง {span.ChildDays} วัน และผู้ใหญ่จะมีชีวิตอยู่ต่ออีก {span.AdultDays} วัน"
+                : $"Children grow up after {span.ChildDays} days. Adults live {span.AdultDays} days more.");
     }
 }

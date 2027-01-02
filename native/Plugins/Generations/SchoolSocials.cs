@@ -45,7 +45,9 @@ public sealed partial class GenerationsPlugin
     {
         var lot = context.Simulation;
         if (!SchoolSocials(simId, target).Any(e => e.Id == entryId)) return;
-        var title = entryId switch { AskToProm => "Ask to Prom", JustFriends => "Be Just Friends", _ => "Admit Crush" };
+        var title = Thai
+            ? entryId switch { AskToProm => "ชวนไปงานพรอม", JustFriends => "เป็นแค่เพื่อน", _ => "สารภาพรัก" }
+            : entryId switch { AskToProm => "Ask to Prom", JustFriends => "Be Just Friends", _ => "Admit Crush" };
         if (lot.GetInteractions(simId, target.ObjectId).FirstOrDefault(IsThankYou) is not { } hug ||
             lot.QueueNamedInteraction(simId, target.ObjectId, hug, title) is not int sequence) return;
         invitations.Add(new(lot.AllSims.First(x => x.ObjectId == simId).Guid, target.Guid, sequence, entryId));
@@ -75,7 +77,7 @@ public sealed partial class GenerationsPlugin
                     if (request.Entry == JustFriends)
                     {
                         mine.Crush = theirs.Crush = 0;
-                        Announce($"{teen.Name} and {peer.Name} decided to stay friends.");
+                        Announce(Thai ? $"{teen.Name} กับ {peer.Name} ตัดสินใจเป็นแค่เพื่อนกัน" : $"{teen.Name} and {peer.Name} decided to stay friends.");
                     }
                     else if (request.Entry == AdmitCrush && yes && bond is { ReverseDaily: >= 35 })
                     {
@@ -83,7 +85,7 @@ public sealed partial class GenerationsPlugin
                         theirs.Crush = teen.Guid;
                         foreach (var sim in new[] { teen, peer })
                             lot.TryShowSimBalloon(sim.ObjectId, PluginBalloonStyle.None, spriteId: 504, durationTicks: 65);
-                        Announce($"{peer.Name} likes {teen.Name} too!");
+                        Announce(Thai ? $"{peer.Name} ก็ชอบ {teen.Name} เหมือนกัน!" : $"{peer.Name} likes {teen.Name} too!");
                     }
                     else if (request.Entry == AskToProm && yes && bond is { ReverseDaily: >= 20 })
                     {
@@ -91,12 +93,14 @@ public sealed partial class GenerationsPlugin
                         mine.Invitation = peer.Guid;
                         theirs.Invitation = teen.Guid;
                         lot.TryShowSimBalloon(peer.ObjectId, PluginBalloonStyle.Thought, teen.ObjectId, durationTicks: 65);
-                        Announce($"{teen.Name} and {peer.Name} are going to prom together!");
+                        Announce(Thai ? $"{teen.Name} กับ {peer.Name} จะไปงานพรอมด้วยกัน!" : $"{teen.Name} and {peer.Name} are going to prom together!");
                     }
                     else
                     {
                         lot.ChangeMotive(teen.ObjectId, Social, -5);
-                        Announce(request.Entry == AdmitCrush ? $"{peer.Name} would rather stay friends." : $"{peer.Name} has other plans.");
+                        Announce(Thai
+                            ? request.Entry == AdmitCrush ? $"{peer.Name} ขอเป็นเพื่อนกันดีกว่า" : $"{peer.Name} มีแผนอื่นแล้ว"
+                            : request.Entry == AdmitCrush ? $"{peer.Name} would rather stay friends." : $"{peer.Name} has other plans.");
                     }
                     PeopleStore.Write(context.NeighborhoodValues, people);
                 }

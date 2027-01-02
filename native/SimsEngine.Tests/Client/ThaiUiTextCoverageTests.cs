@@ -86,7 +86,46 @@ public sealed class ThaiUiTextCoverageTests : IDisposable
     [InlineData("No matches")]
     [InlineData("Catalog unavailable")]
     [InlineData("Family Recipes")]
+    [InlineData("Forecast")]
+    [InlineData("Build Snowman Here")]
+    [InlineData("Wear Winter Coat")]
+    [InlineData("Auto Outerwear")]
+    [InlineData("Obsessions, crushes & chaos")]
+    [InlineData("Family Tree")]
+    [InlineData("Senior Prom")]
+    [InlineData("Velvet Dress")]
+    [InlineData("Tuxedo")]
+    [InlineData("All custom content")]
+    [InlineData("Folders")]
+    [InlineData("21 days")]
+    [InlineData("Toggle 3D Grass")]
+    [InlineData("Toggle Atmospheric Effects")]
+    [InlineData("Grandparent 1")]
+    [InlineData("Partner")]
+    [InlineData("Only child")]
+    [InlineData("Selected relative")]
+    [InlineData("morning")]
+    [InlineData("afternoon")]
+    [InlineData("evening")]
+    [InlineData("at night")]
+    [InlineData("mild")]
+    [InlineData("temperate")]
+    [InlineData("harsh")]
+    [InlineData("Spring has arrived")]
+    [InlineData("One velvet dress waiting at the gym!")]
     public void ImportantEngineUiLabelHasThai(string label) => AssertTranslated(label);
+
+    [Fact]
+    public void PluginPanelBoundValuesUseThai()
+    {
+        var panel = PanelDescription.FromJson(
+            "{\"schemaVersion\":1,\"id\":\"p\",\"title\":\"T\",\"frame\":{\"x\":0,\"y\":0,\"width\":300,\"height\":120}," +
+            "\"elements\":[{\"id\":\"weather\",\"kind\":\"label\",\"frame\":{\"x\":8,\"y\":8,\"width\":280,\"height\":24},\"binding\":\"weather\"}]}");
+        var element = Assert.Single(panel.Elements);
+        string english = panel.DisplayText(element, new Dictionary<string, string> { ["weather"] = "Fair skies" });
+        Assert.Equal(UiText.T("Fair skies"), english);
+        Assert.NotEqual("Fair skies", english);
+    }
 
     [Theory]
     [InlineData("Adjusts interface and camera scale for high-resolution displays. Click the scale readout to reset to automatic scaling. Shortcuts: Ctrl/Cmd +/- and Ctrl/Cmd+0.")]

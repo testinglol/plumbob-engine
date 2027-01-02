@@ -18,6 +18,7 @@ public sealed partial class GenerationsPlugin
         10 => ("Les høyt", "Be om en historie", "Hør på en historie"),
         11 => ("Lue satu", "Pyydä satua", "Kuuntele satua"),
         14 => ("Ler uma história", "Pedir uma história", "Ouvir uma história"),
+        19 => ("อ่านนิทาน", "ขอ.../อ่านให้ฉันฟัง", "ฟังนิทาน"),
         _ => ("Read to", "Ask.../Read to Me", "Listen to Story")
     };
 

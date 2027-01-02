@@ -1075,7 +1075,7 @@ public sealed record PanelDescription
 
     public string DisplayTitle(IReadOnlyDictionary<string, string> values) =>
         TitleBinding is { } binding && values.TryGetValue(binding, out var bound) && !string.IsNullOrWhiteSpace(bound)
-            ? bound
+            ? UiText.T(bound)
             : UiText.T(Title);
 
     [JsonPropertyName("frame")]
@@ -1428,7 +1428,7 @@ public sealed record PanelDescription
         if (element.Kind == Kind.Icon && element.Binding is { } icon && values.GetValueOrDefault(icon) is "selected" or "disabled" or "enabled")
             return caption;
         if (element.Kind is not (Kind.CreationButton or Kind.FamilyRow) && element.Shape == null && element.Direction == null && element.Binding is { } binding && values.TryGetValue(binding, out string? value))
-            return element.Size.HasValue && value is "disabled" or "enabled" ? caption : value;
+            return element.Size.HasValue && value is "disabled" or "enabled" ? caption : UiText.T(value);
         return caption;
     }
 

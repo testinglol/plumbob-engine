@@ -163,9 +163,11 @@ public sealed partial class GenerationsPlugin
     private void PickPromOutfit(PluginSimProfile sim, string? date)
     {
         promDresser = sim.Guid;
-        var question = date == null ? "What should I wear?" : $"I'm going with {date}! What should I wear?";
+        var question = date == null
+            ? Thai ? "ฉันควรใส่อะไรดี?" : "What should I wear?"
+            : Thai ? $"ฉันจะไปกับ {date}! ฉันควรใส่อะไรดี?" : $"I'm going with {date}! What should I wear?";
         if (date == null)
-            question = "The drama club's lending out costumes for prom. What should I wear?";
+            question = Thai ? "ชมรมละครให้ยืมชุดสำหรับงานพรอม ฉันควรใส่อะไรดี?" : "The drama club's lending out costumes for prom. What should I wear?";
         context.SetPanelPortrait(PromPanel, "teen", sim.Guid, sim.Name);
         context.SetPanelValue(PromPanel, "invitation", question);
         context.ShowPanel(PromPanel);
@@ -233,7 +235,7 @@ public sealed partial class GenerationsPlugin
             {
                 foreach (var nominee in students.Where(s => s.ObjectId != simId && FreeTeen(s))
                     .OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(s => s.Guid))
-                    yield return new(VoteEntry(nominee), $"Vote for.../{nominee.Name.Replace('/', '-')}");
+                    yield return new(VoteEntry(nominee), Thai ? $"โหวตให้.../{nominee.Name.Replace('/', '-')}" : $"Vote for.../{nominee.Name.Replace('/', '-')}");
             }
             if (target.Guid == 0xec5a5003)
             {
@@ -253,7 +255,7 @@ public sealed partial class GenerationsPlugin
         if (students.FirstOrDefault(x => x.ObjectId == target.ObjectId && FreeTeen(x)) is not { } peer) yield break;
         if (lot.CanDanceAtProm(simId, peer.ObjectId))
             yield return new("prom-dance", "Ask to Dance");
-        if (CanVote()) yield return new("prom-vote", $"Vote for {peer.Name}");
+        if (CanVote()) yield return new("prom-vote", Thai ? $"โหวตให้ {peer.Name}" : $"Vote for {peer.Name}");
     }
 
     private void ChoosePromAction(short simId, PluginObject target, string entryId)
@@ -298,7 +300,7 @@ public sealed partial class GenerationsPlugin
         {
             school.Trip = trip with { Ballot = ballot with { Vote = peer.Guid } };
             lot.TryShowSimBalloon(simId, PluginBalloonStyle.Thought, peer.ObjectId, durationTicks: 85);
-            Announce($"One vote for {peer.Name}! The crown goes on at 9:30.");
+            Announce(Thai ? $"หนึ่งคะแนนให้ {peer.Name}! มงกุฎจะถูกสวมตอน 21:30" : $"One vote for {peer.Name}! The crown goes on at 9:30.");
             PublishClientState(lot, [], []);
         }
         PeopleStore.Write(context.NeighborhoodValues, people);
@@ -370,7 +372,7 @@ public sealed partial class GenerationsPlugin
                     lot.GetRelationships(peer.ObjectId).Any(r => r.TargetObjectId == sim.ObjectId && r.Daily >= 20))
                 {
                     vote = vote with { Supporters = [.. vote.Supporters ?? [], peer.Guid] };
-                    Announce($"{peer.Name} voted for {sim.Name}! That dance paid off.");
+                    Announce(Thai ? $"{peer.Name} โหวตให้ {sim.Name}! การเต้นรำนั้นคุ้มค่าแล้ว" : $"{peer.Name} voted for {sim.Name}! That dance paid off.");
                     PublishClientState(lot, [], []);
                 }
                 partner = 0;
@@ -416,7 +418,7 @@ public sealed partial class GenerationsPlugin
                     .OrderBy(p => Math.Abs(p.X - winner.X) + Math.Abs(p.Y - winner.Y)).Take(2))
                     lot.TryShowSimBalloon(fan.ObjectId, PluginBalloonStyle.Speech, winner.ObjectId, durationTicks: 145);
                 if (winner.Household) lot.ChangeMotive(winner.ObjectId, Fun, 40);
-                Announce($"{winner.Name} was voted prom royalty! One last dance before 10.");
+                Announce(Thai ? $"{winner.Name} ถูกโหวตให้เป็นราชา/ราชินีงานพรอม! เต้นรำครั้งสุดท้ายก่อนสี่ทุ่ม" : $"{winner.Name} was voted prom royalty! One last dance before 10.");
                 PublishClientState(lot, [], []);
                 changed = true;
             }

@@ -32,8 +32,25 @@ public sealed class SundaySupper : ISimsPlugin, IPluginProductArt
     ];
     private IPluginContext context = null!;
     private IPluginSimulation Lot => context.Simulation;
+    private bool Thai => context.LanguageCode == 19;
 
     public void Initialize(IPluginContext context) => this.context = context;
+
+    private string DishName(Recipe recipe) => !Thai ? recipe.Name : recipe.Key switch
+    {
+        "chili" => "ชิลีสวนผัก",
+        "pancakes" => "แพนเค้กบลูเบอร์รี่",
+        "pasta" => "สปาเกตตีลูกชิ้น",
+        "shortcake" => "ชอร์ตเค้กสตรอว์เบอร์รี่",
+        "salmon" => "แซลมอนมะนาว",
+        "turkey" => "ไก่งวงย่าง",
+        "risotto" => "ริซอตโต้เห็ดป่า",
+        "chocolate" => "เค้กช็อกโกแลตเชอร์รี่",
+        "crepes" => "เครปส้ม",
+        "lobster" => "ล็อบสเตอร์ต้มเนย",
+        "tart" => "ทาร์ตแอปเปิลคาราเมล",
+        _ => recipe.Name
+    };
 
     private readonly HashSet<short> guests = [];
     private int rounds, elapsed;
@@ -100,17 +117,25 @@ public sealed class SundaySupper : ISimsPlugin, IPluginProductArt
             var verb = group ? "Serve" : "Cook";
             var native = group ? "Serve Meal" : "Have A Meal";
             var cost = group ? 20 : 10;
+            var displayVerb = Thai ? group ? "เสิร์ฟ" : "ทำ" : verb;
             var action = choices.FirstOrDefault(a => !a.Global && string.Equals(a.EnglishName ?? a.Name, native, StringComparison.OrdinalIgnoreCase));
             if (action == null || Lot.HouseholdFunds < cost) continue;
             foreach (var dish in dishes)
             {
-                var section = dish.Key switch
-                {
-                    "shortcake" or "chocolate" or "crepes" or "tart" => "Desserts.../",
-                    "salmon" or "lobster" => "Seafood.../",
-                    _ => ""
-                };
-                yield return (new((group ? "serve-" : "cook-") + dish.Key, $"{verb}.../{section}{dish.Name} (§{cost})"), action, verb, dish);
+                var section = Thai
+                    ? dish.Key switch
+                    {
+                        "shortcake" or "chocolate" or "crepes" or "tart" => "ของหวาน.../",
+                        "salmon" or "lobster" => "อาหารทะเล.../",
+                        _ => ""
+                    }
+                    : dish.Key switch
+                    {
+                        "shortcake" or "chocolate" or "crepes" or "tart" => "Desserts.../",
+                        "salmon" or "lobster" => "Seafood.../",
+                        _ => ""
+                    };
+                yield return (new((group ? "serve-" : "cook-") + dish.Key, $"{displayVerb}.../{section}{DishName(dish)} (§{cost})"), action, verb, dish);
             }
         }
     }
@@ -127,7 +152,7 @@ public sealed class SundaySupper : ISimsPlugin, IPluginProductArt
     public IEnumerable<PluginMenuEntry> GetMenuEntries(short simId, PluginObject target)
     {
         if (Ready(simId, target))
-            yield return new("family", "Call Family to Dinner");
+            yield return new("family", Thai ? "เรียกครอบครัวมาทานข้าวเย็น" : "Call Family to Dinner");
         foreach (var option in Options(simId, target)) yield return option.Entry;
     }
 
@@ -176,7 +201,10 @@ public sealed class SundaySupper : ISimsPlugin, IPluginProductArt
             if (option.Entry.Id == entryId)
             {
                 var dish = option.Dish;
-                if (Lot.QueueNamedInteraction(simId, target.ObjectId, option.Action, $"{option.Verb} {dish.Name}") is int sequence)
+                var actionTitle = Thai
+                    ? $"{(option.Verb == "Serve" ? "เสิร์ฟ" : "ทำ")} {DishName(dish)}"
+                    : $"{option.Verb} {dish.Name}";
+                if (Lot.QueueNamedInteraction(simId, target.ObjectId, option.Action, actionTitle) is int sequence)
                     context.Values[Order(simId, sequence)] = option.Verb == "Serve" ? "serve-" + dish.Key : dish.Key;
                 return;
             }

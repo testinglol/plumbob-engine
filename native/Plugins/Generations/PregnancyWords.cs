@@ -15,6 +15,7 @@ internal sealed record PregnancyWords(string Try, string Sick, string Expecting,
         10 => ("Snakk til magen", "Stryk over magen"),
         11 => ("Puhu vauvalle", "Silitä vatsaa"),
         14 => ("Conversar com o bebê", "Acariciar a barriga"),
+        19 => ("คุยกับท้อง", "ลูบท้อง"),
         _ => ("Talk to Belly", "Rub Belly")
     };
 
@@ -40,6 +41,8 @@ internal sealed record PregnancyWords(string Try, string Sick, string Expecting,
             "{0} odottaa vauvaa!", "{0} tunsi potkun!", "{0} synnyttää!", "Tee tilaa kehdolle!"),
         14 => new("Tentar ter um bebê", "Enjoo", "Grávida", "Sentir um chute", "Dar à luz", "Licença-maternidade",
             "{0} está esperando um bebê!", "{0} sentiu um chute!", "{0} entrou em trabalho de parto!", "Abra espaço para o berço!"),
+        19 => new("ลองมีลูก", "แพ้ท้อง", "กำลังตั้งครรภ์", "รู้สึกถึงลูกดิ้น", "คลอดลูก", "ลาคลอด",
+            "{0} กำลังตั้งครรภ์!", "{0} รู้สึกถึงลูกดิ้น!", "{0} กำลังจะคลอด!", "จัดที่ให้เปลใกล้คุณแม่!"),
         _ => new("Try for Baby", "Morning Sickness", "Expecting a Baby", "Feel Baby Kick", "Give Birth", "Maternity Leave",
             "{0} is expecting a baby!", "{0} felt the baby kick!", "{0} is going into labor!", "Make room for a cradle near the mother!")
     };

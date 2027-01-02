@@ -18,6 +18,7 @@ public sealed partial class GenerationsPlugin
         10 => ("Gi mat", "Be om mat", "Bade", "Be om et bad"),
         11 => ("Syötä", "Pyydä ruokaa", "Kylvetä", "Pyydä kylpyä"),
         14 => ("Dar de comer", "Pedir comida", "Dar banho", "Pedir um banho"),
+        19 => ("ป้อนอาหาร", "ขออาหาร", "อาบน้ำ", "ขออาบน้ำ"),
         _ => ("Feed", "Ask for Food", "Give Bath", "Ask for a Bath")
     };
 
