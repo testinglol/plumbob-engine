@@ -25,6 +25,7 @@ public sealed partial class GenerationsPlugin
             10 => new("Småbarn", "Tenåring", "Leke titt-tei", "Avtale innetid"),
             11 => new("Taapero", "Teini", "Leiki kukkuuta", "Sovi kotiintuloajasta"),
             14 => new("Criança pequena", "Adolescente", "Brincar de cadê", "Negociar horário de volta"),
+            19 => new("เด็กหัดเดิน", "วัยรุ่น", "เล่นจ๊ะเอ๋", "คุยเรื่องเวลาเข้าบ้าน"),
             _ => new("Toddler", "Teen", "Play Peekaboo", "Talk About Curfew")
         };
     }
@@ -80,6 +81,7 @@ public sealed partial class GenerationsPlugin
             8 or 9 or 10 => $"{next} om {days}",
             11 => $"{next} · {days}",
             14 => $"{next} em {days}",
+            19 => $"{next} ในอีก {days}",
             _ => $"{next} in {days}"
         };
     }

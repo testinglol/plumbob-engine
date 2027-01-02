@@ -19,6 +19,7 @@ public sealed partial class GenerationsPlugin
         10 => new("Skift klær", "Hvit trøye", "Andebukse", "Striper", "Blomster", "Løft opp", "Sett ned", "Be om å bli båret", "Lær å snakke", "Snakk", "Be om oppmerksomhet"),
         11 => new("Vaihda vaatteet", "Valkoinen paita", "Ankkahaalari", "Raitapaita", "Kukkahaalari", "Nosta syliin", "Laske alas", "Pyydä syliin", "Opeta puhumaan", "Juttele", "Pyydä huomiota"),
         14 => new("Trocar de roupa", "Camiseta branca", "Jardineira de pato", "Camiseta listrada", "Macacão floral", "Pegar no colo", "Pôr no chão", "Pedir colo", "Ensinar a falar", "Conversar", "Pedir atenção"),
+        19 => new("เปลี่ยนเสื้อผ้า", "เสื้อยืดสีขาว", "เอี๊ยมเป็ด", "เสื้อยืดลายทาง", "ชุดแฟลร์ลายดอก", "อุ้มขึ้น", "วางลง", "ขอให้อุ้ม", "สอนพูด", "คุยเล่น", "ขอความสนใจ"),
         _ => new("Change Clothes", "White Tee", "Duck Overalls", "Striped Tee", "Flower Romper", "Pick Up", "Put Down", "Ask to Be Picked Up", "Teach to Talk", "Chat", "Ask for Attention")
     };
 
@@ -26,7 +27,7 @@ public sealed partial class GenerationsPlugin
     {
         3 => "Faire un câlin", 4 => "Knuddeln", 5 => "Abbraccia", 6 => "Dar un abracito",
         7 => "Knuffelen", 8 => "Kram", 9 => "Kramas", 10 => "Gi en klem", 11 => "Halaa",
-        14 => "Dar um abracinho", _ => "Huggle"
+        14 => "Dar um abracinho", 19 => "กอดแน่น", _ => "Huggle"
     };
 
     private IEnumerable<PluginMenuEntry> ToddlerMenu(short simId, PluginObject target)
@@ -88,6 +89,7 @@ public sealed partial class GenerationsPlugin
         10 => "Kos|Familiekyss|Kile|Kast opp i lufta|Gi flaske|Skift bleie|Snakk|Barnesang|Syng sammen|Pottetrening|Be om mat|Be om ny bleie|Bruk potta",
         11 => "Helli|Perhepusu|Kutita|Heitä ilmaan|Anna tuttipullo|Vaihda vaippa|Juttele|Lastenlaulu|Laula yhdessä|Opeta potalle|Pyydä ruokaa|Pyydä vaipanvaihtoa|Käytä pottaa",
         14 => "Aconchegar|Beijo de família|Fazer cócegas|Jogar para o alto|Dar mamadeira|Trocar fralda|Conversar|Cantiga de roda|Cantar juntos|Ensinar a usar o penico|Pedir comida|Pedir troca de fralda|Usar o penico",
+        19 => "กอดแนบ|จูบครอบครัว|เล่น.../จี้|เล่น.../โยนขึ้นฟ้า|ให้นม|เปลี่ยนผ้าอ้อม|คุยกับเด็ก|สอน.../เพลงเด็ก|เล่น.../ร้องเพลงเด็ก|สอน.../ฝึกกระโถน|ขอ.../อาหาร|ขอ.../เปลี่ยนผ้าอ้อม|ใช้กระโถน",
         _ => "Snuggle|Family Kiss|Play.../Tickle|Play.../Toss in Air|Give Bottle|Change Diaper|Talk to Toddler|Teach.../Nursery Rhyme|Play.../Sing Nursery Rhyme|Teach.../Potty Training|Ask.../For Food|Ask.../For Diaper Change|Use Potty"
     }).Split('|');
 
@@ -111,7 +113,7 @@ public sealed partial class GenerationsPlugin
     {
         3 => "Apprendre à marcher", 4 => "Laufen beibringen", 5 => "Insegna a camminare",
         6 => "Enseñar a caminar", 7 => "Leren lopen", 8 => "Lær at gå", 9 => "Lär gå",
-        10 => "Lær å gå", 11 => "Opeta kävelemään", 14 => "Ensinar a andar", _ => "Teach to Walk"
+        10 => "Lær å gå", 11 => "Opeta kävelemään", 14 => "Ensinar a andar", 19 => "สอนเดิน", _ => "Teach to Walk"
     };
 
     private string CareLabel(PluginToddlerAction action, bool talks) => action switch
@@ -287,7 +289,7 @@ public sealed partial class GenerationsPlugin
     private string CryWord => context.LanguageCode switch
     {
         3 => "Pleurer", 4 => "Weinen", 5 => "Piangi", 6 => "Llorar", 7 => "Huilen", 8 => "Græd",
-        9 => "Gråt", 10 => "Gråt", 11 => "Itke", 14 => "Chorar", _ => "Cry"
+        9 => "Gråt", 10 => "Gråt", 11 => "Itke", 14 => "Chorar", 19 => "ร้องไห้", _ => "Cry"
     };
 
     private bool ChooseToddler(short simId, PluginObject target, string entry)

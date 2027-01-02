@@ -83,6 +83,14 @@ public sealed partial class GenerationsPlugin
         ("school-athletics", "Athletics", PluginPracticeSkill.Body)
     ];
 
+    private static string CourseName(string subject) => subject switch
+    {
+        "Science" => "วิทยาศาสตร์",
+        "Drama" => "ศิลปะการแสดง",
+        "Athletics" => "กรีฑา",
+        _ => subject
+    };
+
     private static void AttendHighSchool(IPluginSimulation lot, PluginSimProfile sim, SchoolYear year, int now)
     {
         if (!HasSchool(sim) || !sim.AtWorkOrSchool || sim.OnSchoolTrip || year.Trip != null ||
@@ -191,7 +199,9 @@ public sealed partial class GenerationsPlugin
             if (entryId != course.Entry) continue;
             school.Elective = course.Skill;
             PeopleStore.Write(context.NeighborhoodValues, people);
-            Announce($"{sim.Name} signed up for {course.Subject} at SimCity High.");
+            Announce(Thai
+                ? $"{sim.Name} ลงทะเบียนเรียน {CourseName(course.Subject)} ที่โรงเรียนมัธยมซิมซิตี้แล้ว"
+                : $"{sim.Name} signed up for {course.Subject} at SimCity High.");
             PublishClientState(lot, lot.AllSims.Where(s => s.Household && people.ContainsKey(s.Guid)).ToList(), people);
             return;
         }
@@ -200,7 +210,7 @@ public sealed partial class GenerationsPlugin
             school.AcceptedProm = true;
             school.PromNotice = true;
             PeopleStore.Write(context.NeighborhoodValues, people);
-            Announce($"{sim.Name} is going to prom! Leave between 6:30 and 8.");
+            Announce(Thai ? $"{sim.Name} จะไปงานพรอม! ออกเดินทางระหว่าง 18:30 ถึง 20:00" : $"{sim.Name} is going to prom! Leave between 6:30 and 8.");
             PublishClientState(lot, [], []);
             return;
         }
@@ -253,13 +263,15 @@ public sealed partial class GenerationsPlugin
         var now = lot.HomeMinute;
         if (school.GroundedUntil > now)
         {
-            Announce($"{teen.Name} is grounded. Finish a chore to go out again.");
+            Announce(Thai ? $"{teen.Name} ถูกกักบริเวณ ทำงานบ้านให้เสร็จเพื่อออกไปอีกครั้ง" : $"{teen.Name} is grounded. Finish a chore to go out again.");
             return;
         }
         var grade = teen.Career?.JobPerformance ?? 0;
         var extension = !agreed || grade > 7 || school.Trust < 0 ? 0 : grade <= 4 || school.Trust > 0 ? 2 : 1;
         school.Curfew = Today(now) + (21 + extension) * 60;
-        Announce(extension == 0 ? $"Home by 9, {teen.Name}. No exceptions." : $"All right, {teen.Name}. Be home by {9 + extension} tonight.");
+        Announce(Thai
+            ? extension == 0 ? $"ต้องกลับบ้านภายใน 21:00 นะ {teen.Name} ไม่มีข้อยกเว้น" : $"ตกลง {teen.Name} กลับบ้านภายในเวลา {9 + extension}:00 คืนนี้"
+            : extension == 0 ? $"Home by 9, {teen.Name}. No exceptions." : $"All right, {teen.Name}. Be home by {9 + extension} tonight.");
     }
 
     private void EarnFreedom(PluginSimProfile sim)
@@ -268,7 +280,7 @@ public sealed partial class GenerationsPlugin
         school.Trust = Math.Min(3, school.Trust + 1);
         if (school.GroundedUntil <= context.Simulation.HomeMinute) return;
         school.GroundedUntil = 0;
-        Announce($"All done! {sim.Name} can go out tonight.");
+        Announce(Thai ? $"เรียบร้อยแล้ว! {sim.Name} ออกไปข้างนอกคืนนี้ได้" : $"All done! {sim.Name} can go out tonight.");
     }
 
     private void SchoolTick(IPluginSimulation lot, IReadOnlyList<PluginSimProfile> sims, IReadOnlyList<PluginSimProfile> all, Dictionary<uint, Person> people)
@@ -304,8 +316,9 @@ public sealed partial class GenerationsPlugin
                 if (partner != null) lot.TryShowSimBalloon(sim.ObjectId, PluginBalloonStyle.Thought, partner.ObjectId);
                 else if (school.AcceptedProm && lot.Objects.FirstOrDefault(o => IsStereo(o) && school.Rehearsals < 2) is { } floor)
                     lot.TryShowSimBalloon(sim.ObjectId, PluginBalloonStyle.Thought, floor.ObjectId);
-                Announce(school.AcceptedProm ? $"Prom tonight at 7! Time for {sim.Name} to get ready. Leave after 6:30." :
-                    $"Prom tonight at 7! Click {sim.Name} to accept the invitation.");
+                Announce(school.AcceptedProm
+                    ? Thai ? $"งานพรอมคืนนี้ตอน 19:00! ได้เวลาเตรียมตัวของ {sim.Name} แล้ว ออกเดินทางหลัง 18:30" : $"Prom tonight at 7! Time for {sim.Name} to get ready. Leave after 6:30."
+                    : Thai ? $"งานพรอมคืนนี้ตอน 19:00! คลิก {sim.Name} เพื่อรับคำชวน" : $"Prom tonight at 7! Click {sim.Name} to accept the invitation.");
             }
             if (school.FormalUntil > now && !dressed.ContainsKey(sim.Guid) && sim.YouthStage == PluginYouthStage.Teen && sim.EverydayOutfitSelected)
                 WearFormal(sim, school, false);
@@ -381,7 +394,7 @@ public sealed partial class GenerationsPlugin
         {
             school.LastShift = now;
             var wage = RoutePay(school);
-            if (lot.TryPay(wage)) Announce($"{name} earned §{wage} delivering the evening paper.");
+            if (lot.TryPay(wage)) Announce(Thai ? $"{name} ได้รับ §{wage} จากการส่งหนังสือพิมพ์รอบเย็น" : $"{name} earned §{wage} delivering the evening paper.");
             school.Shifts++;
             return;
         }
@@ -397,11 +410,14 @@ public sealed partial class GenerationsPlugin
                 context.SetSimAccessory(sim.ObjectId, "gen-coronet", "prom");
                 lot.BringHomePromCrown(sim.ObjectId);
                 lot.ChangeMotive(sim.ObjectId, Fun, 40);
-                Announce($"{name} was voted prom royalty!");
+                Announce(Thai ? $"{name} ได้รับเลือกเป็นราชา/ราชินีงานพรอม!" : $"{name} was voted prom royalty!");
             }
             else if (promWinner == 0)
-                Announce(trip.Friend != 0 ? $"{name} danced every dance but one. Somebody had to get the punch." :
-                trip.Formal ? $"{name} won Best Dressed at prom!" : $"{name} stayed for the very last dance.");
+                Announce(Thai
+                    ? trip.Friend != 0 ? $"{name} เต้นรำทุกเพลงยกเว้นเพลงเดียว ต้องมีใครสักคนไปเอาน้ำพุ้นี่นา"
+                        : trip.Formal ? $"{name} ได้รางวัลแต่งตัวดีที่สุดในงานพรอม!" : $"{name} อยู่จนถึงการเต้นรำครั้งสุดท้าย"
+                    : trip.Friend != 0 ? $"{name} danced every dance but one. Somebody had to get the punch." :
+                        trip.Formal ? $"{name} won Best Dressed at prom!" : $"{name} stayed for the very last dance.");
             return;
         }
         if (trip.Activity == SlipAway && guardian != null)
@@ -410,19 +426,25 @@ public sealed partial class GenerationsPlugin
             school.GroundedUntil = Today(trip.Due - 120) + 2880;
             lot.AdjustDailyFriendship(sim.ObjectId, guardian.ObjectId, -10);
             lot.TryShowSimBalloon(guardian.ObjectId, PluginBalloonStyle.Speech, spriteId: curfewIcon);
-            Announce($"{guardian.Name} noticed the empty bed. {name} is grounded tomorrow.");
+            Announce(Thai ? $"{guardian.Name} เห็นเตียงว่าง {name} จะถูกกักบริเวณพรุ่งนี้" : $"{guardian.Name} noticed the empty bed. {name} is grounded tomorrow.");
             return;
         }
         school.Trust = Math.Min(3, school.Trust + 1);
         if (guardian != null) lot.AdjustDailyFriendship(sim.ObjectId, guardian.ObjectId, 4);
-        Announce(trip.Activity == MovieDate ? $"{name} has a date for the sequel!" : $"{name} made it home on time.");
+        Announce(Thai
+            ? trip.Activity == MovieDate ? $"{name} มีเดตดูภาคต่อแล้ว!" : $"{name} กลับบ้านตรงเวลา"
+            : trip.Activity == MovieDate ? $"{name} has a date for the sequel!" : $"{name} made it home on time.");
     }
 
     private string Graduation(IPluginSimulation lot, Person person, string name)
     {
         if (person.School is not { } school) return Words.GrownUpMessage(name);
         person.School = null;
-        if (school.Grade <= 1 && lot.TryPay(500)) return $"{name} graduated with honors and earned a §500 scholarship!";
-        return school.Grade <= 7 ? $"{name} graduated from high school!" : $"{name} left school for the working world.";
+        if (school.Grade <= 1 && lot.TryPay(500)) return Thai
+            ? $"{name} จบการศึกษาด้วยเกียรตินิยมและได้รับทุน §500!"
+            : $"{name} graduated with honors and earned a §500 scholarship!";
+        return Thai
+            ? school.Grade <= 7 ? $"{name} จบการศึกษามัธยมปลายแล้ว!" : $"{name} ออกจากโรงเรียนเพื่อเข้าสู่โลกการทำงาน"
+            : school.Grade <= 7 ? $"{name} graduated from high school!" : $"{name} left school for the working world.";
     }
 }

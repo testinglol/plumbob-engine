@@ -12,9 +12,12 @@ public sealed class CcBrowserPlugin : ISimsPlugin, IPluginBuyCatalogProvider
         bool HideFromStandardCatalog = false);
 
     private Configuration _config = new();
+    private IPluginContext context = null!;
+    private bool Thai => context?.LanguageCode == 19;
 
     public void Initialize(IPluginContext context)
     {
+        this.context = context;
         try
         {
             var raw = context.ReadPluginData("cc-browser.json");
@@ -51,21 +54,23 @@ public sealed class CcBrowserPlugin : ISimsPlugin, IPluginBuyCatalogProvider
 
         var collections = byFolder
             .OrderBy(static kv => kv.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(static kv => Collection(kv.Key.ToLowerInvariant(), FriendlyName(kv.Key), [.. kv.Value]))
+            .Select(kv => Collection(kv.Key.ToLowerInvariant(), FriendlyName(kv.Key), [.. kv.Value]))
             .ToList();
         if (collections.Count > 1)
-            collections.Insert(0, Collection("*", "All custom content", [.. collections.SelectMany(static c => c.Guids)]));
+            collections.Insert(0, Collection("*", Thai ? "คอนเทนต์กำหนดเองทั้งหมด" : "All custom content", [.. collections.SelectMany(static c => c.Guids)]));
 
+        var tabLabel = string.IsNullOrWhiteSpace(_config.TabLabel) ? "Folders" : _config.TabLabel;
+        if (Thai && tabLabel == "Folders") tabLabel = "โฟลเดอร์";
         return new PluginBuyCatalogView(
             TabId: "cc-folders",
-            TabLabel: string.IsNullOrWhiteSpace(_config.TabLabel) ? "Folders" : _config.TabLabel,
+            TabLabel: tabLabel,
             Hotkey: string.IsNullOrWhiteSpace(_config.Hotkey) ? "f" : _config.Hotkey,
             HideMatchedFromStandardCatalog: _config.HideFromStandardCatalog,
             Collections: [.. collections]);
     }
 
-    private static PluginBuyCollection Collection(string id, string label, uint[] guids) =>
-        new(id, label, $"{label} ({guids.Length} item{(guids.Length == 1 ? "" : "s")})", guids);
+    private PluginBuyCollection Collection(string id, string label, uint[] guids) =>
+        new(id, label, Thai ? $"{label} ({guids.Length} รายการ)" : $"{label} ({guids.Length} item{(guids.Length == 1 ? "" : "s")})", guids);
 
     private static string FriendlyName(string folder) =>
         string.Join(" / ", folder.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(static part =>

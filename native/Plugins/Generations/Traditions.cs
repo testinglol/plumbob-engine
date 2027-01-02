@@ -18,6 +18,7 @@ public sealed partial class GenerationsPlugin
             10 => new("Lær bort familiedansen", "Dans familiedansen", "Husker du?"),
             11 => new("Opeta perhetanssi", "Tanssi perhetanssi", "Muistatko?"),
             14 => new("Ensinar a dança da família", "Dançar em família", "Você se lembra?"),
+            19 => new("สอนเต้นรำครอบครัว", "เต้นรำด้วยกัน", "นึกถึงความหลัง"),
             _ => new("Teach Dance", "Dance Together", "Reminisce")
         };
     }
@@ -132,6 +133,7 @@ public sealed partial class GenerationsPlugin
         10 => ("Forny ekteskapsløftene", "Syng en serenade"),
         11 => ("Uusi vihkivalat", "Laula serenadi"),
         14 => ("Renovar os votos", "Cantar uma serenata"),
+        19 => ("ต่อคำสาบานรัก", "ร้องเซเรเนด"),
         _ => ("Renew Vows", "Serenade")
     };
 

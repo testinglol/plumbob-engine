@@ -314,6 +314,31 @@
       "elderNotice": "Feliz aniversário! {name} chegou à terceira idade. Com os anos vêm a sabedoria, algumas rugas e muitas histórias dos bons e velhos tempos.",
       "pensionNotice": "Depois de anos de serviço dedicado, {name} se aposentou e vai receber uma pensão de §{pay} por dia.",
       "diedNotice": "Meus pêsames! {name} acaba de falecer de velhice, depois de uma vida longa e plena. Apesar de seu corpo já não estar mais entre nós, seu espírito viverá para sempre em nossos corações."
+    },
+    "19": {
+      "child": "เด็ก",
+      "adult": "ผู้ใหญ่",
+      "age": "{stage} อายุ {days}",
+      "day": "1 วัน",
+      "days": "{n} วัน",
+      "untilGrownUp": "อีก {days} จะเป็นผู้ใหญ่",
+      "untilOldAge": "อีก {days} จะเข้าสู่วัยชรา",
+      "birthday": "วันเกิดวันนี้",
+      "oldAge": "ในวัยชรา",
+      "died": "เสียชีวิตตอนอายุ {days}",
+      "familyTree": "แผนภูมิตระกูล",
+      "elder": "ผู้สูงอายุ",
+      "cake": "วางเค้กวันเกิดบนโต๊ะ\nแล้วเป่าเทียนให้ดับ!",
+      "family": "ครอบครัว",
+      "tale": "เล่าเรื่องเหลือเชื่อ",
+      "hug": "กอดแน่น ๆ",
+      "juggle": "สอนโยนลูกบอล",
+      "grownUpTitle": "โตเป็นผู้ใหญ่แล้ว",
+      "grownUpNotice": "ความเอาใจใส่และความรักของคุณช่วยให้ {name} เติบโตจากเด็กเป็นผู้ใหญ่! โรงเรียนจบถาวรแล้ว เริ่มมองหางานในหนังสือพิมพ์ได้เลย",
+      "elderTitle": "ปีทอง",
+      "elderNotice": "สุขสันต์วันเกิด! {name} เข้าสู่วัยผู้สูงอายุแล้ว เมื่ออายุมากขึ้น ย่อมมีทั้งปัญญา ริ้วรอยเล็ก ๆ และเรื่องเล่ามากมายเกี่ยวกับวันเก่า ๆ ที่ดี",
+      "pensionNotice": "หลังจากทำงานอย่างซื่อสัตย์มาหลายปี {name} เกษียณแล้ว และจะได้รับบำนาญวันละ §{pay}",
+      "diedNotice": "ขอแสดงความเสียใจอย่างสุดซึ้ง! {name} เพิ่งเสียชีวิตด้วยวัยชราหลังจากใช้ชีวิตที่ยาวนานและสมบูรณ์ แม้ร่างกายจะจากไป แต่จิตวิญญาณจะคงอยู่ตลอดไป"
     }
   },
   "elderLooks": {

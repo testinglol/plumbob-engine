@@ -18,6 +18,7 @@ public sealed partial class GenerationsPlugin
         10 => new("Legg i sengen", "Ta opp av sengen", "Be om å bli lagt", "Be om å få stå opp", "Sov", "Våkn opp"),
         11 => new("Laita sänkyyn", "Nosta sängystä", "Pyydä nukkumaan", "Pyydä pois sängystä", "Nuku", "Herää"),
         14 => new("Pôr no berço", "Tirar do berço", "Pedir para dormir", "Pedir para sair", "Dormir", "Acordar"),
+        19 => new("อุ้มเข้านอน", "อุ้มออกจากเตียง", "พาฉันเข้านอน", "พาฉันออกไป", "นอน", "ตื่น"),
         _ => new("Put in Crib", "Get Out of Crib", "Put Me to Bed", "Let Me Out", "Sleep", "Wake Up")
     };
 

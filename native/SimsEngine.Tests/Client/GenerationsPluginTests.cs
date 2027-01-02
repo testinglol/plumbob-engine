@@ -109,7 +109,7 @@ public sealed class GenerationsPluginTests
         using var data = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(PackDirectory, "plugin", "generations.json")));
         var text = data.RootElement.GetProperty("text");
         string[] keys = ["child", "adult", "age", "day", "days", "untilGrownUp", "untilOldAge", "birthday", "oldAge", "died", "familyTree", "elder", "grownUpTitle", "grownUpNotice", "elderTitle", "elderNotice", "pensionNotice", "diedNotice", "cake", "family", "tale", "hug", "juggle"];
-        Assert.Equal(["1", "10", "11", "14", "3", "4", "5", "6", "7", "8", "9"], text.EnumerateObject().Select(entry => entry.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["1", "10", "11", "14", "19", "3", "4", "5", "6", "7", "8", "9"], text.EnumerateObject().Select(entry => entry.Name).Order(StringComparer.Ordinal));
         var english = text.GetProperty("1");
         Assert.Equal("{stage}, {days} old", english.GetProperty("age").GetString());
         Assert.Equal("All Grown Up", english.GetProperty("grownUpTitle").GetString());
@@ -128,6 +128,14 @@ public sealed class GenerationsPluginTests
                     value.Split('{').Skip(1).Select(part => part[..part.IndexOf('}')]).Order());
                 foreach (var character in value.Where(character => character != ' ' && (entry.Name != "cake" || character != '\n')))
                 {
+                    if (language.Name == "19")
+                    {
+                        Assert.True(character is >= '!' and <= '\u00ff' || character is >= '\u0E01' and <= '\u0E5B',
+                            $"{language.Name} {entry.Name}: {character}");
+                        var renderable = value.Replace("\n", string.Empty, StringComparison.Ordinal);
+                        Assert.All(fonts, font => Assert.True(font.CanRenderText(renderable), $"{language.Name} {entry.Name}"));
+                        continue;
+                    }
                     Assert.InRange(character, '!', '\u00ff');
                     Assert.All(fonts, font => Assert.True(font.Glyphs.ContainsKey(character), $"{language.Name} {entry.Name}: {character}"));
                 }
