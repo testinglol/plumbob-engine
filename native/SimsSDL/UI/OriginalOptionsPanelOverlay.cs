@@ -753,55 +753,55 @@ public sealed partial class OriginalOptionsPanelOverlay
     private OriginalGameplayOverlay.Image CreateTextImage(string text, SimsBitmapFont font, (byte R, byte G, byte B) color) =>
         OriginalGameplayOverlay.CreateImage(_device, font.RasterizeHiDpi(UiText.T(text), color));
 
+    private bool _fanSeasonsRunning;
+
+    public void ShowRunningFanSeasons(GameContent content)
+    {
+        _fanSeasonsRunning = true;
+        SetPluginSubpagesFromContent(content);
+    }
+
     public void SetPluginSubpagesFromContent(GameContent content)
     {
         _graphicsPluginPages.Clear();
         _playPluginPages.Clear();
         _pluginPopupAbout.Clear();
 
-        var externalSeasons = content.Packs.Ordered.Any(FanSeasonsSettings.Applies);
-        foreach (var pack in content.Packs.Ordered)
+        foreach (var (packId, packName, page) in FanSeasonsSettings.Subpages(content, _fanSeasonsRunning))
         {
-            if (FanSeasonsSettings.OptionsPages(pack) is not { Count: > 0 } pages)
+            if (page.Items is not { Count: > 0 })
                 continue;
-            foreach (var page in pages)
+
+            bool isGraphics = string.Equals(page.Category, "graphics", StringComparison.OrdinalIgnoreCase);
+            bool isPlay = string.Equals(page.Category, "play", StringComparison.OrdinalIgnoreCase);
+            if (!isGraphics && !isPlay)
+                continue;
+
+            string title = !string.IsNullOrWhiteSpace(page.Title) ? page.Title! : packName;
+            var subpage = new PluginOptionsSubpage(packId, page.PanelId, title, page.Items);
+            if (isGraphics)
+                _graphicsPluginPages.Add(subpage);
+            else
+                _playPluginPages.Add(subpage);
+
+            var key = (packId, page.PanelId);
+            if (!_pluginPageValues.TryGetValue(key, out var map))
             {
-                if (externalSeasons && pack.Manifest.Id == "local.seasons" && page.PanelId == "season-settings")
-                    continue;
-                if (page.Items is not { Count: > 0 })
-                    continue;
+                map = new Dictionary<string, string>(StringComparer.Ordinal);
+                _pluginPageValues[key] = map;
+            }
 
-                bool isGraphics = string.Equals(page.Category, "graphics", StringComparison.OrdinalIgnoreCase);
-                bool isPlay = string.Equals(page.Category, "play", StringComparison.OrdinalIgnoreCase);
-                if (!isGraphics && !isPlay)
-                    continue;
-
-                string title = !string.IsNullOrWhiteSpace(page.Title) ? page.Title! : pack.Manifest.Name;
-                var subpage = new PluginOptionsSubpage(pack.Manifest.Id, page.PanelId, title, page.Items);
-                if (isGraphics)
-                    _graphicsPluginPages.Add(subpage);
-                else
-                    _playPluginPages.Add(subpage);
-
-                var key = (pack.Manifest.Id, page.PanelId);
-                if (!_pluginPageValues.TryGetValue(key, out var map))
+            foreach (var item in page.Items)
+            {
+                if (!map.ContainsKey(item.Key))
+                    map[item.Key] = item.DefaultValue;
+                EnsurePluginLabel(item.Label);
+                if (item.Choices is { Count: > 0 } choices)
                 {
-                    map = new Dictionary<string, string>(StringComparer.Ordinal);
-                    _pluginPageValues[key] = map;
+                    foreach (var ch in choices)
+                        EnsurePluginChoiceLabel(ch.Label);
                 }
-
-                foreach (var item in page.Items)
-                {
-                    if (!map.ContainsKey(item.Key))
-                        map[item.Key] = item.DefaultValue;
-                    EnsurePluginLabel(item.Label);
-                    if (item.Choices is { Count: > 0 } choices)
-                    {
-                        foreach (var ch in choices)
-                            EnsurePluginChoiceLabel(ch.Label);
-                    }
-                    RegisterPluginItemPopup(pack.Manifest.Id, page.PanelId, title, item, isGraphics);
-                }
+                RegisterPluginItemPopup(packId, page.PanelId, title, item, isGraphics);
             }
         }
 

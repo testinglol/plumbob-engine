@@ -1272,9 +1272,9 @@ public sealed partial class OriginalGameplayOverlay
                     }
                 }
             }
-            else if (CurrentSubpanel == Subpanel.Interests && selected.Interests is { } interestValues && selected.Career is { } interestCareer)
+            else if (CurrentSubpanel == Subpanel.Interests && selected.Interests is { } interestValues)
             {
-                var indices = OriginalGameplayLayout.InterestIndices(interestCareer.Age);
+                var indices = selected.InterestIndices;
                 int capacity = StripInterestCapacity;
                 InterestPage = Math.Min(InterestPage, _grid.PageCount(indices.Count, capacity) - 1);
                 var title = Text(_strings.InterestsTitle(), _careerFont, Device);

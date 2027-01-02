@@ -91,8 +91,7 @@ internal static class NeighborhoodExport
 
     private const int WestWidth = 496;
 
-    private static bool HasDowntownWest(string userPath) =>
-        File.Exists(Path.Combine(userPath, "Houses", "House31.iff")) &&
+    internal static bool HasDowntownWestMap(string userPath) =>
         File.Exists(Path.Combine(userPath, "Map", "Downtown", "DScreen.bmp")) &&
         Enumerable.Range(0, 5).All(i => File.Exists(Path.Combine(userPath, "Map", "Downtown", $"dscreen{i:D2}.bmp")));
 
@@ -106,7 +105,7 @@ internal static class NeighborhoodExport
             ?? throw new InvalidDataException($"LotLocations.iff has no STR chunk {locationsId}");
         var locations = StringTable.Read(locationsFile, locationsChunk).ForLanguage(1);
 
-        bool west = locationsId == 2 && HasDowntownWest(userPath);
+        bool west = locationsId == 2 && HasDowntownWestMap(userPath);
         for (var index = 0; index < locations.Count; index++)
         {
             var fields = locations[index].Split(',');
@@ -123,7 +122,8 @@ internal static class NeighborhoodExport
         }
         if (west)
         {
-            yield return (locations.Count, 31, 350, 138);
+            if (File.Exists(Path.Combine(userPath, "Houses", "House31.iff")))
+                yield return (locations.Count, 31, 350, 138);
             if (File.Exists(Path.Combine(userPath, "Houses", "House32.iff")))
                 yield return (locations.Count + 1, 32, 120, 300);
             if (File.Exists(Path.Combine(userPath, "Houses", "House33.iff")))
@@ -554,7 +554,7 @@ internal static class NeighborhoodExport
         Directory.CreateDirectory(outputDirectory);
         string? backgroundImagePath = null;
         string? northImagePath = null;
-        bool west = mode == 2 && HasDowntownWest(userPath);
+        bool west = mode == 2 && HasDowntownWestMap(userPath);
         if (west)
         {
             backgroundImagePath = "neighborhood/DScreen.bmp";
@@ -617,6 +617,7 @@ internal static class NeighborhoodExport
         var families = nghFile.OfType(ResourceType.Parse("FAMI"))
             .Where(c => c.Id != 0)
             .Select(c => (ChunkId: c.Id, Family: Family.Read(nghFile, c)))
+            .Where(f => f.Family.Members.Count > 0)
             .ToArray();
         var familyStrings = ReadFamilyStrings(nghFile, language);
         var nbrsChunk = nghFile.OfType(ResourceType.Parse("NBRS")).FirstOrDefault();

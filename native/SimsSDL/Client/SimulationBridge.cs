@@ -356,6 +356,7 @@ public sealed class SimulationBridge : IDisposable
                     (byte)content.Language.Code,
                     installRoot: content.Root,
                     packOverlay: packOverlay);
+                server.PrepareDowntown = () => SimulationHost.PrepareDowntown(profilePath, content.Root);
                 AppLog.Info(FormattableString.Invariant(
                     $"SimulationServer.Load completed for house={house} ({Stopwatch.GetElapsedTime(loadStamp).TotalMilliseconds:0} ms)."));
                 Volatile.Write(ref _animationInFlightSince, 0);

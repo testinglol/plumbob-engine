@@ -123,6 +123,8 @@ public static class NeighborhoodExport
 
                     var languageCode = (byte)content.Language.Code;
                     SimulationHost.PrepareNeighborhood(content.Root, storageRoot, profileId, neighborhood, languageCode);
+                    if (mode == 2)
+                        SimulationHost.PrepareDowntown(profile, content.Root);
                     if (!string.IsNullOrEmpty(edit))
                     {
                         SimsSimulation.NeighborhoodEdits.Apply(edit, content.Root, profile, languageCode, mode);

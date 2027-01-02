@@ -7,6 +7,7 @@ namespace SimsSDL;
 internal sealed class FanSeasonsSettings
 {
     public const string PanelId = "fan-seasons-options";
+    public const string BuiltInPackId = "local.seasons";
     private const string MarkerFile = "expansionpack8/seasonscareers.iff";
     private static readonly int[] Lengths = [3, 7, 14, 21, 28, 35, 42];
 
@@ -29,6 +30,27 @@ internal sealed class FanSeasonsSettings
 
     public static IReadOnlyList<PackOptionsPageDeclaration>? OptionsPages(ContentPack pack) =>
         pack.Manifest.OptionsPages ?? (Applies(pack) ? [Page] : null);
+
+    public static bool Running(IReadOnlyDictionary<string, JsonElement> state) =>
+        state.TryGetValue("fanSeasons", out var block) && block.ValueKind == JsonValueKind.Object;
+
+    public static IEnumerable<(string PackId, string PackName, PackOptionsPageDeclaration Page)> Subpages(GameContent content, bool running)
+    {
+        bool imported = content.Packs.Ordered.Any(Applies);
+        bool placed = imported;
+        foreach (var pack in content.Packs.Ordered)
+            foreach (var page in OptionsPages(pack) ?? [])
+            {
+                bool builtIn = pack.Manifest.Id == BuiltInPackId && page.PanelId == "season-settings";
+                if (builtIn && imported)
+                    continue;
+                bool replaced = builtIn && running;
+                placed |= replaced;
+                yield return (pack.Manifest.Id, pack.Manifest.Name, replaced ? Page : page);
+            }
+        if (running && !placed)
+            yield return (BuiltInPackId, Page.Title!, Page);
+    }
 
     public static FanSeasonsSettings? For(GameContent content, string dataRoot) =>
         content.Packs.Ordered.FirstOrDefault(Applies) is { } pack ? Load(dataRoot, pack.Manifest.Id) : null;

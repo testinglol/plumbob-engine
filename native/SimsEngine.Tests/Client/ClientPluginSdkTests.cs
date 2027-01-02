@@ -91,6 +91,32 @@ public sealed class ClientPluginSdkTests
     }
 
     [Fact]
+    public void RunningFanSeasonsReplacesTheLockedBuiltInPage()
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "plumbob-running-fan-seasons-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var content = new GameContent(CreateMinimalGameRoot(temp), [Path.Combine(RepoRoot, "packs", "seasons")]);
+
+            var builtIn = Assert.Single(FanSeasonsSettings.Subpages(content, running: false));
+            Assert.Equal("season-settings", builtIn.Page.PanelId);
+
+            var fan = Assert.Single(FanSeasonsSettings.Subpages(content, running: true));
+            Assert.Equal(FanSeasonsSettings.BuiltInPackId, fan.PackId);
+            Assert.Equal(FanSeasonsSettings.PanelId, fan.Page.PanelId);
+
+            var alone = new GameContent(Path.Combine(temp, "game"), []);
+            Assert.Empty(FanSeasonsSettings.Subpages(alone, running: false));
+            Assert.Equal(FanSeasonsSettings.PanelId, Assert.Single(FanSeasonsSettings.Subpages(alone, running: true)).Page.PanelId);
+        }
+        finally
+        {
+            if (Directory.Exists(temp))
+                Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AllPackAndBuiltinOptionsSubpagesFitCleanlyWithoutOverlapAndDispatchSteppers()
     {
         string temp = Path.Combine(Path.GetTempPath(), "plumbob-all-options-pages-" + Guid.NewGuid().ToString("N"));

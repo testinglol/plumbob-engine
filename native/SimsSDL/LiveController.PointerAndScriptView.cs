@@ -117,6 +117,18 @@ internal sealed partial class LiveController
         }
     }
 
+    private void AdoptFanSeasons(IReadOnlyDictionary<string, JsonElement> state)
+    {
+        if (_fanSeasons is not null || !FanSeasonsSettings.Running(state))
+            return;
+        _fanSeasons = FanSeasonsSettings.Load(Options.DataRoot ?? Workspace, FanSeasonsSettings.BuiltInPackId);
+        if (_pluginPanelValues.TryGetValue(FanSeasonsSettings.BuiltInPackId, out var panels) &&
+            panels.TryGetValue("season-settings", out var values))
+            _fanSeasons.ImportLocalOptions(values);
+        Ui.OptionsPanel.ShowRunningFanSeasons(Content);
+        ApplyFanSeasonsOptions(_fanSeasons);
+    }
+
     private bool TryFanSeasonsAction(string packId, string panelId, string action)
     {
         if (_fanSeasons is not { } fanSeasons || packId != fanSeasons.PackId || panelId != FanSeasonsSettings.PanelId)

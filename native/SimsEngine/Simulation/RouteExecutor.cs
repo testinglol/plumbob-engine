@@ -450,7 +450,11 @@ internal static partial class RouteExecutor
                 failureReason: sitFailure);
         }
         var actionCancelled = person.ActiveActionCancelRequested && person[PersonData.NonInterruptible] == 0;
-        if (actionCancelled && !route.LookTowardsFollow)
+        var walkbyInterrupted = frame is { TreeId: 4117, Instruction: 12, Table: Content.BehaviorScope scope } &&
+            person[PersonData.GreetStatus] == 0 && person.ActionQueueCurrent != person.ActionQueueEnd &&
+            scope.Private.Find(ResourceType.Bhav, 4117)?.Label == "CT - Walk By" &&
+            IdleForInputPrimitive.ShouldInterrupt(world, person);
+        if ((actionCancelled || walkbyInterrupted) && !route.LookTowardsFollow)
         {
             var cancelReason = route.FailureReason != 0 ? route.FailureReason : (short)4;
             person[PersonData.RouteResult] = cancelReason;

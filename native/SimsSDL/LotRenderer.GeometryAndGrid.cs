@@ -189,9 +189,10 @@ public sealed partial class LotRenderer
     private static bool IsBiasedFloor(LotScene.Mesh mesh) =>
         MeshSurfaceKind(mesh) == SurfaceFlat && mesh.Floor?.Pattern is null or < 65534;
 
-    private static bool IsLawnBorderFloor(LotScene.Mesh mesh, bool includeDiagonal = false) =>
+    private static bool IsLawnBorderFloor(LotScene.Mesh mesh, SimsSDL.Core.SceneLighting? lighting, bool includeDiagonal = false) =>
         (mesh.Level ?? 1) == 1 && mesh.Raised != true && mesh.Unlit == true &&
-        mesh.Floor is { Pattern: > 0 and < 65534, Water: null } floor && (includeDiagonal || floor.Half == 0);
+        mesh.Floor is { Pattern: > 0 and < 65534, Water: null } floor && (includeDiagonal || floor.Half == 0) &&
+        (mesh.Room is not int room || lighting is null || (uint)room >= (uint)lighting.Rooms.Count || lighting.Rooms[room].Outside);
 
     internal static Vector2[] LawnBorders(LotScene scene)
     {
@@ -207,7 +208,7 @@ public sealed partial class LotRenderer
             vertices[(y * width + x) * 6] is { GrassHalf: 0, GrassDepth: > 0f and < 1f };
         foreach (var mesh in scene.Meshes)
         {
-            if (!IsLawnBorderFloor(mesh) || mesh.Floor is not { X: var x, Y: var y } ||
+            if (!IsLawnBorderFloor(mesh, scene.Lighting) || mesh.Floor is not { X: var x, Y: var y } ||
                 x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1) continue;
             borders[y * width + x] = new Vector2(Lawn(x + dx, y) ? dx : 0, Lawn(x, y + dy) ? dy : 0);
         }

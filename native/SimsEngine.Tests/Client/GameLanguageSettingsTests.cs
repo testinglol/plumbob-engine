@@ -178,7 +178,7 @@ public sealed class GameLanguageSettingsTests
         Assert.Contains('\u0E38', paused);
         var font = new SimsBitmapFont(content.Read("UIGraphics/Fonts/variablesans_48.ffn"));
         static int Ink(byte[] rgba) => rgba.Where((_, i) => i % 4 == 3).Count(a => a > 0);
-        var banner = font.RasterizeHiDpi(paused, (255, 0, 0), logicalMargin: LiveUI.PauseTextMargin);
+        var banner = font.RasterizeHiDpi(paused, (255, 0, 0), logicalMargin: LiveUI.PauseTextMargin(paused));
         var full = font.RasterizeHiDpi(paused, (255, 0, 0), logicalMargin: 40);
         Assert.Equal(Ink(full.Rgba), Ink(banner.Rgba));
     }

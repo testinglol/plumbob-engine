@@ -11,11 +11,14 @@ layout(std140, set = 1, binding = 0) uniform Lawn {
     vec4 season;
     vec4 phase;
     vec4 outerGrid;
+    vec4 rooms;
     uvec4 patches[128];
 } lawn;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outProfile;
 layout(location = 2) flat out vec2 outRoot;
+layout(location = 3) out vec2 outGround;
+layout(location = 4) flat out float outRoomRows;
 
 uint hash(ivec2 point, uint salt) {
     uint value = uint(point.x) * 0x8da6b343u ^ uint(point.y) * 0xd8163841u ^ salt * 0xcb1ab31fu;
@@ -109,6 +112,8 @@ void main() {
     outProfile = vec4(0.0);
     outColor = vec4(0.0);
     outRoot = vec2(0.0);
+    outGround = vec2(0.0);
+    outRoomRows = 0.0;
     if (chance >= limit) return;
 
     vec2 samplePoint = vec2(rc) + vec2(rand01(pixel, 71u + salt), rand01(pixel, 72u + salt));
@@ -117,7 +122,8 @@ void main() {
     int halfTile = int(a.color.a) - 1;
     if ((halfTile == 1 && uv.x < uv.y) || (halfTile == 2 && uv.x >= uv.y) ||
         (halfTile == 3 && uv.x + uv.y > 1.0) || (halfTile == 4 && uv.x + uv.y <= 1.0)) return;
-    TerrainVertex b = vertices[first + (uv.x > uv.y ? 1u : (pitch > 0u ? pitch : 4u))];
+    bool xFirst = uv.x > uv.y;
+    TerrainVertex b = vertices[first + (xFirst ? 1u : (pitch > 0u ? pitch : 4u))];
     TerrainVertex c = vertices[first + (pitch > 0u ? pitch + 1u : 2u)];
     vec3 w = vec3(1.0 - max(uv.x, uv.y), abs(uv.x - uv.y), min(uv.x, uv.y));
     float wear = dot(vec3(a.grass.x, b.grass.x, c.grass.x), w) * 255.0;
@@ -172,6 +178,20 @@ void main() {
     gl_Position = vec4((screen / lawn.canvas.xy * 2.0 - 1.0) * vec2(1.0, -1.0), depth, 1.0);
     outProfile = vec4(side, t, offset, seasonal ? lawn.rect.z : -lawn.rect.z);
     outRoot = (lawn.rect.xy + (root + vec2(0.0, 0.35)) * lawn.rect.z) / lawn.canvas.xy;
+    vec2 ab = b.position - a.position;
+    vec2 bc = c.position - b.position;
+    // Project the whole blade back onto the terrain triangle, including tips that cross a tile edge.
+    mat2 groundProjection = xFirst ? mat2(ab, bc) : mat2(bc, ab);
+    if (abs(determinant(groundProjection)) > 1.0) {
+        vec2 ground = p + inverse(groundProjection) * ((screen - lawn.rect.xy) / lawn.rect.z - root);
+        int orientation = int(lawn.rooms.z);
+        vec2 size = lawn.rooms.xy;
+        if (orientation == 1) ground = vec2(size.y - ground.y, ground.x);
+        if (orientation == 2) ground = size - ground;
+        if (orientation == 3) ground = vec2(ground.y, size.x - ground.x);
+        outGround = ground + lawn.rooms.w;
+        outRoomRows = ((orientation & 1) == 0 ? size.y : size.x) + 2.0 * lawn.rooms.w;
+    }
     float tilt = smoothstep(0.005, 0.17, dot(bend, bend));
     shade -= (tilt - 0.10) * (0.045 + 0.10 * t);
     shade += wet * 0.035 - t * dot(bend, lawn.sun.xy) * (0.08 + 0.04 * wet);
