@@ -314,14 +314,16 @@ jobs:
           echo "exists=${draft}" >> "${GITHUB_OUTPUT}"
 
       - name: Download completed Windows and Linux packages
+        id: assets
         if: steps.draft.outputs.exists == 'true'
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           pattern: Plumbob-Engine-*
           merge-multiple: true
 
       - name: Stage Windows and Linux downloads
-        if: steps.draft.outputs.exists == 'true'
+        if: steps.assets.outcome == 'success'
         continue-on-error: true
         run: |
           gh release upload "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
