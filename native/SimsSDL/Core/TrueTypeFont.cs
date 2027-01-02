@@ -18,18 +18,16 @@ public sealed class TrueTypeFont
     private const string RegularFontResource = "SimsSDL.Fonts.IBMPlexSansThai-Regular.ttf";
     private const string BoldFontResource = "SimsSDL.Fonts.IBMPlexSansThai-Bold.ttf";
 
-    private static readonly Lazy<TrueTypeFont?> CachedRegular =
-        new(() => LoadBundledFont(RegularFontResource) ?? SystemRegular);
-    private static readonly Lazy<TrueTypeFont?> CachedBold =
-        new(() => LoadBundledFont(BoldFontResource) ?? SystemBold);
-    private static readonly Lazy<TrueTypeFont?> CachedSystemRegular = new(() => LoadSystemFont(bold: false));
-    private static readonly Lazy<TrueTypeFont?> CachedSystemBold = new(() => LoadSystemFont(bold: true));
+    private static readonly Lazy<TrueTypeFont?> CachedRegular = new(() => LoadSystemFont(bold: false));
+    private static readonly Lazy<TrueTypeFont?> CachedBold = new(() => LoadSystemFont(bold: true));
+    private static readonly Lazy<TrueTypeFont?> CachedThaiRegular = new(() => LoadBundledFont(RegularFontResource));
+    private static readonly Lazy<TrueTypeFont?> CachedThaiBold = new(() => LoadBundledFont(BoldFontResource));
 
     public static TrueTypeFont? DefaultRegular => CachedRegular.Value;
     public static TrueTypeFont? DefaultBold => CachedBold.Value ?? CachedRegular.Value;
 
-    internal static TrueTypeFont? SystemRegular => CachedSystemRegular.Value;
-    internal static TrueTypeFont? SystemBold => CachedSystemBold.Value ?? CachedSystemRegular.Value;
+    internal static TrueTypeFont? ThaiRegular => CachedThaiRegular.Value;
+    internal static TrueTypeFont? ThaiBold => CachedThaiBold.Value ?? ThaiRegular;
 
     private readonly byte[] _data;
     private readonly int _hmtxOffset;

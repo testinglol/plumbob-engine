@@ -1080,8 +1080,7 @@ public sealed class SimsBitmapFont
     {
         if (ch < 128 || Glyphs.ContainsKey(ch)) return null;
         if (ch <= 0x2122 && TryResolveGlyph(ch, out ushort mapped, out _) && mapped != '?') return null;
-        if (ActiveTrueTypeFont is { } face && face.HasGlyph(ch)) return face;
-        if (LegacyTrueTypeFont is { } legacy && legacy.HasGlyph(ch)) return legacy;
+        if (FaceFor(ch) is { } face && face.HasGlyph(ch)) return face;
         return TrueTypeFont.Fallback(ch);
     }
 
@@ -1137,11 +1136,11 @@ public sealed class SimsBitmapFont
     /// <summary>Replaces the system face, so tests can render with known glyph shapes.</summary>
     internal TrueTypeFont? FaceOverride { get; init; }
 
-    private TrueTypeFont? ActiveTrueTypeFont =>
-        FaceOverride ?? (UseBoldFace ? TrueTypeFont.DefaultBold : TrueTypeFont.DefaultRegular);
+    private TrueTypeFont? ClassicTrueTypeFont =>
+        UseBoldFace ? TrueTypeFont.DefaultBold : TrueTypeFont.DefaultRegular;
 
-    private TrueTypeFont? LegacyTrueTypeFont =>
-        FaceOverride is null ? (UseBoldFace ? TrueTypeFont.SystemBold : TrueTypeFont.SystemRegular) : null;
+    internal TrueTypeFont? FaceFor(ushort ch) => FaceOverride ??
+        (IsThai(ch) ? (UseBoldFace ? TrueTypeFont.ThaiBold : TrueTypeFont.ThaiRegular) ?? ClassicTrueTypeFont : ClassicTrueTypeFont);
 
     private bool UseBoldFace =>
         _bold || (_capInkSpanPx > 0f && _stemWidthPx / _capInkSpanPx >= 0.155f);
@@ -1325,7 +1324,7 @@ public sealed class SimsBitmapFont
         }
 
         text = DisplayText(text);
-        TrueTypeFont? ttf = ActiveTrueTypeFont;
+        TrueTypeFont? classicFace = FaceOverride ?? ClassicTrueTypeFont;
         int baseTextW = BitmapTextWidth(text);
         int logicalW = Math.Max(1, baseTextW + 2 * logicalMargin);
         int logicalH = Math.Max(1, LineHeight + 2 * logicalMargin);
@@ -1342,17 +1341,8 @@ public sealed class SimsBitmapFont
             if (ch is not (' ' or SoftWordBreak) && !RenderMissingGlyph(text, index, cursor, logicalMargin, HiDpiScale, color, output, pixelW, pixelH) &&
                 TryResolveGlyph(ch, out ushort code, out Glyph glyph))
             {
-                TrueTypeFont? face = ttf;
-                uint mapped = 0;
-                if (face is not null)
-                {
-                    mapped = MapTrueTypeCode(ch, face);
-                    if (!face.Metrics(mapped).HasInk)
-                    {
-                        face = LegacyTrueTypeFont;
-                        if (face is not null) mapped = MapTrueTypeCode(ch, face);
-                    }
-                }
+                var face = IsThai(ch) ? FaceFor(ch) : classicFace;
+                uint mapped = face is null ? 0 : MapTrueTypeCode(ch, face);
                 if (face is not null && face.Metrics(mapped) is { HasInk: true } metrics && _glyphInk.TryGetValue(code, out var ink))
                 {
                     float scaleY = _capInkSpanPx * HiDpiScale / Math.Max(1f, face.CapInkSpanUnits);

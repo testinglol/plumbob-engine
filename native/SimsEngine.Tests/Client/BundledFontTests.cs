@@ -5,9 +5,9 @@ namespace SimsEngine.Tests.Client;
 public sealed class BundledFontTests
 {
     [Fact]
-    public void DefaultFontsCoverLatinAndThai()
+    public void BundledFontsCoverThai()
     {
-        foreach (var font in new[] { TrueTypeFont.DefaultRegular, TrueTypeFont.DefaultBold })
+        foreach (var font in new[] { TrueTypeFont.ThaiRegular, TrueTypeFont.ThaiBold })
         {
             Assert.NotNull(font);
             Assert.Equal(1000, font.UnitsPerEm);
@@ -23,17 +23,17 @@ public sealed class BundledFontTests
     }
 
     [Fact]
-    public void DefaultRegularAndBoldAreSeparateFonts()
+    public void ThaiRegularAndBoldAreSeparateFonts()
     {
-        Assert.NotNull(TrueTypeFont.DefaultRegular);
-        Assert.NotNull(TrueTypeFont.DefaultBold);
-        Assert.NotSame(TrueTypeFont.DefaultRegular, TrueTypeFont.DefaultBold);
+        Assert.NotNull(TrueTypeFont.ThaiRegular);
+        Assert.NotNull(TrueTypeFont.ThaiBold);
+        Assert.NotSame(TrueTypeFont.ThaiRegular, TrueTypeFont.ThaiBold);
     }
 
     [Fact]
-    public void ThaiPlacementRulesUseTheDefaultFont()
+    public void ThaiPlacementRulesUseTheBundledFont()
     {
-        var font = Assert.IsType<TrueTypeFont>(TrueTypeFont.DefaultRegular);
+        var font = Assert.IsType<TrueTypeFont>(TrueTypeFont.ThaiRegular);
         var raised = ThaiMarkPlacement.Offset("ปั๊ม", 2, font);
         Assert.True(raised.Y > 0);
         Assert.True(raised.X < 0);
