@@ -343,6 +343,8 @@ internal sealed partial class LiveController
                 return;
             }
 
+            NoteSessionEvent(type, id, evt.JsonInt("house"));
+
             if (type == "response" && id is not null && _pendingSaveRequests.Remove(id))
             {
                 _pendingSaveCompletions.Remove(id, out Action<bool>? completion);

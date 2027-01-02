@@ -129,7 +129,7 @@ internal sealed partial class SimulationServer
             if (guid == 0 || guid != prom.Student && guid != prom.Date && family?.Contains(guid) == true) continue;
             var key = unchecked((int)guid);
             var peer = current.Neighbors.Values.FirstOrDefault(n => n.TypeRecordKey == key);
-            if (peer == null || !PersonAgeCategory.IsChild(peer.PersonData[(int)PersonData.PersonAge]) ||
+            if (peer == null || current.IsInUseElsewhere(peer) || !PersonAgeCategory.IsChild(peer.PersonData[(int)PersonData.PersonAge]) ||
                 peer.PersonData[(int)PersonData.IsGhost] != 0 || peer.PersonData[(int)PersonData.Gender] is not (0 or 1) ||
                 current.ScopedNeighborPersonRecordId(key) is not { } id || current.ObjectById(id) is not XPerson sim) continue;
             var origin = home.WalkOrder.OfType<XPerson>().FirstOrDefault(p => p.TypeRecord?.Key == key);

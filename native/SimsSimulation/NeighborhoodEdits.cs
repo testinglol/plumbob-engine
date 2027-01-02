@@ -840,7 +840,7 @@ internal static class NeighborhoodEdits
 
     internal static object? SeedStraysIfNeeded(string userPath, string game, ref ObjectRegistry? sharedRegistry, byte language = 1)
     {
-        if (!Directory.Exists(Path.Combine(game, "ExpansionPack5"))) return null;
+        if (!Directory.Exists(Path.Combine(game, "ExpansionPack5")) || ManagedProfiles.IsManagedFolder(userPath)) return null;
         var template = Path.Combine(game, "TemplateFamilyUnleashed", "Strays_4000.FAM");
         if (!File.Exists(template)) template = Path.Combine(game, "UserData2", "Patch", "Strays_4000.FAM");
         if (!File.Exists(template)) return null;

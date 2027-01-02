@@ -554,6 +554,8 @@ public sealed class LiveUI
 
     public OriginalCreditsOverlay? Credits { get; set; }
 
+    internal Func<IReadOnlyList<OriginalGameplayOverlay.Part>>? DrawSessions { get; set; }
+
     public OriginalHouseholdCreationOverlay? HouseholdCreation { get; set; }
 
     internal OriginalHouseholdCreationOverlay? AppearanceEditor => OutfitPicker?.Wardrobe ?? HouseholdCreation;
@@ -1497,6 +1499,7 @@ public sealed class LiveUI
                     }
                 }
 
+                AppendSessions(screenScale, draws);
                 AppendCheatConsole(screenScale, draws);
                 if (GameDialog is not null)
                     DrawDialog(GameDialog, canvas, screenScale, draws);
@@ -1898,6 +1901,7 @@ public sealed class LiveUI
             }
         }
 
+        AppendSessions(scale, draws);
         AppendCheatConsole(scale, draws);
 
         if (GameDialog is not null)
@@ -2515,6 +2519,14 @@ public sealed class LiveUI
         {
             return null;
         }
+    }
+
+    private void AppendSessions(float drawScale, List<UIDraw> draws)
+    {
+        if (DrawSessions?.Invoke() is not { Count: > 0 } parts) return;
+        foreach (var part in parts)
+            draws.Add(new UIDraw(part.Image.Texture, new Vector4((float)part.Rect.X * drawScale, (float)part.Rect.Y * drawScale,
+                (float)part.Rect.Width * drawScale, (float)part.Rect.Height * drawScale), part.UV, part.Opacity));
     }
 
     private void AppendCheatConsole(float drawScale, List<UIDraw> draws)

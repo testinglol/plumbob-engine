@@ -30,6 +30,19 @@ public sealed record PackReport(
         [property: JsonPropertyName("declaredOverride")] bool DeclaredOverride,
         [property: JsonPropertyName("bytes")] int Bytes,
         [property: JsonPropertyName("sha256")] string Sha256);
+
+    /// <summary>The other packs and a fingerprint of them, so one pack can compare the rest between two computers.</summary>
+    internal (IReadOnlyList<string> Packs, string Fingerprint) Without(string packId)
+    {
+        var others = Packs.Where(pack => !pack.StartsWith(packId + "@", StringComparison.Ordinal)).ToArray();
+        if (others.Length == 0) return ([], "");
+        var lines = others
+            .Concat(Resources.Where(resource => resource.Owner != packId).Select(static resource => resource.Path + ":" + resource.Sha256))
+            .Concat((Reservations ?? []).Where(reserved => reserved.Owner != packId).Select(static reserved => $"object-guid:{reserved.Owner}:{reserved.Name}:{reserved.Guid}"))
+            .Concat((Plugins ?? []).Where(plugin => plugin.PackID != packId).Select(static plugin => $"plugin:{plugin.PackID}:{plugin.Sha256}:{plugin.StateVersion}"))
+            .Concat((Panels ?? []).Where(panel => panel.PackID != packId).Select(static panel => $"panel:{panel.PackID}:{panel.Id}:{panel.Sha256}"));
+        return (others, PackContentPaths.Sha256Hex(string.Join('\n', lines)));
+    }
 }
 
 public sealed partial class PackStack

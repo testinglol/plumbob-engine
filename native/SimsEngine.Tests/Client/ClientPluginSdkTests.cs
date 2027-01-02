@@ -41,7 +41,7 @@ public sealed class ClientPluginSdkTests
         Assert.Equal(["seasons_rain_light", "seasons_rain_light_vol14", "seasons_rain_light_vol7", "seasons_rain_light_stop"], audio.Events);
     }
 
-    private static string CreateMinimalGameRoot(string parentDir)
+    internal static string CreateMinimalGameRoot(string parentDir)
     {
         string gameRoot = Path.Combine(parentDir, "game");
         Directory.CreateDirectory(Path.Combine(gameRoot, "UIGraphics"));

@@ -1491,6 +1491,11 @@ internal sealed partial class SimulationServer
             ? (suspendedHomeLot?.HomeHouse ?? checked((short)(travellingFamily?.HouseNumber ?? 0)))
             : request.RawTargetHouse;
         if (targetHouse <= 0 || (targetHouse == PromHouse) != (prom != null)) return false;
+        if (!isReturnHome && ProfileRules?.AllowsTravelTo(targetHouse) == false)
+        {
+            Write(new { type = "managedTravelRefused", house = targetHouse });
+            return false;
+        }
 
         var destPath = prom != null ? Path.Combine(game, "TemplateUserData", "Houses", "House09.iff") :
             Path.Combine(userData, "Houses", $"House{targetHouse:D2}.iff");

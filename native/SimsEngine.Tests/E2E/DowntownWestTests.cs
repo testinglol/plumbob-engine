@@ -23,6 +23,10 @@ public sealed class DowntownWestTests
         Assert.False(Install());
         Assert.Equal("reserved", File.ReadAllText(House(32)));
         File.Delete(House(32));
+        ManagedProfiles.Mark(scope.Profile, "test.pack");
+        Assert.False(Install());
+        Assert.False(File.Exists(House(31)));
+        File.Delete(Path.Combine(scope.Profile, ManagedProfiles.MarkerName));
         Assert.True(Install());
         Assert.Equal(stock, File.ReadAllBytes(House(23)));
         Assert.Equal(neighbors, File.ReadAllBytes(Path.Combine(user, "Neighborhood.iff")));

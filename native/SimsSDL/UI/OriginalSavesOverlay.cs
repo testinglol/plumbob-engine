@@ -17,11 +17,15 @@ public sealed class OriginalSavesOverlay
         public sealed record Close : Action;
         public sealed record PlayNeighborhood(int Neighborhood) : Action;
         public sealed record RequestCreateNeighborhood : Action;
+        public sealed record PressPackButton(string PackId, string Id) : Action;
         public sealed record DuplicateNeighborhood(int SourceNeighborhood) : Action;
         public sealed record RequestRenameNeighborhood(int Neighborhood, string CurrentName) : Action;
         public sealed record RequestResetNeighborhood(int Neighborhood, string Name) : Action;
         public sealed record RequestDeleteNeighborhood(int Neighborhood, string Name) : Action;
     }
+
+    /// <summary>A button a pack added beside Manage.</summary>
+    public sealed record PackButton(string PackId, SimsNative.Plugins.PluginNeighborhoodButton Button);
 
     private const int PanelW = 768, PanelH = 484;
     private const int VisibleRows = 5, MaxPortraits = 7;
@@ -29,7 +33,7 @@ public sealed class OriginalSavesOverlay
     private const int ArrowHeight = ClassicScrollbar.PickerHeight;
     private const string Title = "SELECT A NEIGHBORHOOD";
 
-    private enum Command { Cancel, Manage, New, Rename, Copy, Reset, Delete, Play }
+    private enum Command { Cancel, Manage, New, Rename, Copy, Reset, Delete, Play, FirstPack, SecondPack }
 
     private static readonly (Command Id, string Label, string Tip, int X, int Width)[] Buttons =
     [
@@ -70,8 +74,25 @@ public sealed class OriginalSavesOverlay
         return new(f.X, f.Y, f.Width, f.Height);
     }
 
+    private const int PackButtonLeft = 252, PackButtonWidth = 120, PackButtonPitch = 128;
     private static readonly Dictionary<Command, CGRect> ButtonBounds =
-        Buttons.ToDictionary(b => b.Id, b => Bounds(b.Id.ToString().ToLowerInvariant()));
+        Buttons.Select(b => (b.Id, Rect: Bounds(b.Id.ToString().ToLowerInvariant())))
+            .Append((Command.FirstPack, Bounds("play") with { X = PackButtonLeft, Width = PackButtonWidth }))
+            .Append((Command.SecondPack, Bounds("play") with { X = PackButtonLeft + PackButtonPitch, Width = PackButtonWidth }))
+            .ToDictionary(b => b.Item1, b => b.Item2);
+
+    private (Command Id, string Label, string Tip)[] _shownButtons = Buttons.Select(b => (b.Id, b.Label, b.Tip)).ToArray();
+    private IReadOnlyList<PackButton> _packButtons = [];
+
+    public IReadOnlyList<PackButton> PackButtons
+    {
+        get => _packButtons;
+        init
+        {
+            _packButtons = value.Take(2).ToArray();
+            _shownButtons = [.. _shownButtons, .. _packButtons.Select((b, index) => (Command.FirstPack + index, b.Button.Label, b.Button.Tooltip))];
+        }
+    }
     private const int MenuPitch = PlumbobUI.DropdownHeight;
     private static readonly CGRect MenuRows = new(ButtonBounds[Command.Manage].MidX - 70,
         ButtonBounds[Command.Manage].Y - 8 - Menu.Length * MenuPitch, 140, Menu.Length * MenuPitch);
@@ -164,7 +185,7 @@ public sealed class OriginalSavesOverlay
 
     private bool Enabled(Command command) => command switch
     {
-        Command.Cancel or Command.Manage => true,
+        Command.Cancel or Command.Manage or Command.FirstPack or Command.SecondPack => true,
         Command.New => _towns.Count < SimsSimulation.Neighborhoods.Maximum,
         Command.Copy => Selected != null && Enabled(Command.New),
         Command.Delete => _towns.Count > 1,
@@ -187,6 +208,7 @@ public sealed class OriginalSavesOverlay
         {
             Command.Cancel => new Action.Close(),
             Command.New => new Action.RequestCreateNeighborhood(),
+            Command.FirstPack or Command.SecondPack => _packButtons[command - Command.FirstPack] is var pack ? new Action.PressPackButton(pack.PackId, pack.Button.Id) : null,
             Command.Rename => new Action.RequestRenameNeighborhood(town!.Number, town.Name),
             Command.Copy => new Action.DuplicateNeighborhood(town!.Number),
             Command.Reset => new Action.RequestResetNeighborhood(town!.Number, town.Name),
@@ -216,7 +238,7 @@ public sealed class OriginalSavesOverlay
             if (_scroll < MaxScroll) controls.Add(("Next Neighborhoods", Screen(new(Bar.X, Bar.MaxY - ArrowHeight, Bar.Width, ArrowHeight))));
             controls.Add(("Scroll Thumb", Screen(Thumb)));
         }
-        foreach (var b in Buttons)
+        foreach (var b in _shownButtons)
             if (Enabled(b.Id)) controls.Add((b.Label, Screen(ButtonBounds[b.Id])));
         return controls;
     }
@@ -231,7 +253,7 @@ public sealed class OriginalSavesOverlay
             return;
         }
         _pointer = local;
-        foreach (var b in Buttons)
+        foreach (var b in _shownButtons)
         {
             var rect = ButtonBounds[b.Id];
             if (!rect.Contains(local) || !Enabled(b.Id)) continue;
@@ -326,7 +348,7 @@ public sealed class OriginalSavesOverlay
             if (index >= 0) return Menu[index].Id;
             return MenuRows.InsetBy(-6, -6).Contains(local) ? null : Command.Manage;
         }
-        foreach (var b in Buttons)
+        foreach (var b in _shownButtons)
             if (Enabled(b.Id) && ButtonBounds[b.Id].Contains(local)) return b.Id;
         return null;
     }
@@ -411,9 +433,10 @@ public sealed class OriginalSavesOverlay
             _scrollbar.Draw(Bar, _scroll, MaxScroll, _thumbGrab.HasValue || _menuIndex.HasValue ? null : _pointer, (image, rect) => Add(new(image, rect)));
 
         if (Selected is { } current) DrawPreview(current, Add);
-        var hint = new CGRect(250, ButtonBounds[Command.Play].Y, 392, ButtonBounds[Command.Play].Height);
+        int hintLeft = _packButtons.Count == 0 ? 250 : PackButtonLeft + _packButtons.Count * PackButtonPitch;
+        var hint = new CGRect(hintLeft, ButtonBounds[Command.Play].Y, 642 - hintLeft, ButtonBounds[Command.Play].Height);
         Add(_captions.Draw(UiText.T("Drop a .nhood file, folder or ZIP here to install it."), hint, new(9, "center"), TextNormal));
-        foreach (var b in Buttons)
+        foreach (var b in _shownButtons)
         {
             var rect = ButtonBounds[b.Id];
             bool hover = !_menuIndex.HasValue && _pointer is { } point && rect.Contains(point);

@@ -8,7 +8,7 @@ public sealed partial class SimulationWorld
     public bool CanAttendNightclub(NeighborState peer)
     {
         var family = peer.PersonData[(int)PersonData.FamilyNumber];
-        return peer.Id > 0 && peer.TypeRecordKey != 0 && !UnavailableNeighborIds.Contains(peer.Id) &&
+        return peer.Id > 0 && peer.TypeRecordKey != 0 && !UnavailableNeighborIds.Contains(peer.Id) && !IsInUseElsewhere(peer) &&
             peer.PersonData[(int)PersonData.Gender] is 0 or 1 && peer.PersonData[(int)PersonData.PersonType] is 0 or 1 &&
             peer.PersonData[(int)PersonData.IsGhost] == 0 && PersonAgeCategory.IsAdult(peer.PersonData[(int)PersonData.PersonAge]) &&
             family > 0 && NeighborhoodFamilies is { } families && (family == 2000 ||

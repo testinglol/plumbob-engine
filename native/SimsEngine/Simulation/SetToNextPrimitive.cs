@@ -156,7 +156,7 @@ public static class SetToNextPrimitive
         }
         for (var slot = (int)target.Short + 1; slot <= world.NeighborWalkOrder.Count; slot++)
         {
-            if (world.NeighborWalkOrder[slot - 1] is null) continue;
+            if (world.NeighborWalkOrder[slot - 1] is not { } neighbor || world.IsInUseElsewhere(neighbor)) continue;
             target.Short = checked((short)slot);
             return PrimitiveResult.True;
         }
@@ -176,7 +176,7 @@ public static class SetToNextPrimitive
         }
         for (var slot = startSlot; slot <= neighbors.Count; slot++)
         {
-            if (neighbors[slot - 1] is null) continue;
+            if (neighbors[slot - 1] is not { } neighbor || world.IsInUseElsewhere(neighbor)) continue;
             target.Short = unchecked((short)slot);
             return PrimitiveResult.True;
         }

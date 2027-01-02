@@ -757,6 +757,7 @@ internal sealed partial class LiveController
     {
         _canvas = canvas;
         Ui.Gameplay.DismissTooltips();
+        if (SessionPress(point, shift)) return;
         try
         {
             if (Ui.BudgetReportVisible)
@@ -1186,6 +1187,7 @@ internal sealed partial class LiveController
 
     public void Release(CGPoint point)
     {
+        if (SessionRelease(point)) return;
         if (Ui.Venue.Pressed)
         {
             Ui.Venue.Pressed = PrimaryGesture = Ui.Venue.Hovered = false;
@@ -2343,6 +2345,12 @@ internal sealed partial class LiveController
     public void Hover(CGPoint point, CGSize canvas)
     {
         _canvas = canvas;
+        if (SessionHover(point))
+        {
+            Pointer = point;
+            Ui.Neighborhood?.ClearHover();
+            return;
+        }
         try
         {
             Pointer = point;
@@ -2852,6 +2860,7 @@ internal sealed partial class LiveController
     public void Tick(CGSize canvas)
     {
         _canvas = canvas;
+        TickSessions();
         if (_clientPlugins is { HasClientPlugins: true })
         {
             bool liveHud = Ui.ShowsLot && !Ui.BuyMode && !Ui.BuildMode && !Ui.OptionsMode && !Ui.Camera.Visible;
@@ -3052,7 +3061,7 @@ internal sealed partial class LiveController
     }
 
     internal bool AllowsContinuousArrowPan =>
-        Ui.ShowsLot
+        Ui.ShowsLot && !SessionTyping
         && !HasBlockingDialog
         && !Ui.IsModalDialogBlocking
         && Ui.OutfitPicker is null
@@ -3178,6 +3187,7 @@ internal sealed partial class LiveController
 
     public void Leave()
     {
+        SessionPointerLeft();
         if (Ui.Gameplay.TrackingAction)
         {
             Ui.Gameplay.CancelActionPress();

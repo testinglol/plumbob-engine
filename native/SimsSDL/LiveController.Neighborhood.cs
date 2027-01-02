@@ -432,7 +432,7 @@ internal sealed partial class LiveController
             {
                 if ((_currentHouse ?? 0) > 0)
                 {
-                    _ = Send("closeLot", new Dictionary<string, object?>(StringComparer.Ordinal) { ["save"] = false });
+                    _sessionLotClosing = Send("closeLot", new Dictionary<string, object?>(StringComparer.Ordinal) { ["save"] = false });
                 }
 
                 _currentHouse = 0;
@@ -601,6 +601,7 @@ internal sealed partial class LiveController
         }
 
         PlayUISound("ui_nhood_click");
+        if (!_rezoneMode && !_evictMode && SessionsChooseHouse(house)) return;
         if (_rezoneMode)
         {
             _rezoneMode = false;
@@ -862,6 +863,7 @@ internal sealed partial class LiveController
         }
 
         PlayUISound("ui_nhood_click");
+        if (SessionsTakeMapAction(action)) return;
         switch (action)
         {
             case BannerAction.ReturnHome:
@@ -1551,6 +1553,7 @@ internal sealed partial class LiveController
 
     private void ProcessFileDrops()
     {
+        if (_fileDrops.Count > 0 && _neighborhoodImport is null && SessionsIgnoreFiles()) _fileDrops.Clear();
         if (!_fileDrops.TryPeek(out var path) || Ui.Loading || _loadingNeighborhood || _editingNeighborhood ||
             _openingNeighborhoodLot || _switchingLot || Ui.GameDialog is not null || _activeNeighborhoodDialog is not null)
             return;
@@ -1638,7 +1641,7 @@ internal sealed partial class LiveController
                 activeProfileId: Options.Profile,
                 currentNeighborhood: _currentNeighborhood,
                 quickTips: Ui.OptionsPanel.PlayOptions.QuickTips,
-                focusNeighborhood: focusNeighborhood);
+                focusNeighborhood: focusNeighborhood) { PackButtons = SessionNeighborhoodButtons() };
         }
         catch (Exception error)
         {
@@ -1657,6 +1660,11 @@ internal sealed partial class LiveController
         {
             case OriginalSavesOverlay.Action.Close:
                 Ui.SavesOverlay = null;
+                break;
+
+            case OriginalSavesOverlay.Action.PressPackButton(var packId, var button):
+                Ui.SavesOverlay = null;
+                PressSessionNeighborhoodButton(packId, button);
                 break;
 
             case OriginalSavesOverlay.Action.PlayNeighborhood(var number):

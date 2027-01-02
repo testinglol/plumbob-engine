@@ -115,6 +115,7 @@ internal sealed partial class LiveController
 
     public void Wheel(float notches)
     {
+        if (SessionWheel(notches)) return;
         if (CanSample && (Ui.CatalogSearch.Focused || Ui.CatalogSearch.ShowingResults && Pointer is { } cursorPoint
             && CatalogSearchOverlay.InGrid(Local(cursorPoint), CatalogSearchOverlay.Grid(LogicalCanvas))))
         {
@@ -365,6 +366,7 @@ internal sealed partial class LiveController
 
     public bool HandleKeyDown(Key key, ushort modifiers = 0)
     {
+        if (SessionKey(key, modifiers)) return true;
         if (key is Key.Escape && Ui.Gameplay.TrackingAction)
         {
             Ui.Gameplay.CancelActionPress();
@@ -1160,6 +1162,7 @@ internal sealed partial class LiveController
 
     public void Text(string text)
     {
+        if (SessionText(text)) return;
         if (Ui.CatalogSearch.Focused && CanSample && !Ui.CheatConsole.Visible)
         {
             Ui.CatalogSearch.Insert(text);
@@ -1242,7 +1245,9 @@ internal sealed partial class LiveController
         }
     }
 
-    public bool AcceptsText =>
+    public bool AcceptsText => GameAcceptsText || SessionTyping;
+
+    private bool GameAcceptsText =>
         Ui.CatalogSearch.Focused || Ui.PluginPanel?.Editing == true
         || (Ui.Album.Visible && Ui.Album.EditingCaption)
         || (Ui.GameDialog is null && Ui.CheatConsole.Visible)
@@ -1269,7 +1274,7 @@ internal sealed partial class LiveController
     private void ReloadClientPlugins(string dataRoot)
     {
         Renderer.SetClientPlugins(null);
-        _clientPlugins?.Dispose();
+        var previous = _clientPlugins;
         _clientPlugins = new ClientPluginHost(
             Content,
             dataRoot,
@@ -1280,8 +1285,11 @@ internal sealed partial class LiveController
                     ["packId"] = packId,
                     ["command"] = command,
                     ["payload"] = payload,
-                }));
+                }),
+            previous);
+        previous?.Dispose();
         Renderer.SetClientPlugins(_clientPlugins);
+        StartSessions();
     }
 
     private void ReviewPluginTrust()

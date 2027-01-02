@@ -24,7 +24,7 @@ public static partial class SaveManager
         name.Equals("NScreen_unleashed.bmp", StringComparison.OrdinalIgnoreCase);
 
     internal static InstalledNeighborhood? TryImportNeighborhood(
-        string gameRoot, string dataRoot, string profileId, string droppedPath)
+        string gameRoot, string dataRoot, string profileId, string droppedPath, string? requestedName = null)
     {
         string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(droppedPath));
         bool looseMap = File.Exists(path) && IsMap(Path.GetFileName(path));
@@ -114,7 +114,8 @@ public static partial class SaveManager
             if (looseMap) label = Path.GetFileName(Path.GetDirectoryName(path))!;
             string candidate = root.Split('/', StringSplitOptions.RemoveEmptyEntries).Reverse().Append(label)
                 .FirstOrDefault(n => Neighborhoods.Number(n) is null && !n.Equals("Map", StringComparison.OrdinalIgnoreCase)) ?? "";
-            string name = ReadTownName(staging) ?? SanitizeDisplayName(candidate, DefaultNeighborhoodName(number));
+            string name = requestedName is { Length: > 0 } ? SanitizeDisplayName(requestedName, DefaultNeighborhoodName(number))
+                : ReadTownName(staging) ?? SanitizeDisplayName(candidate, DefaultNeighborhoodName(number));
             var names = Neighborhoods.Visible(profile, gameRoot).Select(n =>
                 ReadTownName(ResolveExistingUserDataDirectory(profile, n) ?? ResolveGameNeighborhood(gameRoot, n)!) ??
                 DefaultNeighborhoodName(n)).ToArray();

@@ -11,6 +11,7 @@ using SimsEngine.Content;
 using SimsEngine.Formats;
 using SimsEngine.Simulation;
 using SimsEngine.World;
+using SimsNative.Plugins;
 
 namespace SimsSimulation;
 
@@ -69,6 +70,7 @@ internal sealed partial class SimulationServer
     private readonly TextWriter output;
     private readonly string session;
     private readonly string profile;
+    private PluginProfileRules? ProfileRules => ManagedProfiles.RulesFor(profile);
     private readonly string dataRoot;
     private readonly string game;
     private short house;
@@ -469,7 +471,7 @@ internal sealed partial class SimulationServer
         target.LiveLotValuationProvider = () => target.SavedSimulationState is { } s
             ? (ReferenceEquals(world, target) ? CurrentLotValuation(s) : (s.Field0xA0, s.Field0xA4))
             : (0, 0);
-        WorldBootstrap.WireNeighborhoodDelegates(target, () => ReferenceEquals(world, target) ? neighborhood : null);
+        WorldBootstrap.WireNeighborhoodDelegates(target, () => ReferenceEquals(world, target) ? neighborhood : null, () => ProfileRules);
         WorldBootstrap.SyncFamilyBridgeState(
             target,
             (target.FamilyBudget as FamilyBudget)?.ActiveFamily,

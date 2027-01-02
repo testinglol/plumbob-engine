@@ -1510,6 +1510,23 @@ public sealed class OriginalNeighborhoodOverlay
         return new CGPoint((point.X - left) / factor, (point.Y - top) / factor);
     }
 
+    /// <summary>Where the bar of buttons at the top of the map ends.</summary>
+    internal double BannerBottom(CGSize canvas, float uiScale)
+    {
+        var (_, top, scale) = BannerTransform(canvas, uiScale);
+        return top + (_banner?.Size.Height ?? 0) * scale;
+    }
+
+    /// <summary>Where a house is on the screen, or null when it isn't on this map.</summary>
+    internal CGRect? HouseRect(int house, CGSize canvas, float uiScale)
+    {
+        var (left, top, factor) = Transform(canvas, uiScale);
+        foreach (var candidate in _housesBackToFront)
+            if (candidate.Entry.House == house)
+                return new(left + candidate.HitRect.X * factor, top + candidate.HitRect.Y * factor, candidate.HitRect.Width * factor, candidate.HitRect.Height * factor);
+        return null;
+    }
+
     public void UpdateHover(CGPoint point, CGSize canvas, float uiScale = 1f)
     {
         var logical = Logical(point, canvas, uiScale);
@@ -2380,6 +2397,15 @@ public sealed class OriginalNeighborhoodOverlay
             }
         }
         return best;
+    }
+
+    public void ClearHover()
+    {
+        HoveredHouse = null;
+        HoveredBanner = null;
+        _hoveredTravelFilter = null;
+        _hoveredTipAction = null;
+        _bannerTip = null;
     }
 
     public void UpdateBannerHover(CGPoint point, CGSize canvas, bool quickTips, float uiScale = 1f)

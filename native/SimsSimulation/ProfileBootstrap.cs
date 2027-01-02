@@ -25,6 +25,7 @@ internal static class ProfileBootstrap
     {
         if (neighborhood is < 1 or > Neighborhoods.Maximum)
             throw new ArgumentOutOfRangeException(nameof(neighborhood));
+        if (ManagedProfiles.IsManaged(profileDirectory)) return false;
         return EnsureImported(gameDirectory, profileDirectory,
             onlySource: neighborhood == 1 ? "UserData" : $"UserData{neighborhood}");
     }

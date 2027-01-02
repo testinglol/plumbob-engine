@@ -35,6 +35,8 @@ internal static class NeighborhoodPopulation
     internal static void Ensure(string profile, string userPath, string game, byte language)
     {
         AtomicSaveCommitter.RecoverIfNeeded(profile);
+        // New visitors get random identities. In a shared neighborhood every player would add a different set.
+        if (ManagedProfiles.IsManaged(profile)) return;
         try
         {
             if (Directory.Exists(Path.Combine(game, "ExpansionPack5")))

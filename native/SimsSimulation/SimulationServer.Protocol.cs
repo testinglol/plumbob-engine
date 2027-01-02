@@ -37,6 +37,7 @@ internal sealed partial class SimulationServer
     {
         object? result = null;
         string? error = null;
+        if (ProfileRules?.Refuse(op, request) is { } refusal) throw new PlayerProblem(refusal, refusal);
         switch (op)
         {
             case "state": result = State(); break;

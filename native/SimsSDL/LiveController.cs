@@ -1218,8 +1218,6 @@ internal sealed partial class LiveController
         CancelActiveUpdateDownload(dismissDialog: false);
         CancelPendingDaemonContinuations(new OperationCanceledException());
         Renderer.SetClientPlugins(null);
-        _clientPlugins?.Dispose();
-        _clientPlugins = null;
         _lotThumbnails?.Dispose();
         _lotThumbnails = null;
         StopDiscordPresence();
@@ -1247,6 +1245,11 @@ internal sealed partial class LiveController
                 Log("the simulation host did not exit in time");
             }
         }
+
+        // Last, so a session sees the final save before it exits.
+        _clientPlugins?.Dispose();
+        _clientPlugins = null;
+        StopFollowingSaves();
     }
 
     private void PlayUISoundOnResponse(string? id, string success, string? failure = "ui_error")

@@ -6,6 +6,7 @@ internal sealed partial class SimulationServer
 {
     internal static bool InstallDowntownWest(string profile, string game, byte language, Action<string,string> generate)
     {
+        if (ManagedProfiles.IsManaged(profile)) return false;
         var user = Neighborhoods.UserData(profile);
         var houses = Path.Combine(user, "Houses");
         var map = Path.Combine(user, "Map", "Downtown");

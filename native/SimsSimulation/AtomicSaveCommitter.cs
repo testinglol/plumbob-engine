@@ -6,6 +6,9 @@ namespace SimsSimulation;
 
 internal static class AtomicSaveCommitter
 {
+    /// <summary>Raised after a save is safely on disk, with the profile root and the full paths it wrote and deleted.</summary>
+    internal static event Action<string, IReadOnlyCollection<string>, IReadOnlyCollection<string>>? Committed;
+
     internal readonly record struct StagedWrite(string TargetPath, ReadOnlyMemory<byte> Bytes);
 
     private sealed record JournalEntry(
@@ -161,6 +164,7 @@ internal static class AtomicSaveCommitter
                 DeleteDirectorySafely(journalDir);
         }
         _ = cmp;
+        Committed?.Invoke(fullProfileRoot, writeMap.Keys, deleteSet);
     }
 
     public static bool RecoverIfNeeded(string profileRoot, bool sweepStaleTemps = true)

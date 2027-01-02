@@ -1413,8 +1413,38 @@ public sealed partial class SimulationWorld
 
     internal HashSet<int> UnavailableNeighborIds { get; } = [];
 
+    /// <summary>Set while the neighborhood has reserved slots. New Sims then take only those.</summary>
+    internal ReservedSlots? ReservedSlots { get; set; }
+
+    /// <summary>True for a family someone else is playing right now. Its Sims can't be invited or wander by.</summary>
+    public Func<short, bool>? FamilyInUseElsewhere { get; set; }
+
+    public bool IsInUseElsewhere(NeighborState neighbor) =>
+        FamilyInUseElsewhere is { } inUse && neighbor.PersonData[(int)PersonData.FamilyNumber] is var family and not 0 && inUse(family);
+
+    private bool NeighborSlotTaken(int slot) =>
+        slot < NeighborWalkOrder.Count && NeighborWalkOrder[slot] is not null || UnavailableNeighborIds.Contains(slot + 1) ||
+        Neighbors.ContainsKey(checked((short)(slot + 1))) || _removedNeighbors.Contains(checked((short)(slot + 1)));
+
+    private int TakeReservedSlot(int slot)
+    {
+        if (slot < 0) return -1;
+        while (NeighborWalkOrder.Count <= slot) NeighborWalkOrder.Add(null);
+        return slot;
+    }
+
+    internal int AllocateCatalogSlot(uint guid) => ReservedSlots is { } reserved
+        ? TakeReservedSlot(reserved.CatalogSlot(guid, NeighborSlotTaken))
+        : AllocateNeighborSlot(preferLast: true);
+
     internal int AllocateNeighborSlot(bool preferLast = false)
     {
+        if (ReservedSlots is { } reserved)
+        {
+            foreach (var free in reserved.Free)
+                if (!NeighborSlotTaken(free)) return TakeReservedSlot(free);
+            return -1;
+        }
         int limit = NeighborRosterComplete ? NeighborWalkOrder.Count : CompleteNeighborSlotPrefix;
         for (int step = 0; step < limit; step++)
         {
@@ -1435,7 +1465,8 @@ public sealed partial class SimulationWorld
 
     private NeighborState AddCreatedPersonNeighbor(XPerson person, int typeKey)
     {
-        var slot = AllocateNeighborSlot();
+        var slot = ReservedSlots is not null && ObjectRegistry?.Find(unchecked((uint)typeKey)) is { Scan: not ObjectScan.People }
+            ? AllocateCatalogSlot(unchecked((uint)typeKey)) : AllocateNeighborSlot();
         if (slot < 0)
             throw new InvalidOperationException("Cannot allocate a neighbor id because the loaded neighborhood roster has an unknown tail.");
         var id = checked((short)(slot + 1));

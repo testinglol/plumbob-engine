@@ -122,6 +122,7 @@ internal sealed partial class SimulationServer
             var targetHouse = family.HouseNumber;
             if (!IsResidentialHouseNumber(targetHouse) || targetHouse == house || family.Members.Count == 0) continue;
             if (activeFamilyChunkId is { } activeChunk && chunk.Id == activeChunk) continue;
+            if (ProfileRules?.IsFamilyBusy(unchecked((short)chunk.Id)) == true) continue;
             if (!seenHouses.Add(targetHouse)) continue;
             var shortHouse = checked((short)targetHouse);
             if (Neighborhoods.IsCommunityLot(userData, shortHouse)) continue;

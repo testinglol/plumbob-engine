@@ -21,7 +21,7 @@ public static class PluginApi
     /// language and panel portraits. Version 8 adds scenes: Sims a plugin directs and things it draws on the lot.
     /// Older plugins keep the version-specific throwing defaults.
     /// </summary>
-    public static readonly IReadOnlyList<int> SupportedVersions = [1, 2, 3, 4, 5, 6, 7, 8];
+    public static readonly IReadOnlyList<int> SupportedVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 }
 
 /// <summary>

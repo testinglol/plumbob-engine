@@ -17,7 +17,7 @@ public sealed class ClientPluginHost : IDisposable
         string? Tooltip,
         float Opacity);
 
-    private sealed class ClientPluginLoadContext(string assemblyPath) : AssemblyLoadContext(isCollectible: true)
+    internal sealed class ClientPluginLoadContext(string assemblyPath) : AssemblyLoadContext(isCollectible: true)
     {
         private readonly AssemblyDependencyResolver _resolver = new(assemblyPath);
 
@@ -30,7 +30,33 @@ public sealed class ClientPluginHost : IDisposable
         }
     }
 
-    private sealed class LoadedClientPlugin(
+    /// <summary>A plugin that runs for as long as the game does. Errors turn it off instead of reaching the game.</summary>
+    internal sealed class Session
+    {
+        private readonly LoadedClientPlugin _plugin;
+        private readonly IPluginSession _session;
+
+        private Session(LoadedClientPlugin plugin, IPluginSession session) => (_plugin, _session) = (plugin, session);
+
+        internal static Session? For(LoadedClientPlugin plugin) =>
+            plugin.Pack.Manifest.Plugin?.ApiVersion >= 9 && plugin.Instance is IPluginSession session ? new(plugin, session) : null;
+
+        internal string PackId => _plugin.PackId;
+        internal string PackFolder => _plugin.Pack.Directory;
+        internal bool Started { get; set; }
+        internal PluginProfile? Profile { get; set; }
+
+        internal void Tell(string op, Action<IPluginSession> action) => Guard(_plugin, op, () => action(_session));
+
+        internal bool Ask(string op, Func<IPluginSession, bool> question)
+        {
+            var answer = false;
+            Guard(_plugin, op, () => answer = question(_session));
+            return answer;
+        }
+    }
+
+    internal sealed class LoadedClientPlugin(
         ContentPack pack,
         ISimsClientPlugin instance,
         ClientContext context,
@@ -41,11 +67,14 @@ public sealed class ClientPluginHost : IDisposable
         public ISimsClientPlugin Instance { get; } = instance;
         public ClientContext Context { get; } = context;
         public ClientPluginLoadContext LoadContext { get; } = loadContext;
+        public string Digest { get; init; } = "";
+        internal Session? Session { get; set; }
         public bool Failed { get; set; }
     }
 
-    private sealed class ClientContext(ClientPluginHost host, ContentPack pack) : IClientPluginContext
+    internal sealed class ClientContext(ClientPluginHost owner, ContentPack pack) : IClientPluginContext
     {
+        internal ClientPluginHost host = owner;
         public string PackId => pack.Manifest.Id;
         public string PackVersion => pack.Manifest.Version;
         public IReadOnlyDictionary<string, float> Blackboard => host._mergedBlackboard;
@@ -268,7 +297,8 @@ public sealed class ClientPluginHost : IDisposable
     public ClientPluginHost(
         GameContent content,
         string dataRoot,
-        Action<string, string, string?>? sendServerCommand = null)
+        Action<string, string, string?>? sendServerCommand = null,
+        ClientPluginHost? previous = null)
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentException.ThrowIfNullOrEmpty(dataRoot);
@@ -291,6 +321,15 @@ public sealed class ClientPluginHost : IDisposable
                 continue;
             }
 
+            // A session keeps going through a restart of everything else, unless its files changed.
+            if (previous?._plugins.FirstOrDefault(p => p is { Failed: false, Session: not null } && p.PackId == pack.Manifest.Id && p.Digest == report.Sha256) is { } running)
+            {
+                previous._plugins.Remove(running);
+                running.Context.host = this;
+                _plugins.Add(running);
+                continue;
+            }
+
             ClientPluginLoadContext? loadContext = null;
             try
             {
@@ -302,7 +341,8 @@ public sealed class ClientPluginHost : IDisposable
                     throw new InvalidDataException($"Client entry type {clientEntryType} must implement ISimsClientPlugin with a parameterless constructor");
                 var instance = (ISimsClientPlugin)Activator.CreateInstance(type)!;
                 var context = new ClientContext(this, pack);
-                var loaded = new LoadedClientPlugin(pack, instance, context, loadContext);
+                var loaded = new LoadedClientPlugin(pack, instance, context, loadContext) { Digest = report.Sha256 };
+                loaded.Session = Session.For(loaded);
                 instance.Initialize(context);
                 _plugins.Add(loaded);
             }
@@ -313,6 +353,8 @@ public sealed class ClientPluginHost : IDisposable
             }
         }
     }
+
+    internal IReadOnlyList<Session> Sessions => _plugins.Where(static p => p is { Failed: false, Session: not null }).Select(static p => p.Session!).ToArray();
 
     public void ApplyServerStates(JsonElement payload)
     {
@@ -567,6 +609,7 @@ public sealed class ClientPluginHost : IDisposable
         _disposed = true;
         foreach (var plugin in _plugins)
         {
+            if (plugin.Session is { Started: true } session) session.Tell("Exit", static running => running.Exit());
             try { plugin.Instance.Dispose(); }
             catch { }
             try { plugin.LoadContext.Unload(); }

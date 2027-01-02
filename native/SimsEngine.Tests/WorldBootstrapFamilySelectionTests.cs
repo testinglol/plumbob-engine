@@ -7,8 +7,8 @@ namespace SimsEngine.Tests;
 
 public sealed class WorldBootstrapFamilySelectionTests
 {
-    private const uint OwnerGuid = 0x11110001u;
-    private const uint VisitorGuid = 0x22220002u;
+    internal const uint OwnerGuid = 0x11110001u;
+    internal const uint VisitorGuid = 0x22220002u;
     private const uint StrayGuid = 0x33330003u;
 
     [Fact]
@@ -91,7 +91,7 @@ public sealed class WorldBootstrapFamilySelectionTests
         Assert.Equal((short)0, strayBoot.World[SimulationGlobal.CurrentFamily]);
     }
 
-    private sealed class SyntheticNeighborhoodScope : IDisposable
+    internal sealed class SyntheticNeighborhoodScope : IDisposable
     {
         public string GameDir { get; }
         public string UserData { get; }

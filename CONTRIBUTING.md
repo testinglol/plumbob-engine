@@ -41,6 +41,8 @@ Use the [Plumbob Engine UI guide](native/SimsPluginApi/PlumbobUI.md) to build cl
 
 The [guide to Sims in a pack](native/SimsPluginApi/Sims.md) shows how to change the way Sims move, speak and look, add an age to Create a Sim, and stage a scene. The [Generations pack](native/Plugins/Generations) is built with it.
 
+A pack can also [stay with the player](native/SimsPluginApi/Sessions.md) across lots, draw over the game, and manage a neighborhood of its own.
+
 Packs built only on the [plugin SDK](native/SimsPluginApi) can use any license.
 
 ## Find your way around

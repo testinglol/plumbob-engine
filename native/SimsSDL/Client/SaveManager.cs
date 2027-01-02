@@ -704,6 +704,23 @@ public static partial class SaveManager
         return cleaned.Length == 0 ? fallback : cleaned;
     }
 
+    internal static void CopyNeighborhood(string dataRoot, string profileId, int number, string target)
+    {
+        var source = ResolveExistingUserDataDirectory(ProfileDirectory(dataRoot, profileId), number)
+            ?? throw new DirectoryNotFoundException($"Neighborhood {number} does not exist.");
+        if (Directory.Exists(target)) throw new IOException($"{target} already exists.");
+        string staging = target + ".creating-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            SimsSimulation.ProfileBootstrap.CloneDirectoryContents(source, staging);
+            Directory.Move(staging, target);
+        }
+        finally
+        {
+            SimsSimulation.ProfileBootstrap.DeleteProfileDirectory(staging);
+        }
+    }
+
     private static int AllocateNextNeighborhoodNumber(string gameRoot, string profileDir)
     {
         var used = SimsSimulation.Neighborhoods.Visible(profileDir, gameRoot).ToHashSet();
