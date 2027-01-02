@@ -89,36 +89,36 @@ static inline __attribute__((always_inline))
 int storyCount(constant Ambient& ambient, texture2d<float> indoorMap, sampler indoorMapSmplr)
 {
     int2 size = int2(indoorMap.get_width(), indoorMap.get_height());
-    float _767;
+    float _840;
     if ((int(ambient.clouds.z + 0.5) & 1) == 0)
     {
-        _767 = ambient.drift.w;
+        _840 = ambient.drift.w;
     }
     else
     {
-        _767 = ambient.drift.z;
+        _840 = ambient.drift.z;
     }
-    float depth = _767;
-    int _780;
+    float depth = _840;
+    int _853;
     if (depth > 0.5)
     {
-        _780 = int(depth + 0.5) + (2 * int(ambient.frame.w + 0.5));
+        _853 = int(depth + 0.5) + (2 * int(ambient.frame.w + 0.5));
     }
     else
     {
-        _780 = size.x;
+        _853 = size.x;
     }
-    int band = _780;
-    int _800;
+    int band = _853;
+    int _873;
     if (size.x <= 1)
     {
-        _800 = 2;
+        _873 = 2;
     }
     else
     {
-        _800 = max(1, (size.y / (2 * band)));
+        _873 = max(1, (size.y / (2 * band)));
     }
-    return _800;
+    return _873;
 }
 
 static inline __attribute__((always_inline))
@@ -147,31 +147,31 @@ float rayStepOf(thread const float& relT, thread const float& dtBase, thread con
     {
         return 0.0;
     }
-    float _284;
+    float _293;
     if (relT <= relTCap)
     {
-        _284 = log(1.0 + ((0.03599999845027923583984375 * relT) / dtBase)) / 0.03599999845027923583984375;
+        _293 = log(1.0 + ((0.03599999845027923583984375 * relT) / dtBase)) / 0.03599999845027923583984375;
     }
     else
     {
-        _284 = sCap + ((relT - relTCap) / 0.20000000298023223876953125);
+        _293 = sCap + ((relT - relTCap) / 0.20000000298023223876953125);
     }
-    return _284;
+    return _293;
 }
 
 static inline __attribute__((always_inline))
 float rayRelT(thread const float& s, thread const float& dtBase, thread const float& sCap, thread const float& relTCap)
 {
-    float _253;
+    float _262;
     if (s <= sCap)
     {
-        _253 = (dtBase / 0.03599999845027923583984375) * (exp(0.03599999845027923583984375 * s) - 1.0);
+        _262 = (dtBase / 0.03599999845027923583984375) * (exp(0.03599999845027923583984375 * s) - 1.0);
     }
     else
     {
-        _253 = relTCap + (0.20000000298023223876953125 * (s - sCap));
+        _262 = relTCap + (0.20000000298023223876953125 * (s - sCap));
     }
-    return _253;
+    return _262;
 }
 
 static inline __attribute__((always_inline))
@@ -184,19 +184,33 @@ bool coversCaster(thread const float2& pixel, thread const float2& size, constan
 }
 
 static inline __attribute__((always_inline))
+float4 simSpanOcc(thread const float4& wFront, thread const float4& wBack, thread const float& kMin, thread const float& kMax, thread const float& pad, thread const float& soft)
+{
+    float4 valid = step(wFront, float4(0.99989998340606689453125)) * step(float4(9.9999997473787516355514526367188e-05), wBack);
+    float4 fKey = (float4(0.62000000476837158203125) - wFront) / float4(0.0030000000260770320892333984375);
+    float4 bKey = (float4(0.62000000476837158203125) - wBack) / float4(0.0030000000260770320892333984375);
+    float4 apart = step(float4(1.60000002384185791015625), fKey - bKey);
+    float4 nearBack = mix(bKey, fKey - float4(0.699999988079071044921875), apart);
+    float4 farFront = mix(fKey, bKey + float4(0.699999988079071044921875), apart);
+    float4 nearSpan = smoothstep(float4(-pad), float4(soft), fKey - float4(kMin)) * smoothstep(float4(-pad), float4(soft), float4(kMax) - nearBack);
+    float4 farSpan = smoothstep(float4(-pad), float4(soft), farFront - float4(kMin)) * smoothstep(float4(-pad), float4(soft), float4(kMax) - bKey);
+    return valid * fast::max(nearSpan, farSpan);
+}
+
+static inline __attribute__((always_inline))
 float dynamicSimOccInterval(thread const float2& wp, thread const float2& wSize, thread const float& kMin, thread const float& kMax, thread const float& pad, texture2d<float> worldDepthMap, sampler worldDepthMapSmplr, texture2d<float> worldBackDepthMap, sampler worldBackDepthMapSmplr)
 {
-    bool _395 = any(wp < float2(0.5));
-    bool _405;
-    if (!_395)
+    bool _501 = any(wp < float2(0.5));
+    bool _511;
+    if (!_501)
     {
-        _405 = any(wp >= (wSize - float2(0.5)));
+        _511 = any(wp >= (wSize - float2(0.5)));
     }
     else
     {
-        _405 = _395;
+        _511 = _501;
     }
-    if (_405)
+    if (_511)
     {
         return 0.0;
     }
@@ -207,10 +221,13 @@ float dynamicSimOccInterval(thread const float2& wp, thread const float2& wSize,
         return 0.0;
     }
     float4 wBack = worldBackDepthMap.gather(worldBackDepthMapSmplr, uv, int2(0), component::x);
-    float4 valid = step(wFront, float4(0.99989998340606689453125)) * step(float4(9.9999997473787516355514526367188e-05), wBack);
-    float4 fKey = (float4(0.62000000476837158203125) - wFront) / float4(0.0030000000260770320892333984375);
-    float4 bKey = (float4(0.62000000476837158203125) - wBack) / float4(0.0030000000260770320892333984375);
-    float4 inSim = (valid * smoothstep(float4(-pad), float4(0.0500000007450580596923828125), fKey - float4(kMin))) * smoothstep(float4(-pad), float4(0.0500000007450580596923828125), float4(kMax) - bKey);
+    float4 param = wFront;
+    float4 param_1 = wBack;
+    float param_2 = kMin;
+    float param_3 = kMax;
+    float param_4 = pad;
+    float param_5 = 0.0500000007450580596923828125;
+    float4 inSim = simSpanOcc(param, param_1, param_2, param_3, param_4, param_5);
     float2 f = fract(wp - float2(0.5));
     return mix(mix(inSim.w, inSim.z, f.x), mix(inSim.x, inSim.y, f.x), f.y);
 }
@@ -225,49 +242,49 @@ void stepSimCone2(thread const float3& qMid, thread const float3& dQ, thread con
     float2 sceneMid = float2(32.0 * (qMid.x - qMid.y), (16.0 * (qMid.x + qMid.y)) - (40.0 * qMid.z)) + ambient.frame.xy;
     float2 wpMid = ambient.shadowView.xy + (sceneMid * ambient.shadowView.z);
     float rBound = (0.64999997615814208984375 * rPx) + 2.0;
-    bool _563 = wpMid.x < (ambient.dynShadowBounds.x - rBound);
-    bool _574;
-    if (!_563)
+    bool _636 = wpMid.x < (ambient.dynShadowBounds.x - rBound);
+    bool _647;
+    if (!_636)
     {
-        _574 = wpMid.y < (ambient.dynShadowBounds.y - rBound);
+        _647 = wpMid.y < (ambient.dynShadowBounds.y - rBound);
     }
     else
     {
-        _574 = _563;
+        _647 = _636;
     }
-    bool _585;
-    if (!_574)
+    bool _658;
+    if (!_647)
     {
-        _585 = wpMid.x > (ambient.dynShadowBounds.z + rBound);
+        _658 = wpMid.x > (ambient.dynShadowBounds.z + rBound);
     }
     else
     {
-        _585 = _574;
+        _658 = _647;
     }
-    bool _596;
-    if (!_585)
+    bool _669;
+    if (!_658)
     {
-        _596 = wpMid.y > (ambient.dynShadowBounds.w + rBound);
+        _669 = wpMid.y > (ambient.dynShadowBounds.w + rBound);
     }
     else
     {
-        _596 = _585;
+        _669 = _658;
     }
-    if (_596)
+    if (_669)
     {
         return;
     }
-    bool _604 = any(wpMid < float2(-3.0));
-    bool _615;
-    if (!_604)
+    bool _677 = any(wpMid < float2(-3.0));
+    bool _688;
+    if (!_677)
     {
-        _615 = any(wpMid >= (wSize + float2(3.0)));
+        _688 = any(wpMid >= (wSize + float2(3.0)));
     }
     else
     {
-        _615 = _604;
+        _688 = _677;
     }
-    if (_615)
+    if (_688)
     {
         return;
     }
@@ -364,16 +381,16 @@ float2 simShadow(thread const float3& here, thread const float& start, thread co
         return float2(1.0, 0.0);
     }
     float projLen = length(sunProj);
-    float2 _993;
+    float2 _1065;
     if (projLen > 0.001000000047497451305389404296875)
     {
-        _993 = sunProj / float2(projLen);
+        _1065 = sunProj / float2(projLen);
     }
     else
     {
-        _993 = float2(1.0, 0.0);
+        _1065 = float2(1.0, 0.0);
     }
-    float2 along = _993;
+    float2 along = _1065;
     float2 offset = fast::normalize((float2(-along.y, along.x) * cos(angle * 6.283185482025146484375)) + (along * (0.3499999940395355224609375 * sin(angle * 6.283185482025146484375))));
     float dtBase = fast::clamp(1.32000005245208740234375 / fast::max(projLen, 20.0), 0.048000000417232513427734375, 0.0579999983310699462890625);
     float sCap = log(0.20000000298023223876953125 / dtBase) / 0.03599999845027923583984375;
@@ -396,7 +413,7 @@ float2 simShadow(thread const float3& here, thread const float& start, thread co
     float param_25 = sCap;
     float param_26 = relTCap;
     float t = start + rayRelT(param_23, param_24, param_25, param_26);
-    float _1153;
+    float _1225;
     for (int i = first; (i < last) && (t < leave); i++)
     {
         float param_27 = float(i + 1);
@@ -414,13 +431,13 @@ float2 simShadow(thread const float3& here, thread const float& start, thread co
             float reachFade = 1.0 - smoothstep(maxReach * 0.86000001430511474609375, maxReach, tMid);
             if (guard <= 0.0)
             {
-                _1153 = reachFade;
+                _1225 = reachFade;
             }
             else
             {
-                _1153 = (smoothstep(guard, guard + 0.2199999988079071044921875, tMid) * reachFade) * smoothstep(0.0, dtBase * 1.14999997615814208984375, tMid - start);
+                _1225 = (smoothstep(guard, guard + 0.2199999988079071044921875, tMid) * reachFade) * smoothstep(0.0, dtBase * 1.14999997615814208984375, tMid - start);
             }
-            float gate = _1153;
+            float gate = _1225;
             float radius = fast::clamp(0.3499999940395355224609375 + (0.4799999892711639404296875 * tMid), 0.3499999940395355224609375, 2.599999904632568359375) * wScale;
             float before = lanes.x + lanes.y;
             float3 param_35 = here + (sunDir * tMid);
@@ -443,16 +460,16 @@ float2 simShadow(thread const float3& here, thread const float& start, thread co
         }
         t = tNext;
     }
-    float _1257;
+    float _1329;
     if (blocked > 9.9999997473787516355514526367188e-05)
     {
-        _1257 = blockedT / blocked;
+        _1329 = blockedT / blocked;
     }
     else
     {
-        _1257 = 0.0;
+        _1329 = 0.0;
     }
-    return float2(0.5 * (lanes.x + lanes.y), _1257);
+    return float2(0.5 * (lanes.x + lanes.y), _1329);
 }
 
 fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<float> staticSunMap [[texture(0)]], texture2d<float> surfaceMap [[texture(1)]], texture2d<float> worldDepthMap [[texture(2)]], texture2d<float> worldBackDepthMap [[texture(3)]], texture2d<float> indoorMap [[texture(4)]], sampler staticSunMapSmplr [[sampler(0)]], sampler surfaceMapSmplr [[sampler(1)]], sampler worldDepthMapSmplr [[sampler(2)]], sampler worldBackDepthMapSmplr [[sampler(3)]], sampler indoorMapSmplr [[sampler(4)]], float4 gl_FragCoord [[position]])
@@ -464,39 +481,39 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     float4 surface = surfaceMap.read(uint2(texel), 0);
     float march = cached.z;
     out.color = float4(cached.xy, cached.x, cached.w);
-    bool _1307 = (surface.w < 0.0) || (march <= 0.004999999888241291046142578125);
-    bool _1314;
-    if (!_1307)
+    bool _1379 = (surface.w < 0.0) || (march <= 0.004999999888241291046142578125);
+    bool _1386;
+    if (!_1379)
     {
-        _1314 = ambient.shadowView.w <= 0.5;
+        _1386 = ambient.shadowView.w <= 0.5;
     }
     else
     {
-        _1314 = _1307;
+        _1386 = _1379;
     }
-    bool _1323;
-    if (!_1314)
+    bool _1395;
+    if (!_1386)
     {
-        _1323 = ambient.dynShadowBounds.x > ambient.dynShadowBounds.z;
+        _1395 = ambient.dynShadowBounds.x > ambient.dynShadowBounds.z;
     }
     else
     {
-        _1323 = _1314;
+        _1395 = _1386;
     }
-    if (_1323)
+    if (_1395)
     {
         return out;
     }
-    float _1332;
+    float _1404;
     if (ambient.extent.w > 0.5)
     {
-        _1332 = ambient.extent.w;
+        _1404 = ambient.extent.w;
     }
     else
     {
-        _1332 = 1.0;
+        _1404 = 1.0;
     }
-    float scale = _1332;
+    float scale = _1404;
     int2 limit = max((int2(ambient.extent.xy) - int2(1)), int2(0));
     float2 param_1 = float2(texel);
     float param_2 = scale;
@@ -505,10 +522,10 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     float2 param_4 = pixel;
     float param_5;
     float param_6;
-    float3 _1370 = unpackSunSurface(param_3, param_4, param_5, param_6, ambient);
+    float3 _1442 = unpackSunSurface(param_3, param_4, param_5, param_6, ambient);
     float start = param_5;
     float guard = param_6;
-    float3 here = _1370;
+    float3 here = _1442;
     float2 cell = float2(texel) - floor(floor(ambient.view.xy + float2(0.5)) / float2(scale));
     float phase = fract(52.98291778564453125 * fract(dot(cell, float2(0.067110560834407806396484375, 0.005837149918079376220703125))));
     float angle = fract(52.98291778564453125 * fract(dot(cell + float2(17.0, 31.0), float2(0.067110560834407806396484375, 0.005837149918079376220703125))));
@@ -525,36 +542,36 @@ fragment main0_out main0(constant Ambient& ambient [[buffer(0)]], texture2d<floa
     float lit = fast::min(cached.x, sim.x);
     float simT = fast::clamp(sim.y / 7.5, 0.039999999105930328369140625, 1.0);
     float added = fast::max(0.0, cached.x - lit);
-    float _1450;
+    float _1522;
     if (cached.w > simT)
     {
-        _1450 = added;
+        _1522 = added;
     }
     else
     {
-        _1450 = 1.0 - cached.x;
+        _1522 = 1.0 - cached.x;
     }
-    float houseWeight = _1450;
-    float _1464;
+    float houseWeight = _1522;
+    float _1536;
     if (cached.w > simT)
     {
-        _1464 = 1.0 - sim.x;
+        _1536 = 1.0 - sim.x;
     }
     else
     {
-        _1464 = added;
+        _1536 = added;
     }
-    float simWeight = _1464;
+    float simWeight = _1536;
     float weight = houseWeight + simWeight;
-    float _1488;
+    float _1560;
     if (weight > 9.9999997473787516355514526367188e-05)
     {
-        _1488 = fast::clamp(((houseWeight * cached.w) + (simWeight * simT)) / weight, 0.039999999105930328369140625, 1.0);
+        _1560 = fast::clamp(((houseWeight * cached.w) + (simWeight * simT)) / weight, 0.039999999105930328369140625, 1.0);
     }
     else
     {
-        _1488 = cached.w;
+        _1560 = cached.w;
     }
-    out.color = float4(lit, cached.y * (sim.x / march), lit, _1488);
+    out.color = float4(lit, cached.y * (sim.x / march), lit, _1560);
     return out;
 }

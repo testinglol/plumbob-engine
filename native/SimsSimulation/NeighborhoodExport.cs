@@ -541,7 +541,8 @@ internal static class NeighborhoodExport
         bool includeRenderScenes = false,
         ObjectRegistry? existingRegistry = null,
         string? mountRoot = null,
-        DirectPackOverlay? packOverlay = null)
+        DirectPackOverlay? packOverlay = null,
+        string? familyImportGameRoot = null)
     {
         gameRoot ??= GameRoot ?? Path.GetFullPath(Directory.Exists("The Sims 1") ? "The Sims 1" : ".");
         GameRoot = gameRoot;
@@ -786,7 +787,7 @@ internal static class NeighborhoodExport
                 west && house is 32 or 33 ? [94, 94] : footprints?.GetValueOrDefault(house)));
         }
 
-        var (imports, importEnabled) = ReadImports(userPath, profile, gameRoot, language);
+        var (imports, importEnabled) = ReadImports(userPath, profile, familyImportGameRoot ?? gameRoot, language);
         var manifest = new
         {
             schemaVersion = 2,

@@ -33,6 +33,7 @@ layout(set = 2, binding = 15) uniform sampler2D builtSurfaceMap;
 layout(location = 0) out vec4 color;
 #include "lotSurface.glsl"
 #include "architecture.glsl"
+#include "simDepth.glsl"
 
 const float PI = 3.14159265;
 const int SLICES = 4;
@@ -199,10 +200,7 @@ float dynamicSimOccAt(vec3 q, float pad) {
     if (min(min(wFront.x, wFront.y), min(wFront.z, wFront.w)) >= 0.9999) return 0.0;
     vec4 wBack = textureGather(worldBackDepthMap, uv);
     float key = q.x + q.y + 0.8 * q.z;
-    vec4 valid = step(wFront, vec4(0.9999)) * step(vec4(0.0001), wBack);
-    vec4 fKey = (0.62 - wFront) / 0.003;
-    vec4 bKey = (0.62 - wBack) / 0.003;
-    vec4 inSim = valid * smoothstep(-pad, 0.04, fKey - key) * smoothstep(-pad, 0.04, key - bKey);
+    vec4 inSim = simSpanOcc(wFront, wBack, key, key, pad, 0.04);
     vec2 f = fract(wp - 0.5);
     return mix(mix(inSim.w, inSim.z, f.x), mix(inSim.x, inSim.y, f.x), f.y);
 }
@@ -249,9 +247,7 @@ float dynamicSimOccFast(vec3 q, float pad) {
     float wBack = texelFetch(worldBackDepthMap, c, 0).r;
     if (wBack <= 0.0001 || wBack >= 0.9999) return 0.0;
     float key = q.x + q.y + 0.8 * q.z;
-    float fKey = (0.62 - wFront) / 0.003;
-    float bKey = (0.62 - wBack) / 0.003;
-    return smoothstep(-pad, 0.04, fKey - key) * smoothstep(-pad, 0.04, key - bKey);
+    return simSpanOcc(vec4(wFront), vec4(wBack), key, key, pad, 0.04).x;
 }
 
 #define AMBIENT_DEBUG
