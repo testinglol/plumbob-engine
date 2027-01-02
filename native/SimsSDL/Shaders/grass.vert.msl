@@ -5,6 +5,28 @@
 
 using namespace metal;
 
+// Returns the inverse of a matrix, by using the algorithm of calculating the classical
+// adjoint and dividing by the determinant. The contents of the matrix are changed.
+static inline __attribute__((always_inline))
+float2x2 spvInverse2x2(float2x2 m)
+{
+    float2x2 adj;	// The adjoint matrix (inverse after dividing by determinant)
+
+    // Create the transpose of the cofactors, as the classical adjoint of the matrix.
+    adj[0][0] =  m[1][1];
+    adj[0][1] = -m[0][1];
+
+    adj[1][0] = -m[1][0];
+    adj[1][1] =  m[0][0];
+
+    // Calculate the determinant as a combination of the cofactors of the first row.
+    float det = (adj[0][0] * m[0][0]) + (adj[0][1] * m[1][0]);
+
+    // Divide the classical adjoint matrix by the determinant.
+    // If determinant is zero, matrix is not invertable, so leave it unchanged.
+    return (det != 0.0f) ? (adj * (1.0f / det)) : m;
+}
+
 struct Lawn
 {
     float4 rect;
@@ -15,6 +37,7 @@ struct Lawn
     float4 season;
     float4 phase;
     float4 outerGrid;
+    float4 rooms;
     uint4 patches[128];
 };
 
@@ -44,6 +67,8 @@ struct main0_out
     float4 outColor [[user(locn0)]];
     float4 outProfile [[user(locn1)]];
     float2 outRoot [[user(locn2)]];
+    float2 outGround [[user(locn3)]];
+    float outRoomRows [[user(locn4)]];
     float4 gl_Position [[position]];
 };
 
@@ -143,7 +168,7 @@ float3 toLinear(thread const float3& c)
     return mix(c / float3(12.9200000762939453125), powr((c + float3(0.054999999701976776123046875)) / float3(1.05499994754791259765625), float3(2.400000095367431640625)), step(float3(0.040449999272823333740234375), c));
 }
 
-vertex main0_out main0(constant Lawn& lawn [[buffer(0)]], const device Vertices& _700 [[buffer(1)]], uint gl_InstanceIndex [[instance_id]], uint gl_VertexIndex [[vertex_id]])
+vertex main0_out main0(constant Lawn& lawn [[buffer(0)]], const device Vertices& _703 [[buffer(1)]], uint gl_InstanceIndex [[instance_id]], uint gl_VertexIndex [[vertex_id]])
 {
     main0_out out = {};
     uint tile = lawn.patches[int(gl_InstanceIndex) >> 2][int(gl_InstanceIndex) & 3];
@@ -247,6 +272,8 @@ vertex main0_out main0(constant Lawn& lawn [[buffer(0)]], const device Vertices&
     out.outProfile = float4(0.0);
     out.outColor = float4(0.0);
     out.outRoot = float2(0.0);
+    out.outGround = float2(0.0);
+    out.outRoomRows = 0.0;
     if (chance >= limit)
     {
         return out;
@@ -258,155 +285,156 @@ vertex main0_out main0(constant Lawn& lawn [[buffer(0)]], const device Vertices&
     float2 samplePoint = float2(rc) + float2(rand01(param_6, param_7), rand01(param_8, param_9));
     float2 uv = (float2(samplePoint.y) + (float2(0.5, -0.5) * samplePoint.x)) / float2(float(size));
     TerrainVertex a;
-    a.position = _700.vertices[first].position;
-    a.grass = _700.vertices[first].grass;
-    a.color = _700.vertices[first].color;
-    a.dark = _700.vertices[first].dark;
+    a.position = _703.vertices[first].position;
+    a.grass = _703.vertices[first].grass;
+    a.color = _703.vertices[first].color;
+    a.dark = _703.vertices[first].dark;
     int halfTile = int(a.color.w) - 1;
-    bool _720 = halfTile == 1;
-    bool _728;
-    if (_720)
+    bool _723 = halfTile == 1;
+    bool _731;
+    if (_723)
     {
-        _728 = uv.x < uv.y;
+        _731 = uv.x < uv.y;
     }
     else
     {
-        _728 = _720;
+        _731 = _723;
     }
-    bool _742;
-    if (!_728)
+    bool _745;
+    if (!_731)
     {
-        bool _733 = halfTile == 2;
-        bool _741;
-        if (_733)
+        bool _736 = halfTile == 2;
+        bool _744;
+        if (_736)
         {
-            _741 = uv.x >= uv.y;
+            _744 = uv.x >= uv.y;
         }
         else
         {
-            _741 = _733;
+            _744 = _736;
         }
-        _742 = _741;
+        _745 = _744;
     }
     else
     {
-        _742 = _728;
+        _745 = _731;
     }
-    bool _757;
-    if (!_742)
+    bool _760;
+    if (!_745)
     {
-        bool _747 = halfTile == 3;
-        bool _756;
-        if (_747)
+        bool _750 = halfTile == 3;
+        bool _759;
+        if (_750)
         {
-            _756 = (uv.x + uv.y) > 1.0;
+            _759 = (uv.x + uv.y) > 1.0;
         }
         else
         {
-            _756 = _747;
+            _759 = _750;
         }
-        _757 = _756;
+        _760 = _759;
     }
     else
     {
-        _757 = _742;
+        _760 = _745;
     }
-    bool _772;
-    if (!_757)
+    bool _775;
+    if (!_760)
     {
-        bool _762 = halfTile == 4;
-        bool _771;
-        if (_762)
+        bool _765 = halfTile == 4;
+        bool _774;
+        if (_765)
         {
-            _771 = (uv.x + uv.y) <= 1.0;
+            _774 = (uv.x + uv.y) <= 1.0;
         }
         else
         {
-            _771 = _762;
+            _774 = _765;
         }
-        _772 = _771;
+        _775 = _774;
     }
     else
     {
-        _772 = _757;
+        _775 = _760;
     }
-    if (_772)
+    if (_775)
     {
         return out;
     }
-    uint _783;
-    if (uv.x > uv.y)
+    bool xFirst = uv.x > uv.y;
+    uint _788;
+    if (xFirst)
     {
-        _783 = 1u;
+        _788 = 1u;
     }
     else
     {
-        _783 = (pitch > 0u) ? pitch : 4u;
+        _788 = (pitch > 0u) ? pitch : 4u;
     }
-    uint _792 = first + _783;
+    uint _797 = first + _788;
     TerrainVertex b;
-    b.position = _700.vertices[_792].position;
-    b.grass = _700.vertices[_792].grass;
-    b.color = _700.vertices[_792].color;
-    b.dark = _700.vertices[_792].dark;
-    uint _807;
+    b.position = _703.vertices[_797].position;
+    b.grass = _703.vertices[_797].grass;
+    b.color = _703.vertices[_797].color;
+    b.dark = _703.vertices[_797].dark;
+    uint _812;
     if (pitch > 0u)
     {
-        _807 = pitch + 1u;
+        _812 = pitch + 1u;
     }
     else
     {
-        _807 = 2u;
+        _812 = 2u;
     }
-    uint _814 = first + _807;
+    uint _819 = first + _812;
     TerrainVertex c;
-    c.position = _700.vertices[_814].position;
-    c.grass = _700.vertices[_814].grass;
-    c.color = _700.vertices[_814].color;
-    c.dark = _700.vertices[_814].dark;
+    c.position = _703.vertices[_819].position;
+    c.grass = _703.vertices[_819].grass;
+    c.color = _703.vertices[_819].color;
+    c.dark = _703.vertices[_819].dark;
     float3 w = float3(1.0 - fast::max(uv.x, uv.y), abs(uv.x - uv.y), fast::min(uv.x, uv.y));
     float wear = dot(float3(a.grass.x, b.grass.x, c.grass.x), w) * 255.0;
-    float _859;
+    float _864;
     if (seasonal)
     {
-        _859 = wear;
+        _864 = wear;
     }
     else
     {
-        _859 = floor(wear + 0.5);
+        _864 = floor(wear + 0.5);
     }
-    float growth = fast::clamp((200.0 - _859) / 158.0, 0.0, 1.0);
+    float growth = fast::clamp((200.0 - _864) / 158.0, 0.0, 1.0);
     float count = mix(dense ? 500.0 : 300.0, maxCount, growth);
     float density = count / 1024.0;
-    float _885;
+    float _890;
     if (paired)
     {
-        _885 = (density * 0.300000011920928955078125) * growth;
+        _890 = (density * 0.300000011920928955078125) * growth;
     }
     else
     {
-        _885 = 0.0;
+        _890 = 0.0;
     }
-    float second = _885;
-    float _896;
+    float second = _890;
+    float _901;
     if (seasonal)
     {
-        float _901;
+        float _906;
         if (salt == 0u)
         {
-            _901 = density - second;
+            _906 = density - second;
         }
         else
         {
-            _901 = second;
+            _906 = second;
         }
-        _896 = _901;
+        _901 = _906;
     }
     else
     {
-        _896 = 1.0 - exp((-floor(count)) / cells);
+        _901 = 1.0 - exp((-floor(count)) / cells);
     }
-    float threshold = _896;
+    float threshold = _901;
     if (chance >= threshold)
     {
         return out;
@@ -426,12 +454,12 @@ vertex main0_out main0(constant Lawn& lawn [[buffer(0)]], const device Vertices&
     {
         float green = (smoothstep(0.004999999888241291046142578125, 0.0320000015199184417724609375, light.y - light.x) * smoothstep(0.07999999821186065673828125, 0.180000007152557373046875, light.y - light.z)) * growth;
         light = fast::clamp(mix(light, (light * float3(0.949999988079071044921875, 1.03999996185302734375, 0.959999978542327880859375)) + float3(0.0, 0.00999999977648258209228515625, 0.00200000009499490261077880859375), float3(0.60000002384185791015625 * green)), float3(0.0), float3(1.0));
-        float4 _1040 = dark;
-        float4 _1042 = dark;
-        float3 _1051 = mix(_1040.xyz, _1042.xyz * float3(0.930000007152557373046875, 1.0299999713897705078125, 0.959999978542327880859375), float3(0.60000002384185791015625 * green));
-        dark.x = _1051.x;
-        dark.y = _1051.y;
-        dark.z = _1051.z;
+        float4 _1045 = dark;
+        float4 _1047 = dark;
+        float3 _1056 = mix(_1045.xyz, _1047.xyz * float3(0.930000007152557373046875, 1.0299999713897705078125, 0.959999978542327880859375), float3(0.60000002384185791015625 * green));
+        dark.x = _1056.x;
+        dark.y = _1056.y;
+        dark.z = _1056.z;
         float flow = 0.12999999523162841796875 * sin((root.x * 0.085000000894069671630859375) + (0.75 * sin(root.y * 0.104999996721744537353515625)));
         int2 param_11 = pixel;
         uint param_12 = 5u + salt;
@@ -449,16 +477,16 @@ vertex main0_out main0(constant Lawn& lawn [[buffer(0)]], const device Vertices&
         uint param_18 = 2u;
         uint random = hash(param_17, param_18);
         float spread = float((random >> uint(8)) % 31u);
-        float _1134;
+        float _1140;
         if ((random & 65536u) != 0u)
         {
-            _1134 = -spread;
+            _1140 = -spread;
         }
         else
         {
-            _1134 = spread;
+            _1140 = spread;
         }
-        float base = 30.0 + _1134;
+        float base = 30.0 + _1140;
         shade = mix(fast::min(base + 12.0, 60.0), fast::max(base - 8.0, 0.0), t) / 128.0;
         height = ((wear >= 200.0) ? 1.5 : 2.0) - (0.5 * float(random & 1u));
         int2 param_19 = pixel;
@@ -479,31 +507,72 @@ vertex main0_out main0(constant Lawn& lawn [[buffer(0)]], const device Vertices&
     float offset = lean + (bend.x * height);
     float rise = height * t;
     float extent = (((seasonal ? 0.5299999713897705078125 : 0.660000026226043701171875) * widthScale) + (0.4000000059604644775390625 * abs(offset))) + (0.64999997615814208984375 / lawn.rect.z);
-    float _1283;
+    float _1289;
     if (corner == 0u)
     {
-        _1283 = -extent;
+        _1289 = -extent;
     }
     else
     {
-        _1283 = (corner == 1u) ? extent : 0.0;
+        _1289 = (corner == 1u) ? extent : 0.0;
     }
-    float side = _1283;
+    float side = _1289;
     float2 local = (root + float2(side + (offset * t), ((bend.y * 0.5) - 1.0) * rise)) * lawn.rect.z;
     float2 screen = lawn.rect.xy + (rint(local * 256.0) / float2(256.0));
     float depth = (dark.w + 0.00018000000272877514362335205078125) - (rise * (6.1237245972733944654464721679688e-05 + ((bend.y * 0.0030000000260770320892333984375) / 32.0)));
     out.gl_Position = float4((((screen / lawn.canvas.xy) * 2.0) - float2(1.0)) * float2(1.0, -1.0), depth, 1.0);
-    float _1358;
+    float _1364;
     if (seasonal)
     {
-        _1358 = lawn.rect.z;
+        _1364 = lawn.rect.z;
     }
     else
     {
-        _1358 = -lawn.rect.z;
+        _1364 = -lawn.rect.z;
     }
-    out.outProfile = float4(side, t, offset, _1358);
+    out.outProfile = float4(side, t, offset, _1364);
     out.outRoot = (lawn.rect.xy + ((root + float2(0.0, 0.3499999940395355224609375)) * lawn.rect.z)) / lawn.canvas.xy;
+    float2 ab = b.position - a.position;
+    float2 bc = c.position - b.position;
+    float2x2 _1406;
+    if (xFirst)
+    {
+        _1406 = float2x2(float2(ab), float2(bc));
+    }
+    else
+    {
+        _1406 = float2x2(float2(bc), float2(ab));
+    }
+    float2x2 groundProjection = _1406;
+    if (abs(determinant(groundProjection)) > 1.0)
+    {
+        float2 ground = p + (spvInverse2x2(groundProjection) * (((screen - lawn.rect.xy) / float2(lawn.rect.z)) - root));
+        int orientation = int(lawn.rooms.z);
+        float2 size_1 = lawn.rooms.xy;
+        if (orientation == 1)
+        {
+            ground = float2(size_1.y - ground.y, ground.x);
+        }
+        if (orientation == 2)
+        {
+            ground = size_1 - ground;
+        }
+        if (orientation == 3)
+        {
+            ground = float2(ground.y, size_1.x - ground.x);
+        }
+        out.outGround = ground + float2(lawn.rooms.w);
+        float _1499;
+        if ((orientation & 1) == 0)
+        {
+            _1499 = size_1.y;
+        }
+        else
+        {
+            _1499 = size_1.x;
+        }
+        out.outRoomRows = _1499 + (2.0 * lawn.rooms.w);
+    }
     float tilt = smoothstep(0.004999999888241291046142578125, 0.17000000178813934326171875, dot(bend, bend));
     shade -= ((tilt - 0.100000001490116119384765625) * (0.04500000178813934326171875 + (0.100000001490116119384765625 * t)));
     shade += ((wet * 0.0350000001490116119384765625) - ((t * dot(bend, lawn.sun.xy)) * (0.07999999821186065673828125 + (0.039999999105930328369140625 * wet))));
@@ -514,33 +583,33 @@ vertex main0_out main0(constant Lawn& lawn [[buffer(0)]], const device Vertices&
     }
     float3 param_23 = rgb;
     float3 color = toLinear(param_23);
-    bool _1444 = lawn.season.x > 0.0;
-    bool _1451;
-    if (!_1444)
+    bool _1572 = lawn.season.x > 0.0;
+    bool _1579;
+    if (!_1572)
     {
-        _1451 = lawn.season.y > 0.0;
+        _1579 = lawn.season.y > 0.0;
     }
     else
     {
-        _1451 = _1444;
+        _1579 = _1572;
     }
-    if (_1451)
+    if (_1579)
     {
         float lum = dot(color, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
         float green_1 = smoothstep(0.0599999986588954925537109375, 0.2199999988079071044921875, (color.y - fast::max(color.x, color.z)) / fast::max(color.y, 0.039999999105930328369140625));
-        float3 _1480;
+        float3 _1608;
         if (lawn.season.x > 0.0)
         {
             float3 param_24 = float3(0.40799999237060546875, 0.23499999940395355224609375, 0.125);
             float3 param_25 = float3(0.564999997615814208984375, 0.477999985218048095703125, 0.2199999988079071044921875);
-            _1480 = mix(toLinear(param_24), toLinear(param_25), float3(smoothstep(0.02500000037252902984619140625, 0.12999999523162841796875, lum)));
+            _1608 = mix(toLinear(param_24), toLinear(param_25), float3(smoothstep(0.02500000037252902984619140625, 0.12999999523162841796875, lum)));
         }
         else
         {
             float3 param_26 = float3(0.3400000035762786865234375, 0.449999988079071044921875, 0.180000007152557373046875);
-            _1480 = toLinear(param_26);
+            _1608 = toLinear(param_26);
         }
-        float3 hue = _1480;
+        float3 hue = _1608;
         float amount = fast::min(0.7799999713897705078125, (0.7200000286102294921875 * lawn.season.x) + (0.180000007152557373046875 * lawn.season.y));
         color = mix(color, hue * (lum / dot(hue, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875))), float3(green_1 * amount));
     }

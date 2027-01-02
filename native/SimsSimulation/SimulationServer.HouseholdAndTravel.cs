@@ -1830,11 +1830,14 @@ internal sealed partial class SimulationServer
         return metadata;
     }
 
-    private static void RestorePersonAnimationRuntime(SimulationWorld world, PersonAnimationRuntimeSnapshot[]? states)
+    private static void RestorePersonAnimationRuntime(SimulationWorld world, PersonAnimationRuntimeSnapshot[]? states,
+        IReadOnlySet<short>? formerResidentIds = null)
     {
         if (states is null) return;
         if (states.Select(state => state.PersonId).Distinct().Count() != states.Length)
             throw new InvalidDataException("Native save repeats a Sim animation state.");
+        if (formerResidentIds is { Count: > 0 })
+            states = states.Where(state => !formerResidentIds.Contains(state.PersonId)).ToArray();
         foreach (var state in states)
         {
             if (world.ObjectById(state.PersonId) is not XPerson person)

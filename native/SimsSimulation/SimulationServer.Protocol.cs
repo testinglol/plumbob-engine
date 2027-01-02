@@ -1329,6 +1329,8 @@ internal sealed partial class SimulationServer
                             plugins?.NotifyWorldLoaded();
                     }
                 }
+                if (neighborhoodMode == 2)
+                    PrepareDowntown?.Invoke();
                 if (request.TryGetProperty("edit", out var editValue) &&
                     editValue.ValueKind == JsonValueKind.String &&
                     editValue.GetString() is { Length: > 0 } editSpec)
@@ -1930,7 +1932,7 @@ internal sealed partial class SimulationServer
                 var animationsToRestore = setup.LotMigration is { ResetEntityIds.Count: > 0 } mig
                     ? runtime.PersonAnimations?.Where(a => !mig.ResetEntityIds.Contains(a.PersonId)).ToArray()
                     : runtime.PersonAnimations;
-                RestorePersonAnimationRuntime(world, animationsToRestore);
+                RestorePersonAnimationRuntime(world, animationsToRestore, setup.FormerResidentIds);
                 RestoreDialogRecords(world, runtime.Dialogs);
                 if (runtime.ClockTicks is { } loadedClockTicks)
                     world.Clock.RestoreProgress(loadedClockTicks, runtime.ClockDay ?? 0);

@@ -2,6 +2,18 @@
 
 All notable changes to **Plumbob Engine** are documented in this file.
 
+## [0.13.6] - 2027-01-02
+
+- Walk-by Sims can stop to finish a greeting before leaving.
+- When the last resident moves out after getting married, their old home becomes available for another family.
+- Toddlers can no longer join chess. Studio Town producers face the mixing console when seated.
+- Grass stays outside indoor rooms, including in cutaway view.
+- Interests opens while Fame is active. Play Options shows working season-length controls when the installed Seasons expansion runs the calendar.
+- The expanded Downtown map loads when switching neighborhoods and preserves existing saved lots. It no longer needs to build The Velvet Palm to open the map.
+- Thai UI text has improved spacing and vowel placement, more translated labels, and a Needs heading inside the live panel.
+
+To update, replace only the app or the unzipped game folder. Keep the data folder listed under **Where your saves are**.
+
 ## [0.13.5] - 2027-01-01
 
 ### Police and burglars

@@ -573,9 +573,9 @@ public sealed partial class OriginalGameplayOverlay
                 controls.Add(("Next inventory page", arrowRect));
             }
         }
-        else if (CurrentSubpanel == Subpanel.Interests && State?.Selected?.Career is { } interestCareer)
+        else if (CurrentSubpanel == Subpanel.Interests && State?.Selected is { HasHumanInterests: true } interestSim)
         {
-            var indices = OriginalGameplayLayout.InterestIndices(interestCareer.Age);
+            var indices = interestSim.InterestIndices;
             int capacity = StripInterestCapacity;
             int slot = 0;
             foreach (int interestIndex in indices.Skip(InterestPage * capacity).Take(capacity))
@@ -1461,7 +1461,7 @@ public sealed partial class OriginalGameplayOverlay
         Subpanel.Career => state?.Selected?.HasHumanCareer == true && state.Selected.Fame is null,
         Subpanel.PetSkills => state?.Selected?.HasPetSkills == true,
         Subpanel.Fame => state?.Selected?.Fame is not null,
-        Subpanel.Interests => state?.Selected?.HasHumanInterests == true && ((state.Selected.Gender ?? 0) & 6) == 0,
+        Subpanel.Interests => state?.Selected?.HasHumanInterests == true,
         Subpanel.Inventory => state?.Selected?.Inventory is not null && ((state.Selected.Gender ?? 0) & 6) == 0,
         Subpanel.ReportCard => state?.Selected?.Career is { IsSchool: true } c && c.ReportCardGrade is not null,
         _ => false

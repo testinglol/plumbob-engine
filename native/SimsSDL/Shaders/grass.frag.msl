@@ -1,3 +1,5 @@
+#pragma clang diagnostic ignored "-Wmissing-prototypes"
+
 #include <metal_stdlib>
 #include <simd/simd.h>
 
@@ -13,9 +15,144 @@ struct main0_in
     float4 inColor [[user(locn0)]];
     float4 inProfile [[user(locn1)]];
     float2 inRoot [[user(locn2), flat]];
+    float2 inGround [[user(locn3)]];
+    float inRoomRows [[user(locn4), flat]];
 };
 
-fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> lightMap [[texture(0)]], sampler lightMapSmplr [[sampler(0)]], float4 gl_FragCoord [[position]])
+static inline __attribute__((always_inline))
+bool coversIndoorGround(thread float2& inGround, texture2d<float> indoorCells, sampler indoorCellsSmplr, thread float& inRoomRows)
+{
+    int2 at = int2(floor(inGround));
+    int columns = int2(indoorCells.get_width(), indoorCells.get_height()).x;
+    bool _36 = columns <= 1;
+    bool _43;
+    if (!_36)
+    {
+        _43 = at.x < 0;
+    }
+    else
+    {
+        _43 = _36;
+    }
+    bool _51;
+    if (!_43)
+    {
+        _51 = at.x >= columns;
+    }
+    else
+    {
+        _51 = _43;
+    }
+    bool _59;
+    if (!_51)
+    {
+        _59 = at.y < 0;
+    }
+    else
+    {
+        _59 = _51;
+    }
+    bool _70;
+    if (!_59)
+    {
+        _70 = at.y >= int(inRoomRows);
+    }
+    else
+    {
+        _70 = _59;
+    }
+    if (_70)
+    {
+        return false;
+    }
+    int3 cell = int3((indoorCells.read(uint2(at), 0).xyz * 255.0) + float3(0.5));
+    if (cell.x < 2)
+    {
+        return false;
+    }
+    int halfTile = cell.z & 7;
+    float2 uv = fract(inGround);
+    bool _109 = halfTile == 0;
+    bool _124;
+    if (!_109)
+    {
+        bool _114 = halfTile == 1;
+        bool _123;
+        if (_114)
+        {
+            _123 = uv.x >= uv.y;
+        }
+        else
+        {
+            _123 = _114;
+        }
+        _124 = _123;
+    }
+    else
+    {
+        _124 = _109;
+    }
+    bool _138;
+    if (!_124)
+    {
+        bool _129 = halfTile == 2;
+        bool _137;
+        if (_129)
+        {
+            _137 = uv.x <= uv.y;
+        }
+        else
+        {
+            _137 = _129;
+        }
+        _138 = _137;
+    }
+    else
+    {
+        _138 = _124;
+    }
+    bool _155;
+    if (!_138)
+    {
+        bool _144 = halfTile == 3;
+        bool _154;
+        if (_144)
+        {
+            _154 = (uv.x + uv.y) <= 1.0;
+        }
+        else
+        {
+            _154 = _144;
+        }
+        _155 = _154;
+    }
+    else
+    {
+        _155 = _138;
+    }
+    bool _171;
+    if (!_155)
+    {
+        bool _161 = halfTile == 4;
+        bool _170;
+        if (_161)
+        {
+            _170 = (uv.x + uv.y) >= 1.0;
+        }
+        else
+        {
+            _170 = _161;
+        }
+        _171 = _170;
+    }
+    else
+    {
+        _171 = _155;
+    }
+    return _171;
+}
+
+fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> lightMap [[texture(0)]], texture2d<float> indoorCells [[texture(1)]], sampler lightMapSmplr [[sampler(0)]], sampler indoorCellsSmplr [[sampler(1)]], float4 gl_FragCoord [[position]])
 {
     main0_out out = {};
     float t = in.inProfile.y;
@@ -26,20 +163,30 @@ fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> lightMap [[t
     float x = abs(in.inProfile.x + ((in.inProfile.z * t) * (1.0 - t)));
     float scale = abs(in.inProfile.w);
     float aa = fast::max(0.4799999892711639404296875 / scale, 0.070000000298023223876953125);
-    float _54;
+    float _212;
     if (in.inProfile.w > 0.0)
     {
-        _54 = mix(0.3400000035762786865234375, 0.100000001490116119384765625, t * t);
+        _212 = mix(0.3400000035762786865234375, 0.100000001490116119384765625, t * t);
     }
     else
     {
-        _54 = 0.25;
+        _212 = 0.25;
     }
-    float width = _54;
+    float width = _212;
     width *= in.inColor.w;
     float coverage = 1.0 - smoothstep(width - aa, width + aa, x);
     coverage *= fast::clamp((1.0 - t) * 32.0, 0.0, 1.0);
-    if (coverage <= 0.004999999888241291046142578125)
+    bool _248 = coverage <= 0.004999999888241291046142578125;
+    bool _253;
+    if (!_248)
+    {
+        _253 = coversIndoorGround(in.inGround, indoorCells, indoorCellsSmplr, in.inRoomRows);
+    }
+    else
+    {
+        _253 = _248;
+    }
+    if (_253)
     {
         discard_fragment();
     }

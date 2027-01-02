@@ -12,19 +12,32 @@ public readonly struct Variable
     private readonly short[]? _shorts;
     private readonly float[]? _floats;
     private readonly int _index;
+    private readonly XPerson? _facingPerson;
 
     public short Value { get; }
 
-    private Variable(short value, short[]? shorts, float[]? floats, int index) => (Value, _shorts, _floats, _index) = (value, shorts, floats, index);
+    private Variable(short value, short[]? shorts, float[]? floats, int index, XPerson? facingPerson = null) =>
+        (Value, _shorts, _floats, _index, _facingPerson) = (value, shorts, floats, index, facingPerson);
 
     internal static Variable ReadOnly(short value) => new(value, null, null, 0);
     internal static Variable Of(short[] values, int index, bool reference) => new(values[index], reference ? values : null, null, index);
     internal static Variable OfFloat(float[] values, int index, bool reference) => new(Truncate(values[index]), null, reference ? values : null, index);
+    internal static Variable OfObjectData(XObject item, int index, bool reference) =>
+        new(item.Data[index], reference ? item.Data : null, null, index,
+            reference && index == (int)ObjectData.Direction ? item as XPerson : null);
 
     public bool IsShort => _shorts is not null;
     public bool IsFloat => _floats is not null;
 
-    public short Short { get => _shorts![_index]; set => _shorts![_index] = value; }
+    public short Short
+    {
+        get => _shorts![_index];
+        set
+        {
+            _shorts![_index] = value;
+            if (_facingPerson is { } person) person.AnimatorRootDirection = value & 7;
+        }
+    }
     public float Float { get => _floats![_index]; set => _floats![_index] = value; }
 
     internal static short Truncate(double value) =>
@@ -79,14 +92,14 @@ public static class Variables
                 return Element(StackObject(noStackObject).Attributes, data, reference, SimulationError.AttributeNumberOutOfRange);
             case DataOwner.My:
                 if (data is < 0 or >= XObject.DataCount) throw Error(SimulationError.DataNumberOutOfRange);
-                var myData = Variable.Of(me.Data, data, reference);
+                var myData = Variable.OfObjectData(me, data, reference);
                 if (data == (short)ObjectData.LockoutCount) LockoutCountRead(context, me);
                 return myData;
             case DataOwner.StackObject:
                 if (data is < 0 or >= XObject.DataCount) throw Error(SimulationError.DataNumberOutOfRange);
-                var lockoutTarget = StackObject(noStackObject);
-                var stackData = Variable.Of(lockoutTarget.Data, data, reference);
-                if (data == (short)ObjectData.LockoutCount) LockoutCountRead(context, lockoutTarget);
+                var target = StackObject(noStackObject);
+                var stackData = Variable.OfObjectData(target, data, reference);
+                if (data == (short)ObjectData.LockoutCount) LockoutCountRead(context, target);
                 return stackData;
             case DataOwner.Global:
                 if (data is < 0 or >= SimulationWorld.GlobalCount) throw Error(SimulationError.GlobalNumberOutOfRange);

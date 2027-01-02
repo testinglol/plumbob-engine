@@ -375,6 +375,10 @@ public sealed class LotSurroundingsTests
         Assert.Equal(new Vector2(dx, 0), SimsSDL.LotRenderer.LawnBorders(scene)[tile]);
         SetLawn(3, 3 + dy);
         Assert.Equal(new Vector2(dx, dy), SimsSDL.LotRenderer.LawnBorders(scene)[tile]);
+        var lighting = new SimsSDL.Core.SceneLighting(new SimsSDL.Core.SceneLighting.RGB(255, 255, 255),
+            [new(0, true, 0, 0, 255, 255, 255), new(1, false, 0, 0, 255, 255, 255)]);
+        Assert.Equal(Vector2.Zero, SimsSDL.LotRenderer.LawnBorders(scene with { Lighting = lighting, Meshes = [path with { Room = 1 }] })[tile]);
+        Assert.Equal(new Vector2(dx, dy), SimsSDL.LotRenderer.LawnBorders(scene with { Lighting = lighting, Meshes = [path with { Room = 0 }] })[tile]);
         foreach (var excluded in new[] { path with { Raised = true }, path with { Level = 2 },
             path with { Floor = path.Floor! with { Pattern = 65535 } }, path with { Floor = path.Floor! with { Half = 1 } } })
             Assert.Equal(Vector2.Zero, SimsSDL.LotRenderer.LawnBorders(scene with { Meshes = [excluded] })[tile]);

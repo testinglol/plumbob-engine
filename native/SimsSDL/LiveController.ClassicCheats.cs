@@ -149,7 +149,7 @@ internal sealed partial class LiveController
                 NoArgs();
                 if (Ui.Gameplay.State?.Selected is not { Interests: { Count: >= 19 } scores } sim || sim.Gender >= 2)
                     throw new ArgumentException("Select a Sim first.");
-                var lines = OriginalGameplayLayout.InterestIndices(sim.Career?.Age ?? 27)
+                var lines = sim.InterestIndices
                     .Select(i => $"{Strings.InterestTip(i, OriginalGameplayLayout.Interests[i])}  {scores[i]}");
                 PresentLocalFeedback(sim.Name, string.Join("\n", lines));
                 break;

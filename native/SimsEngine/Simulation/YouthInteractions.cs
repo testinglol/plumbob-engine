@@ -33,6 +33,7 @@ internal static class YouthInteractions
                !name.StartsWith("Phone -", StringComparison.OrdinalIgnoreCase) &&
                !name.StartsWith("Piano -", StringComparison.OrdinalIgnoreCase) &&
                !name.StartsWith("Computer -", StringComparison.OrdinalIgnoreCase) &&
+               !name.StartsWith("Chess Table", StringComparison.OrdinalIgnoreCase) &&
                !name.StartsWith("Pool Table", StringComparison.OrdinalIgnoreCase) &&
                !name.Equals("Easel", StringComparison.OrdinalIgnoreCase) &&
                !name.Equals("Newspaper", StringComparison.OrdinalIgnoreCase) &&

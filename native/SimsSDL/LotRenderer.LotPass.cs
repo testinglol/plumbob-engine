@@ -923,7 +923,8 @@ public sealed partial class LotRenderer
                 return;
             }
             Bind(GPUContext.Program.Grass, deferGrass ? GPUContext.DepthMode.MeshEdge : GPUContext.DepthMode.Mesh);
-            if (BindVertices(_terrainBuffer!) && BindTexture(EmptyTransparent(), GPU.PixelSampler))
+            if (BindVertices(_terrainBuffer!) && BindTextures(EmptyTransparent(), GPU.PixelSampler,
+                _indoorCells ?? EmptyTransparent(), GPU.PixelSampler))
                 DrawGrass(command, pass, scene, lawn);
         }
 
@@ -1580,7 +1581,7 @@ public sealed partial class LotRenderer
 
                         depthMode = shadowBackLayer ? GPUContext.DepthMode.MeshDepthBack : GPUContext.DepthMode.MeshDepthPrepass;
                     }
-                    if (bladeDepth && !buriedPhase && IsLawnBorderFloor(mesh, includeDiagonal: grass))
+                    if (bladeDepth && !buriedPhase && IsLawnBorderFloor(mesh, scene.Lighting, includeDiagonal: grass))
                         depthMode = GPUContext.DepthMode.MeshEdge;
                     int meshTexIdx = mesh.TextureFor(assetZoom);
                     if ((uint)meshTexIdx >= (uint)_sceneTextures.Count)

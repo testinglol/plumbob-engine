@@ -27,6 +27,7 @@ internal sealed record WorldBootstrap(
     IffFile? Neighborhood,
     ushort? ActiveFamilyChunkId,
     Family? ActiveFamily,
+    IReadOnlySet<short> FormerResidentIds,
     LotMigrationSummary? LotMigration = null)
 {
     private static readonly ConcurrentDictionary<string, Lazy<GlobalLibrary>> GlobalLibraryCache = new(StringComparer.OrdinalIgnoreCase);
@@ -185,11 +186,13 @@ internal sealed record WorldBootstrap(
             .Select(person => unchecked((ushort)person[PersonData.FamilyNumber]))
             .FirstOrDefault(id => id != 0 && id != NeighborhoodEdits.StrayFamilyId);
         (ushort ChunkId, Family Family)? active = null;
+        var formerResidentIds = new HashSet<short>();
         if (neighborhood is not null)
         {
             var records = neighborhood.OfType(ResourceType.Parse("FAMI"))
                 .Where(chunk => chunk.Id != 0)
-                .Select(chunk => (chunk.Id, Family: Family.Read(neighborhood, chunk))).ToArray();
+                .Select(chunk => (chunk.Id, Family: Family.Read(neighborhood, chunk)))
+                .Where(record => record.Family.Members.Count > 0).ToArray();
             // FAMI chunk 0 is a neighborhood sentinel. On residential lots, resident FAMI takes precedence
             // over WalkOrder so visiting neighbors do not hijack the active household.
             active = activeFamilyChunkId is { } requestedFamilyId && requestedFamilyId != 0 &&
@@ -216,6 +219,24 @@ internal sealed record WorldBootstrap(
                   (house == 0 || isNonResidentialLot || byFamily.Family.HouseNumber == 0)
                 ? byFamily
                 : null;
+
+            if (house > 0 && !isNonResidentialLot && world.SavedLotObjects is { } savedLot)
+            {
+                var otherHomes = records.Where(record => record.Id != active?.ChunkId &&
+                        record.Family.HouseNumber > 0 && record.Family.HouseNumber != house)
+                    .SelectMany(record => record.Family.Members).ToHashSet();
+                foreach (var saved in savedLot.Objects)
+                {
+                    if (saved.Decoded?.Person is not { } savedPerson ||
+                        world.ObjectById(saved.ObjectId) is not XPerson { TypeRecord: { } type } person ||
+                        !otherHomes.Contains(unchecked((uint)type.Key)))
+                        continue;
+                    var wasResident = savedCurrentFamily != 0 &&
+                        unchecked((ushort)savedPerson.PersonData.ElementAtOrDefault((int)PersonData.FamilyNumber)) == savedCurrentFamily;
+                    if ((active is null || wasResident) && world.Remove(person.Id))
+                        formerResidentIds.Add(person.Id);
+                }
+            }
         }
         var activeFamily = active?.Family;
         var homeFamily = unchecked((short)(active?.ChunkId ?? (neighborhood is null ? familyId : (ushort)0)));
@@ -273,7 +294,7 @@ internal sealed record WorldBootstrap(
         ExpansionBootstrap.EnsurePhonePlugins(world);
         Mark("host setup");
         return new WorldBootstrap(lot, world, registry, library, library.Global, neighborhoodPath, neighborhood,
-            active?.ChunkId, activeFamily, lotMigration);
+            active?.ChunkId, activeFamily, formerResidentIds, lotMigration);
     }
 
     internal static bool HasResidentHouseholdSim(SimulationWorld world) =>
